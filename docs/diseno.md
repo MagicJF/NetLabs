@@ -682,10 +682,10 @@ su router.
   el router como siguiente salto. Esa ruta se **deriva**: espacio declarado por el laboratorio
   + dirección de gestión de su router. Se da de alta con `apply` y se retira con `destroy`; no
   la teclea nadie.
-- En esta fase se observan **por ICMP** (disponibilidad) y aparecen en la topología como lo que
-  son: hojas del segmento que el router publica. **Sin agente dentro**: por eso no hay CPU,
-  memoria ni procesos de esos nodos. Es el precio consciente de no instalar nada en ellos, y se
-  puede revisar más adelante (§12).
+- Se observan **por ICMP** (disponibilidad) y aparecen en la topología como lo que son: hojas del
+  segmento que el router publica. Un laboratorio puede además pedir que se mire **por dentro** del
+  nodo —CPU, memoria, disco y procesos— encendiendo el área `agente` de ese nodo (§7.5); sin ella el
+  nodo se queda en «responde», que es el precio consciente de no instalar nada en él.
 
 ### 4.3. Lo que esto implica (y hay que asumir)
 
@@ -698,8 +698,10 @@ su router.
    realidad— y no un defecto que haya que sortear.
 3. **Los espacios de direcciones de los laboratorios deben ser disjuntos**, o las rutas de
    NetXMS se pisan. Ya es regla de la declaración.
-4. **Un nodo final no necesita entrada desde fuera**: si algún día necesita un agente, éste
-   sale hacia el servidor; no requiere que el servidor entre.
+4. **Un nodo final no necesita entrada desde fuera del laboratorio**: lo que la vista le pregunta
+   —ICMP, o su agente— lo pregunta desde la red de gestión, por la ruta derivada del punto
+   anterior. El agente no abre una puerta hacia fuera: acepta como lectora a esa red y a nadie más
+   (§7.5).
 5. **Menos piezas por laboratorio**: una pata por equipo de red, ninguna por nodo final, y una
    ruta por red declarada — derivada, no escrita a mano.
 
@@ -834,8 +836,10 @@ hacia sus redes) forma parte del router y la aplica el motor: sin ella, §4.3.
   histórico y alertas.
 - **Equipos de red:** alcanzables por su dirección de gestión; se vigilan por SNMP (el propio
   equipo expone su estado) y por ICMP.
-- **Nodos finales:** alcanzables por las rutas derivadas hacia las redes del laboratorio; se
-  vigilan por ICMP y aparecen como hojas del segmento de su router. Sin agente en esta fase.
+- **Nodos finales:** alcanzables por las rutas derivadas hacia las redes del laboratorio; aparecen como
+  hojas del segmento de su router y se vigilan por ICMP. Cuando el laboratorio lo declara
+  (`agente: {enabled: true}`), el motor pone además el **agente de NetXMS** dentro del invitado y la
+  vista le lee **CPU, memoria, disco y procesos** (§7.5): un nodo final deja de ser un «responde».
 - Un laboratorio desplegado aparece **porque lo declarado basta** para saber a quién alcanzar.
 - Al destruir un laboratorio **no queda nada suyo en la vista**: sus equipos registrados y su
   mapa se retiran con lo demás, por la marca que llevan (ADR 0014). Lo que es persistente es el
@@ -877,7 +881,10 @@ Por partes, de lo barato a lo profundo, y cada parte es su propio cambio (ADR 00
   (`peerNodeId`/`peerDiscoveryProtocol`), así que el motor no enciende nada: **lee** esa vecindad y la
   contrasta con `lab["links"]`, diciendo quién discrepa. El contraste lo declara el entorno
   (`observabilidad.topologia`); el laboratorio no dice nada nuevo (§7.4).
-- **P2.** **Agente** en los nodos finales Linux —CPU, memoria, procesos—. En RouterOS no existe.
+- **P2.** **Agente** en los nodos finales Linux —CPU, memoria, disco y procesos— (ADR 0027, §7.5).
+  En RouterOS no existe: por eso su ficha pone «No» y ahí no hay nada que activar. El laboratorio
+  enciende el área `agente` de su nodo; con qué se instala lo declara el entorno
+  (`observabilidad.agente`), y quien lo detecta es el poll de configuración de la vista.
 - El **descubrimiento automático de red** se queda apagado: el inventario lo declara el motor. No se
   pierde con ello la comprobación que importa —estado, interfaces, contadores y alcance salen de las
   polls de la vista, y un equipo que el motor cree sano sale **en rojo** si no contesta—, pero
@@ -967,6 +974,49 @@ cambia el punto de partida:
   contra el equipo), o sea que **los cables existen** y lo que falla es la correlación de la vista, no
   el plano. El motivo exacto no se ha fijado y no se inventa una palanca por él: es una limitación
   medida de la vista, y el contraste la nombra —a la vista, o «sin concluir»— en vez de taparla.
+
+### 7.5. El agente de la vista en los nodos finales Linux
+
+Un nodo final no habla SNMP —con SNMP la vista le sacaría las interfaces, no la salud—, así que su
+CPU, su memoria, su disco y sus procesos se leen con el **agente nativo** de NetXMS, que corre dentro
+del invitado. Ese agente lo pone el motor desde la declaración; no se instala a mano en ninguna
+máquina (ADR 0027).
+
+- **Lo enciende el laboratorio, lo instala el sitio.** El nodo declara `configure: {agente: {enabled:
+  true}}`, igual que un RouterOS declara `snmp`; **con qué** se instala —el paquete y el repositorio
+  del agente— vive en el entorno (`observabilidad.agente`), porque mirar no es cosa de un
+  laboratorio: un nodo no elige cómo se le mira. La validación rechaza un laboratorio que declare el
+  paquete, el área `agente` en un equipo de red (donde no hay agente que poner) y el área en el
+  invitado de gestión (que ya es la vista y ya lleva el suyo).
+- **Se expande a las áreas que el motor ya converge.** El plan convierte ese `agente: {enabled}` en
+  el vocabulario de siempre —un repositorio, un paquete, un fichero de configuración y un servicio—,
+  y el interior del invitado se converge con las mismas tareas que cualquier Linux: el agente no
+  estrena una vía de escritura, y el segundo `apply` no escribe.
+- **El agente lee un solo fichero, y el motor escribe el que declara.** El paquete de la imagen no
+  trae el agente (por eso se añade su repositorio) y el agente lee **sólo** `/etc/nxagentd.conf`
+  (medido: no hay directorio de fragmentos). El motor lo escribe con `[CORE] Servers=<espacio de
+  gestión>`: la lista de **sólo lectura** —`ControlServers` daría además ejecutar acciones y
+  `MasterServers` reescribir esa misma configuración—, porque CPU, memoria, disco y procesos se leen.
+- **No se fuerza el sondeo: se espera con tope, y agotarlo es un fallo.** El API de esta versión no
+  tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}` responde 404: medido, ADR 0019), así que el
+  motor no pide una pasada: mira la ficha del nodo hasta que el **poll de configuración** de la
+  vista —cada ~30 s— diga que hay agente (`capabilities.isNativeAgent`). Se sale en el instante en que
+  lo dice y, si el tope se agota, la tarea **falla y lo dice** con el equipo y el tiempo esperado
+  delante: no se tapa con `failed_when: false`. Un laboratorio que no se puede mirar por dentro no
+  está desplegado.
+- **Un nodo que la vista ya ve no produce ninguna llamada.** La comprobación es la ficha, así que la
+  segunda pasada no escribe: la idempotencia se mantiene también aquí.
+- **Apagarlo también es declararlo, y el área exige una dirección.** `agente: {enabled: false}` no es
+  lo mismo que no declarar el área: la ausente dice «este nodo no se mira por dentro» y no pide nada;
+  la apagada dice «deja de mirarlo», y eso es una diferencia que hay que escribir —el servicio del
+  agente, de baja— o el nodo que lo tenía encendido se queda con el servicio activo y la vista
+  siguiéndole las métricas. Como el interior del invitado se converge por SSH, el área —encendida o
+  apagada— necesita una dirección estable: la validación rechaza un nodo que pida la dirección por
+  DHCP sin reserva, en vez de dejar que la puerta del interior se abra contra un nulo **después** de
+  haber creado el invitado. Y no admite una segunda verdad: si el nodo declara a mano el mismo
+  repositorio, el mismo paquete, el mismo fichero de configuración o el mismo servicio, se rechaza
+  —dos entradas para el mismo ajuste se deshacen la una a la otra en cada pasada, porque `linux_ops`
+  las compara las dos contra la misma lectura del invitado—.
 
 ---
 
@@ -1069,11 +1119,9 @@ YAML como única verdad; derivar la identidad en vez de guardarla; una sola vía
 protocolo; la documentación generada y comprobada; y el hábito de no dar nada por bueno sin la
 salida real del comando que lo prueba.
 
-**Lo que se deja para más adelante, con su porqué:** el **agente** de monitorización dentro de
-los nodos finales (daría CPU, memoria y procesos, a cambio de instalar y mantener una pieza más
-en cada invitado; hoy basta con saber si el nodo está vivo y cómo está su segmento) y las
-**máquinas virtuales con cloud-init** (los contenedores cubren el caso, y el primer arranque de
-un router ya lo resuelve el agente: en este hipervisor la vía de metadatos está cerrada, §3.8).
+**Lo que se deja para más adelante, con su porqué:** las **máquinas virtuales con cloud-init** (los
+contenedores cubren el caso, y el primer arranque de un router ya lo resuelve el agente: en este
+hipervisor la vía de metadatos está cerrada, §3.8).
 
 ---
 

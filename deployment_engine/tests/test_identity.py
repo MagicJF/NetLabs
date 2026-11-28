@@ -1439,3 +1439,169 @@ class LaSalidaALaRedPublica(unittest.TestCase):
         with self.assertRaises(identity.LabError) as ctx:
             identity.cables(lab)
         self.assertIn("ya es el nombre de un cable", str(ctx.exception))
+
+
+class ElAgenteDeLaVista(unittest.TestCase):
+    """P2 de la observabilidad (ADR 0019): un nodo final Linux se mira por dentro.
+
+    El laboratorio enciende el área `agente` de su nodo —`agente: {enabled: true}`, como
+    enciende `snmp`— y el motor lo pone: el paquete del agente, con el repositorio que
+    declara el **sitio** y no el laboratorio, su configuración —la vista y nadie más
+    puede leerlo— y su servicio. La salud del invitado deja de ser un «responde».
+    """
+
+    def _lab_con_agente(self, role="wsp1"):
+        lab = copy.deepcopy(laboratorio())
+        nodo = next(n for n in lab["nodes"] if n["role"] == role)
+        # El agente se instala y se comprueba por SSH contra la dirección del nodo, así que
+        # el nodo tiene que tener una: un `dhcp` sin reserva todavía no la tiene, y el motor
+        # lo rechaza al validar. Aquí se le da una fija, fuera del rango de DHCP del router.
+        nodo["address"] = "10.44.1.50/24"
+        nodo["configure"] = {"agente": {"enabled": True}}
+        return lab
+
+    def _nodo(self, plan, role):
+        return next(n for n in plan["nodes"] if n["role"] == role)
+
+    def test_un_nodo_con_el_area_encendida_lleva_el_paquete_y_su_servicio(self):
+        env = entorno()
+        plan = identity.plan(mundo(), self._lab_con_agente(), env)
+        config = self._nodo(plan, "wsp1")["configure"]
+        agente = env["observabilidad"]["agente"]
+        self.assertIn(agente["paquete"], config["packages"])
+        self.assertIn(agente["repositorio"], config["repositories"])
+        self.assertIs(config["services"]["netxms-agent"], True)
+        fichero = next(f for f in config["files"] if f["path"] == identity.NXAGENTE_CONF)
+        # La vista y nadie más: su espacio de gestión queda en la lista de SÓLO LECTURA,
+        # no en la que además escribiría la configuración del agente.
+        self.assertIn("Servers=10.30.0.0/16", fichero["content"])
+        self.assertNotIn("MasterServers", fichero["content"])
+        self.assertNotIn("ControlServers", fichero["content"])
+        # Escribir la configuración no es haberla releído: el fichero reinicia el servicio.
+        self.assertEqual(fichero["restart"], "netxms-agent")
+        # Y el área declarada sigue viéndose en la ficha: no se sustituye por las cuatro
+        # áreas que produce en su lugar.
+        self.assertEqual(config["agente"], {"enabled": True})
+
+    def test_con_lo_que_el_sitio_no_declara_el_agente_no_se_inventa(self):
+        env = copy.deepcopy(entorno())
+        del env["observabilidad"]["agente"]
+        with self.assertRaisesRegex(identity.LabError, "no declara"):
+            identity.plan(mundo(), self._lab_con_agente(), env)
+
+    def test_el_agente_no_es_de_un_equipo_de_red(self):
+        # RouteOS no lleva agente (ADR 0019): declararlo en un router lo pararía en el
+        # vocabulario, que es antes de desplegar nada.
+        lab = copy.deepcopy(laboratorio())
+        lab["nodes"][0]["configure"]["agente"] = {"enabled": True}
+        with self.assertRaisesRegex(identity.LabError, "no existe para su tipo"):
+            identity.plan(mundo(), lab, entorno())
+
+    def test_el_agente_solo_entiende_si_esta_encendido(self):
+        # Con qué se instala no lo elige el laboratorio: eso haría que la vista mirase a
+        # cada nodo de una manera. La forma del área es una sola.
+        lab = copy.deepcopy(laboratorio())
+        lab["nodes"][1]["configure"] = {"agente": {"paquete": "otro"}}
+        with self.assertRaisesRegex(identity.LabError, "no entiende paquete"):
+            identity.plan(mundo(), lab, entorno())
+
+    def test_el_agente_no_se_declara_en_el_invitado_de_gestion(self):
+        # El invitado de gestión ya es la vista y ya lleva su agente: declararlo ahí lo
+        # escribiría dos veces, en el mismo sitio donde corre el servicio.
+        lab = copy.deepcopy(laboratorio("a_bootstrap"))
+        lab["nodes"][0]["configure"] = {"agente": {"enabled": True}}
+        with self.assertRaisesRegex(identity.LabError, "ya es la vista"):
+            identity.plan(mundo(), lab, entorno())
+
+    def test_dos_pasadas_dan_la_misma_orden_y_la_segunda_no_pide_nada(self):
+        """Lo que el agente añade al interior no se escribe dos veces.
+
+        La segunda pasada ve el mundo como lo dejó la primera —los invitados y los
+        puentes ya creados—: su orden para el nodo es la MISMA, y no pide ningún paso que
+        el hipervisor tenga que escribir. Sin esto, cada `apply` reinstalaría el agente
+        aunque ya estuviera puesto.
+        """
+        lab, env = self._lab_con_agente(), entorno()
+        primero = identity.plan(mundo(), lab, env)
+        pool = primero["pool"]
+        invitados = [{"vmid": n["vmid"], "name": n["name"], "type": n["guest"], "pool": pool,
+                      "status": "running"} for n in primero["nodes"]]
+        puentes = [{"iface": s["bridge"], "comments": s["comment"]}
+                   for s in primero["steps"] if s["op"] == "bridge_ensure"]
+        segundo = identity.plan(mundo(invitados=invitados, bridges=puentes, pools=[pool]), lab, env)
+        self.assertEqual(self._nodo(segundo, "wsp1")["configure"],
+                         self._nodo(primero, "wsp1")["configure"])
+        self.assertEqual([s for s in segundo["steps"]
+                          if s["op"] not in ("rutas_converge", "netxms_registro", "netxms_mapa")], [])
+
+    def test_un_area_apagada_declara_el_servicio_de_baja(self):
+        """`enabled: false` no es lo mismo que no declarar el área: es darlo de baja.
+
+        El área ausente significa «este nodo no se mira por dentro» y no pide nada; el área
+        apagada significa «deja de mirarlo», y eso es una diferencia que hay que escribir o
+        el servicio se queda activo y habilitado para siempre. Se declara el servicio de
+        baja —con el mismo verbo que cualquier Linux— y nada más: apagar no necesita el
+        paquete ni la configuración.
+        """
+        lab = copy.deepcopy(laboratorio())
+        nodo = next(n for n in lab["nodes"] if n["role"] == "wsp1")
+        nodo["address"] = "10.44.1.50/24"
+        nodo["configure"] = {"agente": {"enabled": False}}
+        config = self._nodo(identity.plan(mundo(), lab, entorno()), "wsp1")["configure"]
+        self.assertEqual(config["agente"], {"enabled": False})
+        self.assertEqual(config["services"], {identity.NXAGENTE_SERVICIO: False})
+        for area in ("repositories", "packages", "files"):
+            self.assertNotIn(area, config)
+
+    def test_un_nodo_sin_direccion_no_puede_declarar_el_agente(self):
+        """El interior del invitado se converge por SSH contra su dirección.
+
+        Un `dhcp` sin reserva todavía no tiene ninguna, así que la puerta del interior se
+        abriría contra un nulo **después** de haber creado el invitado. Se rechaza al
+        validar, que es gratis y antes de tocar el hipervisor.
+        """
+        lab = copy.deepcopy(laboratorio())
+        # `wsp1` del laboratorio de verdad pide DHCP y no declara reserva.
+        next(n for n in lab["nodes"] if n["role"] == "wsp1")["configure"] = {"agente": {"enabled": True}}
+        with self.assertRaisesRegex(identity.LabError, "sin reserva"):
+            identity.plan(mundo(), lab, entorno())
+
+    def test_el_agente_no_pisa_lo_que_el_laboratorio_declara(self):
+        """Dos entradas para el mismo ajuste se deshacen la una a la otra en cada pasada.
+
+        `linux_ops` compara cada una contra la MISMA lectura del invitado: un repositorio
+        `netxms` con otra `suite`, o un fichero en la ruta de la configuración del agente,
+        no pueden coincidir los dos. Se rechaza antes de desplegar, con el ajuste que choca
+        delante, en vez de elegir una de las dos en silencio.
+        """
+        env = entorno()
+        choques = {
+            "repositorio": {"repositories": [
+                {"name": "netxms", "url": "https://otro.example/debian", "suite": "trixie",
+                 "components": "main"}]},
+            "fichero": {"files": [
+                {"path": identity.NXAGENTE_CONF, "content": "lo mío", "mode": "0644"}]},
+            "paquete": {"packages": ["netxms-agent"]},
+            "servicio": {"services": {"netxms-agent": False}},
+        }
+        for ajuste, extra in choques.items():
+            with self.subTest(ajuste=ajuste):
+                lab = self._lab_con_agente()
+                self._nodo_de(lab, "wsp1")["configure"].update(extra)
+                with self.assertRaisesRegex(identity.LabError, "el agente lo pone el área"):
+                    identity.plan(mundo(), lab, env)
+
+    def test_el_agente_apagado_no_choca_con_lo_que_el_laboratorio_declara(self):
+        # Apagado no expande ni repositorio ni fichero: no hay nada que pisar, y el nodo
+        # puede declarar lo suyo sin que el motor se lo rechace.
+        lab = copy.deepcopy(laboratorio())
+        nodo = next(n for n in lab["nodes"] if n["role"] == "wsp1")
+        nodo["address"] = "10.44.1.50/24"
+        nodo["configure"] = {"agente": {"enabled": False},
+                             "repositories": [{"name": "netxms", "url": "https://mio.example/debian",
+                                               "suite": "trixie", "components": "main"}]}
+        config = self._nodo(identity.plan(mundo(), lab, entorno()), "wsp1")["configure"]
+        self.assertEqual([r["url"] for r in config["repositories"]], ["https://mio.example/debian"])
+
+    def _nodo_de(self, lab, role):
+        return next(n for n in lab["nodes"] if n["role"] == role)
