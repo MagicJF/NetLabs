@@ -12,6 +12,12 @@
 #              aviso que se tapa: la tarea sale con error y el `apply` con ella.
 #              Un nodo cuya ficha ya dice que la vista lo sondea como agente no produce
 #              ninguna llamada: el segundo `apply` no escribe.
+# LÍMITES:     no pone el agente en el invitado —eso lo hace el interior del nodo final, que
+#              va antes en el `apply` (`linux_interior.yml`, a partir del área `agente`)—:
+#              aquí sólo se comprueba que la vista lo ha **visto**. Y no lee las métricas:
+#              mira que la ficha del equipo diga que lo sondea como agente (`isNativeAgent`),
+#              no los valores de CPU, memoria, disco o procesos —esos los lee la vista—. Ni
+#              toca los equipos de red: en RouterOS no hay agente que poner (ADR 0027).
 # VER:         docs/diseno.md §7; docs/decisiones/0019-la-observabilidad-por-partes.md,
 #              docs/decisiones/0027-*.md
 
