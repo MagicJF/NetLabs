@@ -162,14 +162,28 @@ nodes:
         # desde un hilo de trabajo, que es de donde viene el «display must not be null».
         # La receta, la fuente y las huellas están en `parches/`.
         #
-        # Se comprueba «¿es el nuestro?» y no «¿falta?» a propósito: con una marca de
-        # fichero, una consola ya desplegada con el WAR del fabricante seguiría con el
-        # fallo para siempre, porque la marca existe y el comando no se repetiría. Así,
-        # una consola vieja converge en el apply siguiente y una parcheada no se toca.
+        # Son DOS pasos y no uno porque el motor decide «¿hace falta?» mirando si existe
+        # una marca, y una sola marca miente siempre en uno de los dos sentidos:
         #
-        # Y se baja a un temporal para comprobar la huella ANTES de mover: un corte a
+        #   1. que HAYA WAR — y su marca es el propio fichero, como estaba: si alguien
+        #      lo borra, el apply siguiente lo vuelve a bajar. Con sólo la marca del
+        #      parche, un WAR borrado no volvería nunca y la consola se quedaría muerta
+        #      con la marca puesta, que es peor que no tener parche;
+        #   2. que el WAR SEA EL NUESTRO — su marca es del parche: una consola ya
+        #      desplegada con el WAR del fabricante no se quedaría con el fallo para
+        #      siempre, porque esta marca no existe todavía.
+        #
+        # Los dos bajan a un temporal y comprueban la huella ANTES de mover: un corte a
         # medias no puede dejar un WAR truncado en su sitio, que el motor daría por
         # bueno para siempre. 53 744 562 bytes.
+        - run: >-
+            curl -fsSL -o /tmp/nxmc.war.parte
+            https://github.com/MagicJF/NetLabs/releases/download/nxmc-7.0.4-parche-1/nxmc-7.0.4-parche-1.war &&
+            echo "56612f33ee5b26f048e0e99f9f1d37422abfa4bbfb3a48178337de23f5547d8a  /tmp/nxmc.war.parte" |
+            sha256sum -c - &&
+            mv /tmp/nxmc.war.parte /var/lib/tomcat11/webapps/nxmc.war &&
+            systemctl restart tomcat11
+          creates: /var/lib/tomcat11/webapps/nxmc.war
         - run: >-
             if [ "$(sha256sum /var/lib/tomcat11/webapps/nxmc.war | cut -d' ' -f1)" !=
             "56612f33ee5b26f048e0e99f9f1d37422abfa4bbfb3a48178337de23f5547d8a" ]; then

@@ -166,9 +166,17 @@ enseña los parámetros del agente. Nada más del laboratorio cambia.
 
 **Y un defecto de la versión anterior que esto corrige de paso.** La descarga llevaba
 `creates:` apuntando al propio WAR, así que una consola ya desplegada **nunca** se sustituía:
-la marca existía y el comando no se repetía —el propio ADR lo avisaba al final—. Ahora la
-marca es del **parche** (`.nxmc-parche-1`), no del WAR, y el comando comprueba además
-**«¿es el nuestro?»** mirando la huella del WAR instalado: una consola que ya estaba
-desplegada con el WAR del fabricante converge en el `apply` siguiente, y una ya parcheada no
-se toca. No depende de que nadie se acuerde de borrar ficheros a mano. Y como la marca lleva
-la versión del parche, el día que haya que rehacerlo la marca es otra y vuelve a correr.
+la marca existía y el comando no se repetía —el propio ADR lo avisaba al final—. Ahora son
+**dos pasos**, porque el motor decide «¿hace falta?» por la existencia de una marca y una
+sola mentiría en uno de los dos sentidos:
+
+1. **que haya WAR** — su marca es el propio fichero, como estaba: si alguien lo borra, el
+   `apply` siguiente lo vuelve a bajar. Con sólo la marca del parche, un WAR borrado no
+   volvería nunca y la consola se quedaría muerta con la marca puesta, que es peor que no
+   tener parche;
+2. **que el WAR sea el nuestro** — su marca es del parche (`.nxmc-parche-1`), así que una
+   consola ya desplegada con el WAR del fabricante converge en el `apply` siguiente y una
+   ya parcheada no se toca.
+
+Y como la marca lleva la versión del parche, el día que haya que rehacerlo la marca es otra
+y vuelve a correr.
