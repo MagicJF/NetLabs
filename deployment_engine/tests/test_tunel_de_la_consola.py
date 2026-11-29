@@ -3,14 +3,16 @@
 #              HTTP de Tomcat, en el 8080; el 443 del invitado no tiene a nadie
 #              escuchando, así que publicar ESE puerto dejaba el reenvío del nodo
 #              apuntando al vacío (cada visita moría con «connection reset by peer»).
-#              Y que un túnel abierto ANTES de ese cambio no se conserve: el guion que
-#              ya tiene el invitado se compara con el declarado y sólo se reescribe si
-#              difieren. Esta prueba mide el `-R` de la consola y esa comparación con
-#              puertos INVENTADOS, para que una constante escondida se caiga.
+#              Y que un invitado que quedó con el guion viejo no se conserve: el fichero
+#              `/etc/netlabs/tunnel.sh` que declara `apply --site` se compara con el que
+#              hay y, si difiere, se reescribe y se pide el reinicio de su servicio. Esta
+#              prueba mide el `-R` de la consola y esa convergencia con puertos
+#              INVENTADOS, para que una constante escondida se caiga.
 # INVARIANTES: no habla con el hipervisor ni toca el repositorio; biblioteca estándar
 #              (unittest). El destino es el puerto REAL de la consola, no `local_web_port`.
-# VER:         deployment_engine/tools/site_console.py; `apply --site` en ./netlabs
+# VER:         deployment_engine/tools/site_console.py, deployment_engine/playbooks/site.yml
 
+import importlib.util
 import pathlib
 import sys
 import unittest
@@ -18,7 +20,15 @@ import unittest
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(RAIZ / "deployment_engine" / "tools"))
 
+import converge  # noqa: E402
 import site_console  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location(
+    "netlabs_filtros", RAIZ / "deployment_engine" / "filter_plugins" / "netlabs.py")
+filtros = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(filtros)
+
+TUNEL = "/etc/netlabs/tunnel.sh"
 
 
 def _entorno(ssh=2231, web=8453):
@@ -29,6 +39,13 @@ def _entorno(ssh=2231, web=8453):
 SECRETOS = {"pve_tunnel_usuario": "tunel", "pve_tunnel_salida_host": "salida.example",
             "pve_tunnel_salida_puerto": "443"}
 CLAVE = "[CLAVE PRIVADA DE PRUEBA — NO ES UNA CLAVE]"
+
+
+def _nodo(env=None):
+    """El nodo que `site.yml` converge: el invitado de gestión con su guion declarado."""
+    return {"name": "netxms", "configure": {"files": [
+        {"path": TUNEL, "mode": "0755", "restart": "netlabs-tunnel",
+         "content": site_console.contenido_de_tunel(env or _entorno(), SECRETOS)}]}}
 
 
 class LaConsolaSePublicaEnSuPuertoReal(unittest.TestCase):
@@ -48,32 +65,52 @@ class LaConsolaSePublicaEnSuPuertoReal(unittest.TestCase):
         guion = site_console.script(_entorno(), SECRETOS, CLAVE)
         self.assertIn("-R 2231:localhost:22", guion)
 
+    def test_el_filtro_devuelve_el_mismo_guion_que_la_consola(self):
+        # `site.yml` no copia la plantilla: la pide por el filtro, que llama a la misma
+        # función que la consola. Una sola definición del guion.
+        self.assertEqual(
+            filtros.netlabs_tunel_de_la_consola(_entorno(), SECRETOS),
+            site_console.contenido_de_tunel(_entorno(), SECRETOS))
+        self.assertIn("-R 8453:localhost:8080",
+                      filtros.netlabs_tunel_de_la_consola(_entorno(), SECRETOS))
 
-class ElTunelAbiertoSeActualiza(unittest.TestCase):
-    """`site_console.cambios_del_tunel`: un túnel ya abierto, ¿hay que reescribirlo?"""
 
-    def test_un_tunel_que_publicaba_el_443_muerto_se_actualiza(self):
-        # Un invitado que quedó con el guion viejo (`-R ...:localhost:443`) tiene que
-        # corregirse al repetir `apply --site`: el destino declarado es el 8080.
+class ElTunelDelInvitadoSeConvergePorElCamino(unittest.TestCase):
+    """El fichero declarado, por la maquinaria de siempre (`converge.linux_ops`)."""
+
+    def test_un_invitado_con_el_443_muerto_se_reescribe_y_reinicia(self):
+        # Un invitado que quedó publicando el 443 muerto tiene que corregirse: la
+        # convergencia escribe el fichero declarado (el 8080) y pide el reinicio del
+        # servicio, que es lo que hace que lo relea. Sin el reinicio, el fichero nuevo
+        # no cambia nada.
         viejo = site_console.contenido_de_tunel(_entorno(), SECRETOS).replace(
             "localhost:8080", "localhost:443")
-        cambia, deseado = site_console.cambios_del_tunel(viejo, _entorno(), SECRETOS)
-        self.assertTrue(cambia)
-        self.assertIn("-R 8453:localhost:8080", deseado)
+        actual = {"hostname": "netxms", "files": {TUNEL: converge._sha256(viejo)}}
+        ops = converge.linux_ops(_nodo(), actual)
+        efectos = [op["effect"] for op in ops]
+        self.assertIn(f"fichero {TUNEL}", efectos)
+        self.assertTrue(any("try-restart netlabs-tunnel" in op["cmd"][2] for op in ops),
+                        "un fichero que es la configuración del servicio tiene que releerse")
 
-    def test_un_tunel_ya_al_dia_no_se_toca(self):
-        # El segundo `apply --site` no escribe: si el invitado ya publica el destino
-        # declarado, no hay cambio y no se reinicia el servicio (§2.7).
+    def test_un_invitado_ya_al_dia_no_se_toca(self):
+        # El segundo apply no escribe: si el invitado ya tiene el fichero declarado y su
+        # servicio ya lo releyó, no hay ni una operación (§2.7).
         al_dia = site_console.contenido_de_tunel(_entorno(), SECRETOS)
-        cambia, _ = site_console.cambios_del_tunel(al_dia, _entorno(), SECRETOS)
-        self.assertFalse(cambia)
+        huella = converge._sha256(al_dia)
+        actual = {"hostname": "netxms", "files": {TUNEL: huella}, "modes": {TUNEL: "755"},
+                  "reloads": {TUNEL: huella}}
+        self.assertEqual(converge.linux_ops(_nodo(), actual), [])
 
-    def test_un_invitado_sin_guion_cuenta_como_desactualizado(self):
-        # Si no se pudo leer el guion (invitado sin camino, lectura fallida), hay que
-        # escribirlo: no se da por bueno lo que no se ha leído.
-        cambia, deseado = site_console.cambios_del_tunel(None, _entorno(), SECRETOS)
-        self.assertTrue(cambia)
-        self.assertIn("-R 8453:localhost:8080", deseado)
+    def test_una_recarga_que_quedó_a_medias_se_reintenta(self):
+        # Si el apply se cortó tras escribir el fichero y antes de reiniciar, el fichero
+        # ya coincide pero la recarga no: la siguiente pasada la recupera en vez de darse
+        # por buena.
+        al_dia = site_console.contenido_de_tunel(_entorno(), SECRETOS)
+        huella = converge._sha256(al_dia)
+        actual = {"hostname": "netxms", "files": {TUNEL: huella}, "modes": {TUNEL: "755"},
+                  "reloads": {}}
+        ops = converge.linux_ops(_nodo(), actual)
+        self.assertTrue(any("try-restart netlabs-tunnel" in op["cmd"][2] for op in ops))
 
 
 if __name__ == "__main__":

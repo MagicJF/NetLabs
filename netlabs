@@ -29,19 +29,12 @@ sys.path.insert(0, str(MOTOR / "tools"))
 import checks  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
-import site_console  # noqa: E402
 
 
 def entorno():
     import yaml
 
     return yaml.safe_load((RAIZ / "netlabs.yml").read_text())
-
-
-def secretos():
-    import yaml
-
-    return yaml.safe_load((RAIZ / "secrets.yml").read_text())
 
 
 def log_de(verbo: str, lab: str | None) -> pathlib.Path:
@@ -333,62 +326,6 @@ def _clave_del_sitio(env: dict, log: pathlib.Path) -> pathlib.Path:
     return clave
 
 
-def _ssh_del_camino(clave: pathlib.Path, puerto: int) -> list[str]:
-    """Un SSH al invitado de gestión POR el camino ya abierto (su reenvío inverso).
-
-    Es la misma puerta que usa `apply`: la clave del túnel está autorizada en su
-    `authorized_keys` porque la deja la consola al abrir el camino.
-    """
-    return ["ssh", "-i", str(clave), "-p", str(puerto), "-o", "BatchMode=yes",
-            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-            "-o", "LogLevel=ERROR", "root@127.0.0.1"]
-
-
-def _dejar_el_tunel_al_dia(clave: pathlib.Path, puerto: int, env: dict, secrets: dict) -> int:
-    """Deja el túnel del invitado que YA estaba abierto igual al declarado.
-
-    Entra por el propio camino y no por la consola: la consola se usa una sola vez, así
-    que un túnel abierto ANTES de un cambio de destino se corrige por donde ya se entra,
-    no volviendo a la puerta de emergencia. Se compara lo que el invitado tiene con lo
-    declarado y sólo se escribe —y sólo se reinicia el servicio— si difieren; un túnel
-    ya al día no se toca (`docs/diseno.md` §2.7).
-
-    El reinicio lo pide un `systemctl` que tumba ESTE mismo camino —lo que se reinicia es
-    el reenvío por el que se ha entrado—, así que su SSH se corta: no se lee su código.
-    Se comprueba leyendo de vuelta: el camino vuelve a escuchar (el servicio se levanta
-    solo) y su guion tiene que decir el destino declarado. Un reinicio que no lo dejó así
-    es un fallo, no un verde.
-    """
-    ssh = _ssh_del_camino(clave, puerto)
-    leido = subprocess.run(ssh + ["cat /etc/netlabs/tunnel.sh"], capture_output=True, text=True)
-    cambia, deseado = site_console.cambios_del_tunel(
-        leido.stdout if leido.returncode == 0 else None, env, secrets)
-    if not cambia:
-        print("el túnel del invitado ya publica el destino declarado")
-        return 0
-    print("el túnel del invitado publicaba un destino viejo: se deja al día por el camino")
-    escrito = subprocess.run(
-        ssh + ["cat > /etc/netlabs/tunnel.sh && chmod 755 /etc/netlabs/tunnel.sh"],
-        input=deseado, capture_output=True, text=True)
-    if escrito.returncode != 0:
-        print(f"no se pudo dejar el guion del túnel en el invitado: {escrito.stderr.strip()}")
-        return 1
-    subprocess.run(ssh + ["systemctl restart netlabs-tunnel"], capture_output=True, text=True)
-    # El reenvío cae con el reinicio y vuelve solo: se sondea el alza, no se espera a
-    # ciegas. Después se lee de vuelta y se compara con lo declarado.
-    limite = time.time() + 30
-    while time.time() < limite and not _escucha(puerto):
-        time.sleep(1)
-    vuelto = subprocess.run(ssh + ["cat /etc/netlabs/tunnel.sh"], capture_output=True, text=True)
-    if not _escucha(puerto) or vuelto.returncode != 0 or \
-            vuelto.stdout.rstrip("\n") != deseado.rstrip("\n"):
-        print(f"el túnel del invitado no quedó con el destino declarado tras reiniciarlo "
-              f"({vuelto.stderr.strip() or 'sin respuesta'}).")
-        return 1
-    print("el túnel del invitado ya publica el destino declarado")
-    return 0
-
-
 def verbo_apply_site() -> int:
     import json
 
@@ -396,6 +333,12 @@ def verbo_apply_site() -> int:
     log = log_de("site", None)
     clave = _clave_del_sitio(env, log)
     publica = clave.with_suffix(".pub").read_text().strip()
+    puerto = env["management"]["tunnel"]["local_ssh_port"]
+    # Se mira el camino ANTES de site.yml: ese mismo playbook, cuando ya está abierto,
+    # deja al día el túnel del invitado por el propio camino —y puede reiniciar su
+    # servicio, con lo que el puerto parpadea—. Decidir aquí si hay que abrirlo por la
+    # consola evita confundir ese parpadeo con «no hay camino».
+    camino_abierto = _escucha(puerto)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
     codigo = ansible("site.yml", {"netlabs_plan_out": destino}, log)
@@ -404,16 +347,9 @@ def verbo_apply_site() -> int:
         return codigo
 
     sitio = json.loads(destino.read_text())
-    puerto = env["management"]["tunnel"]["local_ssh_port"]
-    if _escucha(puerto):
-        # El camino ya está abierto: no se vuelve a la consola. Se entra por él para
-        # dejar su guion al día —un túnel abierto antes de un cambio de destino
-        # publicaría el viejo para siempre—; si no cambió, no escribe.
-        codigo = _dejar_el_tunel_al_dia(clave, puerto, env, secretos())
-        if codigo != 0:
-            print(f"\ninforme: {log.relative_to(RAIZ)}")
-            return codigo
-    else:
+    if not camino_abierto:
+        # La consola es la única puerta que existe antes de que haya red: se usa una sola
+        # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
         codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
         if codigo != 0:

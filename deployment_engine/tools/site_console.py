@@ -49,20 +49,6 @@ exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
 """
 
 
-def cambios_del_tunel(actual: str | None, env: dict, secrets: dict) -> tuple[bool, str]:
-    """¿Hay que reescribir el guion del túnel de un invitado que ya existe?
-
-    Devuelve si cambia y el contenido declarado. Un túnel abierto ANTES de este cambio
-    publicaba el `443` muerto del invitado: repetir `apply --site` tenía que corregirlo,
-    no conservarlo. Con el camino ya abierto no se vuelve a la consola —se usa una sola
-    vez—, así que quien converge lee lo que el invitado tiene, lo compara con lo
-    declarado y sólo escribe si difieren: un túnel ya al día no se toca (`docs/diseno.md`
-    §2.7). Sin guion en el invitado (`actual` nulo) hay que escribirlo.
-    """
-    deseado = contenido_de_tunel(env, secrets)
-    return (actual or "").rstrip("\n") != deseado.rstrip("\n"), deseado
-
-
 def script(env: dict, secrets: dict, clave_privada: str) -> str:
     """El guion que la consola escribe en el invitado la PRIMERA vez.
 
