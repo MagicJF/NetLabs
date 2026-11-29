@@ -1037,10 +1037,15 @@ def _user_ops(declarados: list, actuales: list, routeros_clave: str) -> list[dic
 # Fuera de las rutas que el laboratorio declara, para no pisar lo suyo.
 MARCA_DIR = "/var/lib/netlabs"
 
+# Un paquete declarado puede fijar su versión (`curl=8.14.1-2`): la petición entera es lo
+# que entiende `apt-get`, pero `dpkg-query` sólo conoce **nombres**, y preguntarle por la
+# petición literal —`curl=8.14.1-2`— diría siempre que no está y el paquete se
+# reinstalaría en cada pasada. El sondeo pregunta por el nombre (`${p%%=*}`) y guarda la
+# petición entera como clave, que es lo que cambia al cambiar la versión fijada.
 LINUX_STATE_SCRIPT = """\
 echo "HOST:$(hostname)"
 for p in {packages}; do
-  if dpkg-query -W -f='${{Status}}' "$p" 2>/dev/null | grep -q 'install ok installed'; then
+  if dpkg-query -W -f='${{Status}}' "${{p%%=*}}" 2>/dev/null | grep -q 'install ok installed'; then
     echo "PKG:$p:1"
   else
     echo "PKG:$p:0"
@@ -1418,7 +1423,10 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
                 "export DEBIAN_FRONTEND=noninteractive\n"
                 f"apt-get install -y -qq --no-install-recommends {lista} || exit $?\n"
                 f"for p in {lista}; do\n"
-                "  dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null"
+                # La petición puede traer la versión fijada (`curl=8.14.1-2`); `dpkg-query`
+                # sólo conoce el nombre, así que se le pregunta por `nombre`, no por la
+                # petición entera, que diría siempre que no está y fallaría la tarea.
+                "  dpkg-query -W -f='${Status}' \"${p%%=*}\" 2>/dev/null"
                 " | grep -q 'install ok installed' || {\n"
                 "    echo \"el paquete $p no quedó instalado\" >&2\n"
                 "    exit 1\n"
@@ -2187,34 +2195,47 @@ def netxms_agente_cmd(api: str, id_objeto, intervalo: int,
     a que la vista lo haya hecho, mirando su ficha hasta que deje de decir que no hay
     agente. El tope sale del intervalo **leído de la vista** (`intervalo`) más un colchón:
     suponerlo corto —se creía que sondaba cada ~30 s cuando sondea cada hora— rendía la
-    espera antes que el sondeo. Sale en el instante en que lo ve, y si el tope se agota
-    sale con error —el fallo se dice, no se tapa—, que es lo que hace fallar a la tarea
-    que lo ejecuta.
+    espera antes que el sondeo. El tope es una **hora límite**: se fija el instante de fin
+    y tanto la consulta como la pausa se recortan a lo que de él quede, de modo que el
+    tiempo total no supere el anunciado por mucho que una consulta tarde. Sale en el
+    instante en que lo ve, y si el tope se agota sale con error —el fallo se dice, no se
+    tapa—, que es lo que hace fallar a la tarea que lo ejecuta.
     """
     idn = int(id_objeto)
     segundos_intervalo = max(1, int(intervalo))
     tope = segundos_intervalo + NETXMS_AGENTE_MARGEN
-    intentos = max(1, -(-tope // max(1, int(espera))))
+    pausa = max(1, int(espera))
     # El descriptor del testigo se prepara **dentro de cada vuelta**: un heredoc se
     # consume al leerlo —en el `sh` de Debian es una tubería—, así que el que se prepara
     # una sola vez deja a las vueltas siguientes sin `Authorization` y un agente que
     # aparezca después de la primera consulta no se puede comprobar. El testigo se lee
     # una vez de la entrada y viaja por el descriptor, nunca en la línea de órdenes.
+    #
+    # El tope se cuenta con reloj (`date +%s`), no por número de vueltas: contar vueltas
+    # limita las pausas, no el tiempo total, y una API que acepta la conexión pero no
+    # responde se lleva sus 60 s de `--max-time` en cada consulta —las 244 vueltas del
+    # intervalo de una hora enhebrarían unas cinco horas aunque se anunciaran 3660 s—. Se
+    # fija el instante de fin y se recorta a lo que quede tanto la consulta como la pausa.
     script = (
         "IFS= read -r t || true\n"
-        "i=0\n"
-        f"while [ \"$i\" -lt {intentos} ]; do\n"
+        f"fin=$(( $(date +%s) + {tope} ))\n"
+        "while [ \"$(date +%s)\" -lt \"$fin\" ]; do\n"
+        "resto=$(( fin - $(date +%s) ))\n"
+        "  [ \"$resto\" -lt 1 ] && resto=1\n"
         "exec 3<<EOF\n"
         "Authorization: Bearer $t\n"
         "EOF\n"
-        f"  if curl -sS {NETXMS_TOPE} --fail-with-body -X GET -H @/dev/fd/3 "
+        f"  if curl -sS {NETXMS_TOPE} --max-time \"$resto\" --fail-with-body -X GET -H @/dev/fd/3 "
         f"{api}/objects/{idn} | grep -q '\"isNativeAgent\": *true'; then\n"
         "    echo \"la vista sondea el equipo "
         f"{idn} como agente: CPU, memoria, disco y procesos\"\n"
         "    exit 0\n"
         "  fi\n"
-        "  i=$((i+1))\n"
-        f"  sleep {int(espera)}\n"
+        "resto=$(( fin - $(date +%s) ))\n"
+        f"pausa={pausa}\n"
+        "  [ \"$pausa\" -gt \"$resto\" ] && pausa=$resto\n"
+        "  [ \"$pausa\" -lt 1 ] && pausa=1\n"
+        "  sleep \"$pausa\"\n"
         "done\n"
         f"echo \"la vista no ha visto el agente del equipo {idn} en "
         f"{tope} s (sondea cada {segundos_intervalo} s)\" >&2\n"

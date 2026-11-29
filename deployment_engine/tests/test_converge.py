@@ -222,6 +222,39 @@ class ElInteriorLinux(unittest.TestCase):
             converge.linux_ops(nodo, {"hostname": "netxms",
                                       "packages": {"netxms-agent": True}}), [])
 
+    def test_un_paquete_con_version_fijada_se_comprueba_por_su_nombre(self):
+        # El laboratorio puede fijar la versión (`curl=8.14.1-2`): es lo que entiende
+        # `apt-get`, pero `dpkg-query` sólo conoce **nombres**, y preguntarle por la
+        # petición entera diría siempre que no está. La comprobación del efecto separa el
+        # nombre de la versión, y la clave sigue siendo la petición, que es lo que cambia
+        # al cambiar la versión fijada.
+        nodo = self.nodo(packages=["curl=8.14.1-2"])
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "packages": {}})
+        self.assertEqual(len(ops), 1)
+        self.assertIn("apt-get install", ops[0]["cmd"][2])
+        self.assertIn("curl=8.14.1-2", ops[0]["cmd"][2])
+        # No se le pregunta a `dpkg` por la petición literal, sino por su nombre.
+        self.assertIn("${p%%=*}", ops[0]["cmd"][2])
+        self.assertNotIn('"$p"', ops[0]["cmd"][2])
+        self.assertEqual(ops[0]["effect"], "paquetes: curl=8.14.1-2")
+
+    def test_un_paquete_con_version_fijada_instalado_no_se_toca(self):
+        # Si el paquete ya está, la clave es la petición entera y el sondeo la lee igual:
+        # el segundo `apply` no vuelve a instalar.
+        nodo = self.nodo(packages=["curl=8.14.1-2"])
+        self.assertEqual(
+            converge.linux_ops(nodo, {"hostname": "netxms",
+                                      "packages": {"curl=8.14.1-2": True}}), [])
+
+    def test_el_sondeo_pregunta_por_el_nombre_del_paquete_declarado(self):
+        # El sondeo guarda la petición entera como clave —para que un cambio de versión
+        # fijada cuente como diferencia— pero pregunta a `dpkg` por el nombre.
+        nodo = self.nodo(packages=["curl=8.14.1-2"])
+        sondeo = converge.linux_probe(nodo)
+        self.assertIn("for p in curl=8.14.1-2; do", sondeo)
+        self.assertIn('dpkg-query -W -f=\'${Status}\' "${p%%=*}"', sondeo)
+        self.assertIn('echo "PKG:$p:1"', sondeo)
+
     def test_el_sondeo_pregunta_por_los_ficheros_declarados(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n"}])
         self.assertIn("/etc/x.conf", converge.linux_probe(nodo))
@@ -2970,27 +3003,32 @@ class LaVistaMiraPorDentroAlNodoFinal(unittest.TestCase):
     def test_el_sondeo_del_agente_agota_el_tope_y_lo_dice(self):
         # Agotar el tope es un fallo, no un aviso: el sondeo sale con error y con el
         # motivo delante —el equipo, el tiempo esperado y el intervalo del que salió—, y
-        # quien lo ejecuta falla.
+        # quien lo ejecuta falla. El tope es una **hora límite** —se fija el instante de
+        # fin (intervalo + colchón = 30 + 60) y se sondea hasta él—, no un número fijo de
+        # vueltas que dejaría crecer el tiempo total con el de cada consulta.
         script = converge.netxms_agente_cmd("http://vista/api/v1", 7, 30, espera=1)[2]
-        # El tope no es un número fijo: es el intervalo leído más el colchón (30 + 60),
-        # repartido en vueltas de `espera`.
-        self.assertIn('while [ "$i" -lt 90 ]', script)
+        self.assertIn("fin=$(( $(date +%s) + 90 ))", script)
+        self.assertIn('while [ "$(date +%s)" -lt "$fin" ]', script)
         self.assertIn("no ha visto el agente", script)
         self.assertIn("en 90 s (sondea cada 30 s)", script)
         self.assertIn("exit 1", script)
         # Y no espera a ciegas: se sale en el instante en que la ficha lo dice.
         self.assertIn("exit 0", script)
+        # Cada consulta y cada pausa quedan recortadas a lo que reste del tope: una API
+        # que acepta la conexión y no responde no alarga la espera más allá de él.
+        self.assertIn('--max-time "$resto"', script)
+        self.assertIn('sleep "$pausa"', script)
 
     def test_el_tope_se_deriva_del_intervalo_leido(self):
         # El tope es el intervalo **más el colchón**, no el intervalo a secas ni una cifra
         # fija: la creencia de que la vista sondeaba cada ~30 s dejaba el tope por debajo
         # del intervalo real (una hora) y la espera fallaba siempre. Con otro intervalo, el
         # tope cambia con él.
-        for intervalo, vueltas in ((60, 8), (600, 44), (3600, 244)):
+        for intervalo in (60, 600, 3600):
             with self.subTest(intervalo=intervalo):
                 script = converge.netxms_agente_cmd("http://vista/api/v1", 7, intervalo,
                                                     espera=15)[2]
-                self.assertIn(f'while [ "$i" -lt {vueltas} ]', script)
+                self.assertIn(f"fin=$(( $(date +%s) + {intervalo + 60} ))", script)
                 self.assertIn(f"(sondea cada {intervalo} s)", script)
 
     def test_sin_lectura_valida_el_intervalo_cae_al_defecto_del_servicio(self):
