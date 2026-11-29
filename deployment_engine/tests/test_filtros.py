@@ -122,5 +122,38 @@ class LaHuellaDelMapaPorElFiltro(unittest.TestCase):
         self.assertEqual(plan["motivo"], "la huella no cuadraba")
 
 
+class LasBocasSinCableNacenCaidas(unittest.TestCase):
+    """Una boca libre nace con el enlace bajado, no sólo colgada de un puente ciego."""
+
+    def test_la_boca_sin_cable_lleva_link_down_y_las_demas_no(self):
+        """La tarjeta de una boca libre se crea con `link_down=1`; las demás, no.
+
+        Demuestra que una boca sin cable no queda en marcha dentro del hipervisor: el
+        puente ciego la aísla de las otras tarjetas, pero sin bajar el enlace el invitado
+        la ve conectada y el plano dice que hay un cable que nadie declaró.
+        """
+        nodo = {
+            "vmid": 100, "cores": 1, "memory": 256, "disk": 1,
+            "guest": "qemu", "name": "swa1", "description": "netlabs lab=z_bocas role=swa1",
+            "image": "chr-7.25.1.raw",
+            "interfaces": [
+                {"index": 0, "mac": "BC:24:11:00:64:00", "bridge": "z_swa1p1_swc1p1",
+                 "dummy": False, "network": "lan1"},
+                {"index": 1, "mac": "BC:24:11:00:64:01", "bridge": "z_swa1libres",
+                 "dummy": True, "network": None},
+                {"index": 2, "mac": "BC:24:11:00:64:02", "bridge": "vmbr30",
+                 "dummy": False, "management": True, "network": None},
+            ],
+        }
+        entorno = {"proxmox": {"storage_guests": "local", "storage": "local",
+                               "template_lxc": "local:vztmpl/debian"}}
+        cuerpo = filtros.FilterModule().filters()["netlabs_create_body"](
+            nodo, entorno, "z_bocas")
+        self.assertEqual(cuerpo["net1"],
+                         "virtio=BC:24:11:00:64:01,bridge=z_swa1libres,link_down=1")
+        self.assertNotIn("link_down", cuerpo["net0"])
+        self.assertNotIn("link_down", cuerpo["net2"])
+
+
 if __name__ == "__main__":
     unittest.main()

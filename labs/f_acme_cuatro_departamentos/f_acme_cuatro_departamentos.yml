@@ -43,6 +43,16 @@
 # reparte direcciones de redes que no son suyas. Los puestos piden por DHCP con reserva
 # (.50 y .51): siguen siendo clientes DHCP, pero siempre reciben la misma dirección, que
 # es lo que permite verlos en el mapa de la vista sin adivinar.
+#
+# Cada equipo de red declara su aparato real (`model`) y cada cable dice a qué BOCA de ese
+# aparato va —`sfp-sfpplus1`, no un número—. El aparato elige la FORMA de la máquina
+# emulada: cuántas bocas tiene, cómo se llaman y de qué tipo son, y el motor renombra en
+# RouterOS cada tarjeta al nombre real de su boca. Lo que NO cambia es el tamaño del
+# invitado —núcleos, memoria y disco siguen siendo los de `resources`— ni se emula nada
+# del silicio: conmutación en hardware, PoE, fibra o caudal no existen aquí. Es un aparato
+# de verdad por su forma, no por su motor (ver docs/decisiones/0034). Y el aparato es del
+# TAMAÑO QUE EL EQUIPO NECESITA: tres o cuatro patas de laboratorio piden un trasto
+# pequeño, no un switch de cuarenta y ocho bocas.
 
 lab: f_acme_cuatro_departamentos
 
@@ -81,21 +91,29 @@ networks:
 
 nodes:
   # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
+  # `swc3` junta tres cables —el router del proveedor y los dos de borde—: un aparato de
+  # cinco bocas (una de cobre y cuatro jaulas) es el que le viene por tamaño, y le deja
+  # dos jaulas de sobra, que es lo que tiene de verdad un trasto así en un rack.
   - role: swc3
     type: switch
     stage: 1
+    model: CRS305-1G-4S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [transito, transito, transito]   # rtp1, rte1, rte2
+    # rtp1 (cobre), rte1 (jaula), rte2 (jaula): cada punta dice su boca.
+    networks: {ether1: transito, sfp-sfpplus1: transito, sfp-sfpplus2: transito}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
 
+  # El router del proveedor con una sola pata de laboratorio: el router más pequeño de
+  # MikroTik (cinco bocas de cobre), no un trasto de doce.
   - role: rtp1
     type: router
     stage: 1
+    model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [transito]
+    networks: {ether1: transito}
     address: 198.51.100.1/26
     configure:
       addresses:
@@ -110,11 +128,15 @@ nodes:
       snmp: {enabled: true}
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
+  # Tres patas de laboratorio y una jaula SFP para el tránsito del proveedor: el borde
+  # es un router pequeño con fibra (`hEX S`), no un chasis de operador.
   - role: rte1
     type: router
     stage: 1
+    model: hEX S
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [transito, ny, ny_salida]   # p1 = proveedor, p2 = Nueva York, p3 = salida
+    # ether1 = Nueva York, ether2 = salida, sfp1 = proveedor.
+    networks: {ether1: ny, ether2: ny_salida, sfp1: transito}
     address: 198.51.100.2/26
     configure:
       addresses:
@@ -144,8 +166,9 @@ nodes:
   - role: rte2
     type: router
     stage: 1
+    model: hEX S
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [transito, tk, tk_salida]
+    networks: {ether1: tk, ether2: tk_salida, sfp1: transito}
     address: 198.51.100.3/26
     configure:
       addresses:
@@ -169,13 +192,16 @@ nodes:
 
   # --- el switch de la red de cada sede: aquí se juntan el borde y los dos routers --
   # Un switch no enruta: conmuta. Lleva los mismos recursos que un router —un núcleo y
-  # 256 MB— porque conmuta a la velocidad del cable y no tiene nada que calcular.
+  # 256 MB— porque conmuta a la velocidad del cable y no tiene nada que calcular. Tres
+  # patas de laboratorio: otra vez el aparato pequeño de cinco bocas.
   - role: swc1
     type: switch
     stage: 2
     after: [rte1]
+    model: CRS305-1G-4S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [ny, ny, ny]        # rte1, rta1, rta2
+    # ether1 = rte1, sfp-sfpplus1 = rta1, sfp-sfpplus2 = rta2.
+    networks: {ether1: ny, sfp-sfpplus1: ny, sfp-sfpplus2: ny}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -185,20 +211,24 @@ nodes:
     type: switch
     stage: 2
     after: [rte2]
+    model: CRS305-1G-4S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [tk, tk, tk]
+    networks: {ether1: tk, sfp-sfpplus1: tk, sfp-sfpplus2: tk}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
 
   # --- los cuatro routers de departamento: entre la red de la sede y su departamento -
+  # Dos patas de laboratorio: el router pequeño de cinco bocas de cobre.
   - role: rta1
     type: router
     stage: 2
     after: [swc1]
+    model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [ny, ny_ventas]
+    # ether1 = red de la sede, ether2 = el departamento.
+    networks: {ether1: ny, ether2: ny_ventas}
     address: 10.50.0.11/28
     configure:
       addresses:
@@ -222,8 +252,9 @@ nodes:
     type: router
     stage: 2
     after: [swc1]
+    model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [ny, ny_ingenieria]
+    networks: {ether1: ny, ether2: ny_ingenieria}
     address: 10.50.0.12/28
     configure:
       addresses:
@@ -246,8 +277,9 @@ nodes:
     type: router
     stage: 2
     after: [swc2]
+    model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [tk, tk_ventas]
+    networks: {ether1: tk, ether2: tk_ventas}
     address: 10.60.0.11/28
     configure:
       addresses:
@@ -270,8 +302,9 @@ nodes:
     type: router
     stage: 2
     after: [swc2]
+    model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [tk, tk_ingenieria]
+    networks: {ether1: tk, ether2: tk_ingenieria}
     address: 10.60.0.12/28
     configure:
       addresses:
@@ -291,13 +324,18 @@ nodes:
       snmp: {enabled: true}
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
-  # Cuatro patas: el router, los dos puestos y el servidor.
+  # Cuatro patas de laboratorio —el router, los dos puestos y el servidor—: el switch de
+  # acceso de ocho bocas de 2.5G y dos jaulas. Un acceso tiene bocas libres, que es lo
+  # que un armario de departamento enseña; las que no llevan cable salen caídas, como el
+  # aparato de verdad, no como un switch justo de cuatro.
   - role: swa1
     type: switch
     stage: 3
     after: [rta1]
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [ny_ventas, ny_ventas, ny_ventas, ny_ventas]     # router, wsp1, wsp2, svs1
+    # sfp-sfpplus1 = el router (el troncal), ether1/2 = los dos puestos, ether3 = el servidor.
+    networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, sfp-sfpplus1: ny_ventas}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -307,8 +345,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta2]
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [ny_ingenieria, ny_ingenieria, ny_ingenieria, ny_ingenieria]  # wsp3, wsp4, svs2
+    networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, sfp-sfpplus1: ny_ingenieria}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -318,8 +357,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta3]
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [tk_ventas, tk_ventas, tk_ventas, tk_ventas]     # router, wsp5, wsp6, svs3
+    networks: {ether1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas, sfp-sfpplus1: tk_ventas}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -329,8 +369,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta4]
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: [tk_ingenieria, tk_ingenieria, tk_ingenieria, tk_ingenieria]  # wsp7, wsp8, svs4
+    networks: {ether1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria, sfp-sfpplus1: tk_ingenieria}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -500,56 +541,59 @@ nodes:
       agente: {enabled: true}
 
 links:
+  # Cada punta dice la BOCA de su aparato, no un número: el motor la mapea a la tarjeta
+  # del invitado y renombra la interfaz de RouterOS a ese nombre. Un cable a una boca que
+  # el aparato no tiene es un error de validación.
   # Internet: el proveedor y su switch; no hay cable directo entre routers.
-  - a: {node: swc3, port: 1}
-    z: {node: rtp1, port: 1}
-  - a: {node: swc3, port: 2}
-    z: {node: rte1, port: 1}
-  - a: {node: swc3, port: 3}
-    z: {node: rte2, port: 1}
+  - a: {node: swc3, port: ether1}
+    z: {node: rtp1, port: ether1}
+  - a: {node: swc3, port: sfp-sfpplus1}
+    z: {node: rte1, port: sfp1}
+  - a: {node: swc3, port: sfp-sfpplus2}
+    z: {node: rte2, port: sfp1}
   # La red de cada sede, con su switch en medio.
-  - a: {node: rte1, port: 2}
-    z: {node: swc1, port: 1}
-  - a: {node: swc1, port: 2}
-    z: {node: rta1, port: 1}
-  - a: {node: swc1, port: 3}
-    z: {node: rta2, port: 1}
-  - a: {node: rte2, port: 2}
-    z: {node: swc2, port: 1}
-  - a: {node: swc2, port: 2}
-    z: {node: rta3, port: 1}
-  - a: {node: swc2, port: 3}
-    z: {node: rta4, port: 1}
+  - a: {node: rte1, port: ether1}
+    z: {node: swc1, port: ether1}
+  - a: {node: swc1, port: sfp-sfpplus1}
+    z: {node: rta1, port: ether1}
+  - a: {node: swc1, port: sfp-sfpplus2}
+    z: {node: rta2, port: ether1}
+  - a: {node: rte2, port: ether1}
+    z: {node: swc2, port: ether1}
+  - a: {node: swc2, port: sfp-sfpplus1}
+    z: {node: rta3, port: ether1}
+  - a: {node: swc2, port: sfp-sfpplus2}
+    z: {node: rta4, port: ether1}
   # Cada departamento: router, switch de acceso, dos puestos y un servidor.
-  - a: {node: rta1, port: 2}
-    z: {node: swa1, port: 1}
-  - a: {node: swa1, port: 2}
+  - a: {node: rta1, port: ether2}
+    z: {node: swa1, port: sfp-sfpplus1}
+  - a: {node: swa1, port: ether1}
     z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: 3}
+  - a: {node: swa1, port: ether2}
     z: {node: wsp2, port: 1}
-  - a: {node: swa1, port: 4}
+  - a: {node: swa1, port: ether3}
     z: {node: svs1, port: 1}
-  - a: {node: rta2, port: 2}
-    z: {node: swa2, port: 1}
-  - a: {node: swa2, port: 2}
+  - a: {node: rta2, port: ether2}
+    z: {node: swa2, port: sfp-sfpplus1}
+  - a: {node: swa2, port: ether1}
     z: {node: wsp3, port: 1}
-  - a: {node: swa2, port: 3}
+  - a: {node: swa2, port: ether2}
     z: {node: wsp4, port: 1}
-  - a: {node: swa2, port: 4}
+  - a: {node: swa2, port: ether3}
     z: {node: svs2, port: 1}
-  - a: {node: rta3, port: 2}
-    z: {node: swa3, port: 1}
-  - a: {node: swa3, port: 2}
+  - a: {node: rta3, port: ether2}
+    z: {node: swa3, port: sfp-sfpplus1}
+  - a: {node: swa3, port: ether1}
     z: {node: wsp5, port: 1}
-  - a: {node: swa3, port: 3}
+  - a: {node: swa3, port: ether2}
     z: {node: wsp6, port: 1}
-  - a: {node: swa3, port: 4}
+  - a: {node: swa3, port: ether3}
     z: {node: svs3, port: 1}
-  - a: {node: rta4, port: 2}
-    z: {node: swa4, port: 1}
-  - a: {node: swa4, port: 2}
+  - a: {node: rta4, port: ether2}
+    z: {node: swa4, port: sfp-sfpplus1}
+  - a: {node: swa4, port: ether1}
     z: {node: wsp7, port: 1}
-  - a: {node: swa4, port: 3}
+  - a: {node: swa4, port: ether2}
     z: {node: wsp8, port: 1}
-  - a: {node: swa4, port: 4}
+  - a: {node: swa4, port: ether3}
     z: {node: svs4, port: 1}

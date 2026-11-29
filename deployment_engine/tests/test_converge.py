@@ -1029,6 +1029,217 @@ class ElSwitchConmuta(unittest.TestCase):
         self.assertEqual([(o["method"], o["path"]) for o in ops],
                          [("DELETE", "/rest/interface/bridge/port/*3")])
 
+    def test_renombrar_una_boca_no_duplica_ni_borra_su_puerto_de_puente(self):
+        """Una boca que vuelve a su nombre de aparato conserva su puerto.
+
+        Demuestra que el puente se compara con el nombre que la tarjeta tendrá cuando
+        corra la renombrada de este mismo plan: comparándolo con el nombre de fábrica se
+        programaba un alta que ya existe y una baja por `.id` del puerto sano, y el
+        switch se quedaba sin esa pata.
+        """
+        nodo = self.nodo()
+        nodo["interfaces"] = [
+            {"index": 0, "network": "lan", "name": "sfp-sfpplus1", "default_name": "ether1"},
+            {"index": 1, "network": "lan", "name": "ether2", "default_name": "ether2"},
+            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+             "management": True},
+        ]
+        actual = {
+            "identity": {"name": "swc1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether1"},
+                {".id": "*2", "default-name": "ether2", "name": "ether2"},
+                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+            ],
+            "bridges": [{"name": "netlabs-lan"}],
+            "bridge_ports": [
+                {".id": "*a", "bridge": "netlabs-lan", "interface": "ether1"},
+                {".id": "*b", "bridge": "netlabs-lan", "interface": "ether2"},
+            ],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave", {}, None)
+        # Sólo la renombrada: ni un alta que ya estaba, ni una baja del puerto válido.
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("PATCH", "/rest/interface/*1")])
+        self.assertEqual(ops[0]["body"]["name"], "sfp-sfpplus1")
+
+
+class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
+    """Lo que se lee del equipo se compara con el nombre que tendrá al ejecutarse.
+
+    La lectura es ANTERIOR a la renombrada del mismo plan y renombrar no cambia el `.id`
+    de la tarjeta: si las áreas comparan contra el nombre viejo, vuelven a escribir lo
+    que ya estará hecho. Una dirección repetida la rechaza RouterOS y para el despliegue;
+    un puerto de puente o una traducción se dan de alta con el nombre nuevo antes de dar
+    de baja el viejo, que era el bueno.
+    """
+
+    @staticmethod
+    def nodo(configure=None):
+        return {
+            "role": "rte1", "name": "rte1", "type": "router",
+            "mgmt_address": "10.30.0.111",
+            "networks": [{"name": "lan1", "address": "10.44.1.0/24"}],
+            "interfaces": [
+                {"index": 0, "network": "lan1", "bridge": "b_rte1p1_wsp1p1",
+                 "name": "sfp-sfpplus1", "default_name": "ether1"},
+                {"index": 1, "network": None, "bridge": "vmbr30",
+                 "default_name": "ether2"},
+            ],
+            "configure": configure or {},
+        }
+
+    @staticmethod
+    def lectura(**areas):
+        """La lectura cruda: la boca aún se llama `ether1` y la gestión `ether2`."""
+        return {
+            "identity": {"name": "rte1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether1"},
+                {".id": "*2", "default-name": "ether2", "name": "ether2"},
+            ],
+            **areas,
+        }
+
+    @staticmethod
+    def renombradas(ops):
+        """Sólo las llamadas de renombrada, en el orden en que se van a ejecutar."""
+        return [(o["path"], o["body"].get("name")) for o in ops
+                if o["path"].startswith("/rest/interface/") and "/bridge" not in o["path"]]
+
+    def test_renombrar_una_boca_no_repite_la_direccion_que_ya_lleva(self):
+        """La dirección que ya vive en `ether1` no se vuelve a dar de alta en `sfp1`.
+
+        Demuestra el hallazgo de la revisión: comparando con la lectura cruda el plan
+        programaba un `PUT` de una dirección que ya estará puesta tras la renombrada, y
+        RouterOS para el despliegue por alta repetida.
+        """
+        nodo = self.nodo({"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]})
+        actual = self.lectura(addresses=[
+            {".id": "*a", "interface": "ether1", "address": "10.44.1.1/24"}])
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
+        self.assertEqual(self.renombradas(ops),
+                         [("/rest/interface/*2", "mgmt"),
+                          ("/rest/interface/*1", "sfp-sfpplus1")])
+
+    def test_renombrar_una_boca_no_duplica_la_traduccion_que_ya_lleva(self):
+        """La traducción que ya sale por `ether1` no se da de alta otra vez en `sfp1`."""
+        nodo = self.nodo({"nat": [{"out": "lan1"}]})
+        actual = self.lectura(nat=[{".id": "*n", "comment": "netlabs-salida",
+                                    "chain": "srcnat", "action": "masquerade",
+                                    "out-interface": "ether1"}])
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual([o["path"] for o in ops if "/firewall" in o["path"]], [])
+
+    def test_renombrar_una_boca_no_reescribe_su_servidor_de_direcciones(self):
+        """El servidor DHCP que ya vive en `ether1` no se reprograma sobre `sfp1`."""
+        nodo = self.nodo({
+            "addresses": [{"network": "lan1", "address": "10.44.1.1/24"}],
+            "dhcp_server": [{"network": "lan1", "pool": "10.44.1.100-10.44.1.199"}],
+        })
+        actual = self.lectura(
+            pools=[{"name": "netlabs-lan1", "ranges": "10.44.1.100-10.44.1.199",
+                    ".id": "*p"}],
+            dhcp_networks=[{"address": "10.44.1.0/24", "gateway": "10.44.1.1",
+                            ".id": "*r"}],
+            dhcp_servers=[{"name": "netlabs-lan1", "interface": "ether1",
+                           "address-pool": "netlabs-lan1", ".id": "*s"}])
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual([o["path"] for o in ops if "dhcp" in o["path"]], [])
+
+    def test_una_boca_que_vuelve_al_nombre_de_fabrica_se_renombra(self):
+        """La tarjeta renombrada antes a `ether2` vuelve a `ether1` si ése es su nombre.
+
+        Demuestra el hallazgo de la revisión: el plan omitía la renombrada cuando el
+        nombre deseado coincidía con el de fábrica, así que la tarjeta se quedaba como
+        `ether2` y la dirección se programaba sobre una `ether1` inexistente —RouterOS
+        la rechaza y el despliegue se para—.
+        """
+        nodo = self.nodo({"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]})
+        nodo["interfaces"][0]["name"] = "ether1"
+        actual = self.lectura(addresses=[
+            {".id": "*a", "interface": "ether2", "address": "10.44.1.1/24"}])
+        actual["interfaces"][0]["name"] = "ether2"
+        actual["interfaces"][1]["name"] = "mgmt"
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether1")])
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
+
+    def test_dos_bocas_que_vuelven_a_sus_nombres_de_fabrica_no_se_pisan(self):
+        """La cadena que baja de ordinal deja libre el nombre antes de usarlo.
+
+        El mismo `bocas: cableadas` que sube los nombres (`ether1→ether2, ether2→ether3`)
+        los baja al volver a las bocas de fábrica (`ether2→ether1, ether3→ether2`). Si se
+        aplicaran en el orden equivocado, la segunda renombrada chocaría con la tarjeta
+        que aún se llama `ether2`: se demuestra que la que libera el nombre va primero.
+        """
+        nodo = self.nodo({"addresses": [
+            {"network": "lan1", "address": "10.44.1.1/24"},
+            {"network": "lan2", "address": "10.44.2.1/24"},
+        ]})
+        nodo["interfaces"] = [
+            {"index": 0, "network": "lan1", "name": "ether1", "default_name": "ether1"},
+            {"index": 1, "network": "lan2", "name": "ether2", "default_name": "ether2"},
+            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+             "management": True},
+        ]
+        actual = {
+            "identity": {"name": "rte1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether2"},
+                {".id": "*2", "default-name": "ether2", "name": "ether3"},
+                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+            ],
+            "addresses": [
+                {".id": "*a", "interface": "ether2", "address": "10.44.1.1/24"},
+                {".id": "*b", "interface": "ether3", "address": "10.44.2.1/24"},
+            ],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops),
+                         [("/rest/interface/*1", "ether1"),
+                          ("/rest/interface/*2", "ether2")])
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
+
+    def test_volver_a_la_boca_de_fabrica_no_se_lleva_la_gestion(self):
+        """La pata de gestión no vuelve a su nombre de fábrica en la lectura del plan.
+
+        Con `bocas: cableadas` la gestión nace con el nombre que una boca de laboratorio
+        quiere para sí (`ether2`). Adelantar en la lectura que `mgmt` pasa a `ether2` la
+        convertía en una pata de laboratorio con una dirección sobrante, y el plan
+        programaba borrar su dirección de gestión: el siguiente `apply` cortaba el propio
+        acceso al router. Se demuestra que sólo se renombra la boca y que no se toca
+        ninguna dirección.
+        """
+        nodo = {
+            "role": "rte1", "name": "rte1", "type": "router",
+            "mgmt_address": "10.30.0.111",
+            "networks": [{"name": "lan1", "address": "10.44.1.0/24"}],
+            "interfaces": [
+                {"index": 0, "network": "lan1", "bridge": "b_rte1p1_wsp1p1",
+                 "name": "ether2", "default_name": "ether1"},
+                {"index": 1, "network": None, "bridge": "vmbr30", "name": "ether2",
+                 "default_name": "ether2", "management": True},
+            ],
+            "configure": {"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]},
+        }
+        actual = {
+            "identity": {"name": "rte1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether1"},
+                {".id": "*2", "default-name": "ether2", "name": "mgmt"},
+            ],
+            "addresses": [{".id": "*m", "interface": "mgmt",
+                           "address": "10.30.0.111/24"}],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether2")])
+        self.assertEqual([o for o in ops if o["method"] == "DELETE"], [],
+                         "el plan borra la dirección de gestión")
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")],
+                         ["/rest/ip/address"])
+
 
 class LasRutasEstaticasDelRouter(unittest.TestCase):
     """El área `routes` de un RouterOS: lo declarado se pone y lo marcado que sobra se quita.

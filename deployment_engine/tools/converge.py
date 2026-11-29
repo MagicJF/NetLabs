@@ -15,10 +15,12 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import ipaddress
 import json
 import os
+import re
 import shlex
 from urllib.parse import urlsplit
 
@@ -36,6 +38,12 @@ import plano
 # entonces un equipo vacío y le propone escribir lo que ya tiene.
 ROS_READS = (
     {"clave": "identity", "ruta": "/rest/system/identity"},
+    # Las interfaces por su nombre actual y su `default-name`: es lo que permite
+    # renombrar una boca a su nombre real sin perder de vista de qué tarjeta es —el
+    # `default-name` de fábrica sobrevive a la renombrada— y encontrar la pata de
+    # gestión por esa misma marca para renombrarla a `mgmt` (ADR 0032). No es un área
+    # que un laboratorio declare: `identity.AREAS["routeros"]` no la admite.
+    {"clave": "interfaces", "ruta": "/rest/interface"},
     {"clave": "addresses", "ruta": "/rest/ip/address"},
     {"clave": "routes", "ruta": "/rest/ip/route"},
     {"clave": "pools", "ruta": "/rest/ip/pool"},
@@ -47,10 +55,6 @@ ROS_READS = (
     {"clave": "snmp_community", "ruta": "/rest/snmp/community"},
     {"clave": "bridges", "ruta": "/rest/interface/bridge"},
     {"clave": "bridge_ports", "ruta": "/rest/interface/bridge/port"},
-    # Las interfaces del equipo: el motor las lee sólo para encontrar la pata de gestión
-    # por su `default-name` y renombrarla a `mgmt` (ADR 0032). No es un área que un
-    # laboratorio declare: `identity.AREAS["routeros"]` no la admite.
-    {"clave": "interfaces", "ruta": "/rest/interface"},
     # Las concesiones fijas de los nodos finales: una reserva no se puede leer del
     # invitado, vive en el servidor DHCP del router.
     {"clave": "dhcp_leases", "ruta": "/rest/ip/dhcp-server/lease"},
@@ -81,30 +85,49 @@ COMUNIDADES_DE_FABRICA = ("public", "default")
 # i es ether<i>, y la de gestión es la última. No es un número de un laboratorio: es
 # cómo se llama lo que el propio motor creó.
 def interface_of(node: dict, network: str) -> str | None:
-    """La pata que lleva una red de laboratorio, contada como la cuenta el router.
+    """El NOMBRE con el que el router conoce la pata que lleva una red de laboratorio.
 
-    Se recorre `interfaces` (que sí trae el índice de la tarjeta) y se numera desde
-    1: `net0` de la API es `ether1` de RouterOS. Contar por `networks` daría ether0
-    y, peor, devolvería None cuando la lista son dicts y no nombres.
+    Es el nombre REAL de la boca cuando el aparato es de catálogo (`sfp-sfpplus1`) y
+    `ether{N}` cuando el nodo no declara modelo: es el nombre al que el motor renombra
+    la tarjeta (ver `_renombrado_de_bocas`), así que las direcciones y los puentes se
+    escriben en la boca correcta y no en la `ether{N}` de fábrica. Se recorre
+    `interfaces`, que trae el nombre de cada boca: contar por `networks` daría ether0
+    y, con un aparato de catálogo, devolvería el nombre equivocado.
     """
     for iface in node["interfaces"]:
         if iface.get("network") == network:
-            return f"ether{iface['index'] + 1}"
+            return iface.get("name") or f"ether{iface['index'] + 1}"
     return None
 
 
-def management_interface(node: dict) -> str:
-    """La pata de gestión es la que no tiene red de laboratorio: la ÚLTIMA.
+def _pata_de_gestion(node: dict) -> dict | None:
+    """La interfaz que hace de pata de gestión, o `None` si el nodo no la declara.
 
-    Se busca en la lista de interfaces, no se cuenta `networks`: la lista de redes
-    del laboratorio no incluye la pata de gestión, así que contar por ahí deja el
-    nombre una pata corto (ether2 donde el motor creó ether3) y la dirección acaba
-    en una red de laboratorio en vez de en la OOB.
+    La marca `management` la pone quien construye el nodo desde el laboratorio. Un nodo
+    montado a mano puede no traerla: entonces la de gestión es la ÚLTIMA de las que no
+    llevan red de laboratorio y no son una boca libre declarada —una boca sin cable
+    también tiene `network` a None, pero no es la pata de gestión—.
     """
-    nombre = management_interface_name(node)
-    if nombre is None:
+    gestión = next((i for i in node["interfaces"] if i.get("management")), None)
+    if gestión is None:
+        libres = [i for i in node["interfaces"]
+                  if i.get("network") is None and not i.get("dummy")]
+        gestión = libres[-1] if libres else None
+    return gestión
+
+
+def management_interface(node: dict) -> str:
+    """La pata de gestión es la que no tiene red de laboratorio, y la ÚLTIMA.
+
+    Se reconoce por su marca (`management`), no por tener `network` a None: desde que un
+    aparato de catálogo puede declarar bocas libres, una boca sin cable también tiene
+    `network` a None y quedarse con la primera devolvería una boca de laboratorio. Si el
+    nodo se construyó a mano sin la marca, la de gestión es la última, como siempre.
+    """
+    gestión = _pata_de_gestion(node)
+    if gestión is None:
         raise LabError(f"el nodo {node['role']!r} no tiene pata de gestión declarada")
-    return nombre
+    return gestión.get("name") or f"ether{gestión['index'] + 1}"
 
 
 def management_interface_name(node: dict) -> str | None:
@@ -114,11 +137,180 @@ def management_interface_name(node: dict) -> str | None:
     ésta es la que usa el diff, que no puede parar por un nodo parcial: un equipo sin
     pata de gestión declarada no tiene nada que renombrar, y una comprobación estricta
     ahí solo convertiría un laboratorio a medio declarar en un error de renombrada.
+
+    Se reconoce la pata por la MISMA marca que `management_interface` (y por la misma
+    última sin red si la marca falta): con un aparato de catálogo, la primera boca sin
+    `network` es una boca libre, y renombrarla a `mgmt` sería llevarse la gestión a un
+    puerto caído.
     """
-    for iface in node["interfaces"]:
-        if iface.get("network") is None:
-            return f"ether{iface['index'] + 1}"
-    return None
+    gestión = _pata_de_gestion(node)
+    if gestión is None:
+        return None
+    return gestión.get("default_name") or f"ether{gestión['index'] + 1}"
+
+
+def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
+    """Las llamadas que ponen a cada boca el nombre que su aparato le da de verdad.
+
+    RouterOS auto-nombra las interfaces por orden de creación (`ether1..etherN`), así que
+    un cable al puerto que un aparato llama `sfp-sfpplus1` caería en una boca llamada
+    `ether{N}` y el nombre del plano no sería el del router. Aquí se mapea cada tarjeta a
+    su boca por el `default-name` de fábrica —la marca que SOBREVIVE a la renombrada, igual
+    que en el renombrado de la gestión (ADR 0032)— y se renombra a lo que el aparato dice.
+
+    Es idempotente: tras la renombrada, `default-name` sigue siendo `ether{N}` y `name` ya
+    es el bueno, así que la segunda pasada no escribe nada. Una tarjeta sin `default-name`
+    que demuestre de qué tarjeta es no se toca: no se adivina. Y el nombre de fábrica es
+    también un destino —una boca que se renombró antes a `ether2` vuelve a `ether1` cuando
+    ésa es la boca que el laboratorio declara—, así que lo que decide es el nombre que la
+    tarjeta tiene HOY, no si el deseado es el de fábrica.
+    """
+    pendientes: list[tuple[str, dict]] = []
+    for iface in node.get("interfaces") or []:
+        if iface.get("management"):
+            continue
+        fabrica = iface.get("default_name")
+        deseado = iface.get("name")
+        if not fabrica or not deseado:
+            continue
+        actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+        if actual is None or actual.get("name") == deseado:
+            continue
+        pendientes.append((deseado, actual))
+
+    def _orden(pendiente: tuple[str, dict]) -> tuple[int, int]:
+        """De mayor a menor entre las de cobre, y las demás familias después.
+
+        `bocas: cableadas` crea una cadena de nombres que se pisan: la tarjeta de
+        fábrica `ether1` quiere llamarse `ether2` mientras otra aún se llama `ether2`.
+        Una cadena sólo se recorre empezando por el final, así que las `ether{N}` se
+        aplican de mayor a menor. Las demás familias (`sfp-sfpplus1`) no comparten
+        nombre con una de fábrica y no necesitan orden.
+        """
+        coincidencia = re.fullmatch(r"ether(\d+)", pendiente[0])
+        return (0, -int(coincidencia.group(1))) if coincidencia else (1, 0)
+
+    # El orden lo decide de quién es el nombre: una renombrada espera a la que libera el
+    # suyo. La cadena puede subir (`ether1→ether2, ether2→ether3`) o bajar al volver a
+    # los nombres de fábrica (`ether2→ether1, ether3→ether2`); en los dos sentidos se
+    # aplica primero la que no le quita el nombre a ninguna otra que también se mueva.
+    orden: list[tuple[str, dict]] = []
+    quedan = list(pendientes)
+    while quedan:
+        for indice, (deseado, actual) in enumerate(quedan):
+            if not any(a is not actual and a.get("name") == deseado for _, a in quedan):
+                orden.append(quedan.pop(indice))
+                break
+        else:
+            # Dos tarjetas intercambiadas a mano: una cadena cerrada no se puede recorrer
+            # sin un nombre temporal, y el motor no inventa nombres que el plano no dice.
+            # Se aplica el orden de siempre y lo que RouterOS rechace lo dirá él.
+            orden.extend(sorted(quedan, key=_orden))
+            break
+
+    ops: list[dict] = []
+    for deseado, actual in orden:
+        ops.append({"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
+                    "body": {"name": deseado},
+                    "effect": f"la boca {actual.get('name')} pasa a llamarse {deseado}"})
+    return ops
+
+
+def _nombres_tras_renombrar(node: dict, interfaces: list | None) -> dict[str, str]:
+    """El nombre que tendrá cada interfaz cuando haya corrido la renombrada de este plan.
+
+    La lectura del equipo es ANTERIOR a las llamadas que este mismo plan va a hacer, y un
+    puerto de puente de RouterOS cita su interfaz por NOMBRE. Comparar el puente contra
+    el nombre viejo programa un puerto que ya existe —renombrar no crea otro— y después
+    borra por `.id` el que estaba bien, cortando la conexión. La renombrada no toca el
+    `.id` de la tarjeta, así que aquí se adelanta el nombre que tendrá.
+
+    Se adelanta también la boca que vuelve a su nombre de fábrica: la lectura puede decir
+    `ether2` para una tarjeta que este plan deja en `ether1`, y comparar con el nombre
+    viejo programaba una dirección sobre una boca que ya no existe.
+
+    La pata de gestión no entra aquí: su nombre lo resuelve `_cambios_de_nombre`, que la
+    lleva a `mgmt`. Tratarla como una boca la devolvería a su nombre de fábrica —con
+    `bocas: cableadas` ése es el que una boca de laboratorio quiere para sí—, y su
+    dirección de gestión pasaría por una dirección sobrante de esa pata de laboratorio:
+    el plan programaría borrarla y el siguiente apply cortaría el acceso al router.
+    """
+    cambios: dict[str, str] = {}
+    for iface in node.get("interfaces") or []:
+        if iface.get("management"):
+            continue
+        fabrica = iface.get("default_name")
+        deseado = iface.get("name")
+        if not fabrica or not deseado:
+            continue
+        actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+        if actual and actual.get("name") and actual["name"] != deseado:
+            cambios[actual["name"]] = deseado
+    return cambios
+
+
+def _cambios_de_nombre(node: dict, interfaces: list | None) -> dict[str, str]:
+    """El nombre que tendrá CADA interfaz cuando corra la renombrada de este plan.
+
+    Son dos renombradas y las dos van en este mismo plan: las bocas a su nombre de
+    aparato y la pata de gestión a `mgmt` (ADR 0032). Se adelantan juntas porque lo que
+    se lee del equipo es anterior a las dos, y cualquier comparación que se haga con el
+    nombre viejo programa una escritura sobre algo que ya estará hecho.
+    """
+    cambios = _nombres_tras_renombrar(node, interfaces)
+    fabrica = management_interface_name(node)
+    if fabrica is None:
+        return cambios
+    actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+    if actual and actual.get("name") and actual["name"] != NOMBRE_GESTION:
+        cambios.setdefault(actual["name"], NOMBRE_GESTION)
+    return cambios
+
+
+# Dónde cita una lectura el nombre de una interfaz. Es la lista de lo que la renombrada
+# deja obsoleto: todo lo demás de la lectura (`pools`, `dhcp_networks`, `users`, `snmp`,
+# `dns`) no nombra una tarjeta y no cambia.
+_CITAS_DE_INTERFAZ = (("addresses", "interface"),
+                      ("bridge_ports", "interface"),
+                      ("dhcp_servers", "interface"),
+                      ("nat", "out-interface"))
+
+
+def _lectura_tras_renombrar(node: dict, current: dict) -> dict:
+    """La lectura del equipo con los nombres que tendrán las interfaces al ejecutarse.
+
+    La lectura es anterior a la renombrada del mismo plan, y el `.id` de una tarjeta no
+    cambia al renombrarla: adelantar aquí el nombre que tendrá es lo que permite comparar
+    cada área contra lo que de verdad va a haber. Sin esto, una dirección que ya vive en
+    la tarjeta renombrada se programa otra vez —RouterOS rechaza el alta repetida y el
+    despliegue se para— y un puerto de puente o una regla de traducción se dan de alta
+    con el nombre nuevo antes de borrar el viejo, que era el bueno.
+
+    Devuelve una copia: `current` sigue siendo la lectura cruda, que es la que hace falta
+    para saber de qué tarjeta es cada `.id` (`default-name`).
+    """
+    cambios = _cambios_de_nombre(node, current.get("interfaces") or [])
+    if not cambios:
+        return current
+
+    def nuevo(nombre):
+        return cambios.get(nombre, nombre)
+
+    lectura = copy.deepcopy(current)
+    for iface in lectura.get("interfaces") or []:
+        iface["name"] = nuevo(iface.get("name"))
+    for clave, campo in _CITAS_DE_INTERFAZ:
+        for objeto in lectura.get(clave) or []:
+            if campo in objeto:
+                objeto[campo] = nuevo(objeto.get(campo))
+    # El salto de una ruta puede llevar la pata pegada (`10.99.0.2%ether1`): es una cita
+    # más, y dejarla con el nombre viejo haría comparar una ruta distinta de la misma.
+    for ruta in lectura.get("routes") or []:
+        salto = str(ruta.get("gateway") or "")
+        if "%" in salto:
+            direccion, pata = salto.split("%", 1)
+            ruta["gateway"] = f"{direccion}%{nuevo(pata)}"
+    return lectura
 
 
 # El nombre con el que la pata de gestión se explica sola (ADR 0032): la que no tiene red
@@ -142,6 +334,10 @@ def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:
     renombrado: es la única marca que sobrevive a la renombrada y por eso la segunda
     pasada no vuelve a escribir nada. Una lectura que no exponga ese campo no se
     adivina: sin `default-name` no hay llamada, en vez de renombrar la interfaz que no es.
+
+    El nombre de fábrica lo da `management_interface_name`, que reconoce la pata por su
+    marca: con un aparato de catálogo, la primera interfaz sin `network` es una boca
+    libre, y renombrarla a `mgmt` se llevaría la gestión a un puerto caído.
     """
     fabrica = management_interface_name(node)
     if fabrica is None:
@@ -242,8 +438,6 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     """
     ops: list[dict] = []
     configure = node.get("configure") or {}
-    if node.get("type") == "switch":
-        ops += _switch_ops(node, current)
 
     # El nombre del equipo lo pone el motor desde el rol declarado: no es un área que
     # el laboratorio repita, porque una segunda verdad acaba contradiciendo a la
@@ -262,7 +456,35 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     # switch con `configure: {}` también tiene pata de gestión y también se renombra. No
     # toca ninguna llamada más —ninguna referencia a `ether{N}` es la de gestión—, así que
     # el orden no depende de las áreas: renombrar no mueve la dirección.
+    #
+    # Y va también ANTES de renombrar las bocas: la pata de gestión nace con el nombre de
+    # fábrica que le tocó por orden de creación, y con `bocas: cableadas` ése puede ser el
+    # nombre que un aparato le da a una boca suya (`ether2`). Renombrándola primero se
+    # libera el nombre ocupado; al revés, la renombrada de la boca choca con una tarjeta
+    # que aún se llama así y el equipo no termina de configurarse.
     ops += _pata_gestion_ops(node, current.get("interfaces") or [])
+
+    # Cada boca con el nombre que su aparato le da de verdad. Va aquí, junto a la
+    # identidad y ANTES del corte de las áreas: un switch con `configure: {}` también
+    # tiene bocas que renombrar. No toca ninguna llamada más —las direcciones y los
+    # puentes se escriben por `interface_of`, que ya devuelve este nombre—; lo único que
+    # hace falta es que vaya antes de escribir esas direcciones, y va.
+    ops += _renombrado_de_bocas(node, current.get("interfaces") or [])
+
+    # A partir de aquí se compara lo declarado contra una lectura que YA lleva los
+    # nombres que tendrán las interfaces: la lectura es anterior a las renombradas de
+    # este mismo plan (bocas y gestión), y comparar con el nombre viejo programa de más
+    # sobre algo que estará hecho —una dirección que se da de alta dos veces, un puerto
+    # de puente sano que se borra, una traducción duplicada—. La lectura cruda se queda
+    # para las renombradas, que localizan cada tarjeta por su `default-name`.
+    lectura = _lectura_tras_renombrar(node, current)
+
+    # Un switch no enruta: junta sus patas de laboratorio en un solo puente. Va DESPUÉS
+    # de renombrar las bocas —el puente se arma con los nombres reales del aparato, que
+    # no existen hasta que la renombrada ha corrido— y antes del corte de las áreas,
+    # porque un switch suele no declarar ninguna.
+    if node.get("type") == "switch":
+        ops += _switch_ops(node, lectura)
 
     if not configure:
         return ops
@@ -295,13 +517,13 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
                             "effect": f"servicio {nombre} {'al alta' if activo else 'de baja'}"})
 
     if "addresses" in configure:
-        ops += _address_ops(node, configure["addresses"], current.get("addresses") or [])
+        ops += _address_ops(node, configure["addresses"], lectura.get("addresses") or [])
     if "dhcp_server" in configure:
-        ops += _dhcp_ops(node, configure["dhcp_server"], current)
+        ops += _dhcp_ops(node, configure["dhcp_server"], lectura)
     if "routes" in configure:
-        ops += _route_ops(configure["routes"], current.get("routes") or [])
+        ops += _route_ops(configure["routes"], lectura.get("routes") or [])
     if "nat" in configure:
-        ops += _nat_ops(node, configure["nat"], current.get("nat") or [])
+        ops += _nat_ops(node, configure["nat"], lectura.get("nat") or [])
     if "dns" in configure:
         ops += _dns_ops(configure["dns"], current.get("dns") or {}, dns)
     if "users" in configure:
@@ -593,8 +815,13 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
                     "effect": f"puente {nombre} (sin STP: no hay bucles que romper)"})
 
     puertos = current.get("bridge_ports") or []
+    # Los nombres de esta lectura son los que tendrán las interfaces al ejecutarse: la
+    # renombrada del mismo plan no crea otro puerto, así que el puerto sano —hoy citado
+    # por su nombre de fábrica— se compara por el nombre nuevo y no se da de alta dos
+    # veces ni se borra por su `.id`.
     puestas = {(p.get("bridge"), p.get("interface")) for p in puertos}
-    deseadas = {(nombre, f"ether{i + 1}") for i in range(len(node["networks"]))}
+    deseadas = {(nombre, iface.get("name") or f"ether{iface['index'] + 1}")
+                for iface in node["interfaces"] if iface.get("network") is not None}
     for _, interfaz in sorted(deseadas):
         if (nombre, interfaz) not in puestas:
             ops.append({"method": "PUT", "path": "/rest/interface/bridge/port",
@@ -614,7 +841,8 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
 
 def _address_ops(node: dict, deseadas: list, actuales: list) -> list[dict]:
     ops = []
-    nuestras = {f"ether{i}" for i in range(len(node["networks"]))}
+    nuestras = {iface.get("name") or f"ether{iface['index'] + 1}"
+                for iface in node["interfaces"] if iface.get("network") is not None}
     deseadas_por_pata = {}
     for item in deseadas:
         deseadas_por_pata.setdefault(interface_of(node, item["network"]), []).append(item["address"])

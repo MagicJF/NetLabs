@@ -672,9 +672,10 @@ class ElMapaDelLaboratorio(unittest.TestCase):
             en_la_vista = [c for c in lab["links"]
                            if c["a"]["node"] in objetos and c["z"]["node"] in objetos]
             self.assertEqual(len(contenido["links"]), len(en_la_vista), nombre)
+            por_rol = {n["role"]: n for n in lab["nodes"]}
             for enlace, cable in zip(contenido["links"], en_la_vista):
-                una, punta_a = cable["a"]["node"], int(cable["a"]["port"])
-                otra, punta_z = cable["z"]["node"], int(cable["z"]["port"])
+                una, punta_a = cable["a"]["node"], cable["a"]["port"]
+                otra, punta_z = cable["z"]["node"], cable["z"]["port"]
                 # El nombre no se dibuja —la vista lo pone en el centro y tapa el cable—
                 # pero queda informado en la configuración del enlace.
                 self.assertEqual(enlace["name"], "", nombre)
@@ -682,8 +683,14 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                                  nombres[una][punta_a], nombre)
                 self.assertEqual(json.loads(enlace["config"])["cableName"],
                                  nombres[otra][punta_z], nombre)
-                self.assertEqual(enlace["connectorName1"], f"p{punta_a}", nombre)
-                self.assertEqual(enlace["connectorName2"], f"p{punta_z}", nombre)
+                # El rótulo del puerto es el nombre real de la boca en un aparato de
+                # catálogo, o `p{N}` en un equipo sin modelo: el mapa lee lo que el plano
+                # dibuja, y en el laboratorio migrado ya no dice `p1` donde RouterOS dice
+                # `ether1`.
+                self.assertEqual(enlace["connectorName1"],
+                                 identity.etiqueta_de_pata(por_rol[una], punta_a), nombre)
+                self.assertEqual(enlace["connectorName2"],
+                                 identity.etiqueta_de_pata(por_rol[otra], punta_z), nombre)
 
     def test_el_cable_queda_atado_a_la_interfaz_de_la_que_sale(self):
         """Sin esto el cable sólo une dos iconos: no dice por dónde sale ni se puede medir."""
