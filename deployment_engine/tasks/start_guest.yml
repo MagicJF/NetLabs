@@ -19,3 +19,6 @@
   vars:
     upid: "{{ pve_r.json.data }}"
     pve_do: "arrancar {{ guest.name }} ({{ guest.vmid }})"
+    # El arranque de un invitado con muchas tarjetas puede tardar más que la tarea del
+    # hipervisor: si el invitado está en pie, se sigue con aviso en vez de abortar.
+    pve_arranque: true

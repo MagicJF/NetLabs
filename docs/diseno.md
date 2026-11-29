@@ -172,6 +172,12 @@ No hay un registro propio. Lo que queda de una ejecución es **el informe que An
 produce** —tareas, `changed`, `failed`, tiempos— guardado como texto **fuera del
 repositorio** y publicado como artefacto en CI.
 
+Ese texto se escribe **al paso**, línea a línea, y la ruta se anuncia al empezar: quien
+mira una ejecución con `tail -f` ve la tarea que corre ahora. No es un detalle de
+fontanería — con el fichero escrito al cerrar, un `apply` que avanzaba con normalidad
+parecía colgado durante veinte minutos, y el tiempo se fue en buscar un fallo que no
+existía.
+
 *Evita:* el diario por llamada en formato máquina que nadie lee, que ensucia el repositorio y
 que hay que mantener sincronizado con el código; y el efecto contrario, no saber qué pasó.
 

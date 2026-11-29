@@ -30,7 +30,7 @@
     netxms_interfaces_ids: >-
       {{ equipos | netlabs_netxms_interfaces_ids(netxms_censo,
          netxms_fichas | default([], true), netxms_interfaces | default([], true)) }}
-  no_log: true
+  # Números de objeto, no credenciales: el error se ve.
 
 - name: netxms · leer el detalle de las interfaces, con su vecina
   include_tasks: interior_ssh.yml
@@ -48,7 +48,7 @@
   ansible.builtin.set_fact:
     netxms_interfaces_detalle: >-
       {{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}
-  no_log: true
+  # Vecindad de interfaces —nombres, números y direcciones—, no credenciales: se ve.
   when: netxms_interfaces_ids | length > 0
 
 # --- el contraste con el plano ---------------------------------------------
@@ -58,7 +58,7 @@
       {{ lab | netlabs_netxms_topologia_contraste(equipos, netxms_censo,
          netxms_fichas | default([], true), netxms_interfaces | default([], true),
          netxms_interfaces_detalle | default([], true)) }}
-  no_log: true
+  # El contraste son nombres de equipo y de interfaz, sin credenciales: el error se ve.
 
 # El contraste se dice entero, con quién discrepa: la vista no inventa enlaces —los aprende
 # del puente—, así que un enlace que ve y el plano no declara es del plano la falta; y un
