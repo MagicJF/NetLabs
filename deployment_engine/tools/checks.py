@@ -77,6 +77,9 @@ def comprobar_yaml() -> list[str]:
 RAIZ_PERMITIDA = {
     "netlabs", "netlabs.yml", "secrets.yml", "README.md", "AGENTS.md",
     ".gitignore", ".yamllint", "deployment_engine", "labs", "docs", "logs",
+    # El aseo del repositorio corre solo una vez por semana: sus unidades de
+    # systemd de usuario se versionan aquí, junto a lo que ejecutan.
+    "systemd",
     # Greptile busca su configuración en la raíz y en ningún otro sitio: movida a un
     # punto-directorio deja de revisar, su check obligatorio no se pronuncia y el PR se
     # queda cerrado sin que nada lo explique. Se queda aquí por eso, no por descuido.
@@ -404,6 +407,26 @@ def _hay(programa: str) -> bool:
     return which(programa) is not None
 
 
+def comprobar_aseo() -> list[str]:
+    """Avisos del aseo local. No son fallos: en CI un clon no tiene worktrees.
+
+    Un worktree de más o una rama ya fusionada que sigue ahí no rompen nada, pero
+    son el síntoma de un agente que se fue sin recoger. Se dicen en voz alta para
+    que se arreglen con `./netlabs limpia`, no para cerrar un PR.
+    """
+    import aseo
+
+    sobrantes, viejas = aseo.sobrantes()
+    avisos = []
+    if sobrantes:
+        avisos.append(f"{len(sobrantes)} worktree(s) además del principal: "
+                      + ", ".join(sobrantes))
+    if viejas:
+        avisos.append(f"{len(viejas)} rama(s) ya fusionadas que siguen ahí: "
+                      + ", ".join(viejas))
+    return avisos
+
+
 def ejecutar() -> int:
     env = cargar_entorno()
     comprobaciones = [
@@ -427,6 +450,13 @@ def ejecutar() -> int:
             errores += fallos
         else:
             print(f"ok     {nombre}")
+    # El aseo no cierra el check: sólo avisa. Se imprime después para que el lector
+    # vea que el repositorio está verde y, aparte, qué dejó un agente atrás.
+    avisos = comprobar_aseo()
+    for aviso in avisos:
+        print(f"AVISO  aseo local: {aviso}")
+    if avisos:
+        print("       (no es un fallo; se arregla con `./netlabs limpia`)")
     if errores:
         print("\n" + "\n".join(f"  - {error}" for error in errores))
         return 1

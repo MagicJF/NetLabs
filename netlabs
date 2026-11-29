@@ -27,6 +27,7 @@ MOTOR = RAIZ / "deployment_engine"
 sys.path.insert(0, str(MOTOR / "tools"))
 
 import checks  # noqa: E402
+import aseo  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
 
@@ -253,6 +254,10 @@ def verbo_check() -> int:
     return checks.ejecutar()
 
 
+def verbo_limpia(simular: bool) -> int:
+    return aseo.ejecutar(simular=simular)
+
+
 def verbo_docs(comprobar: bool) -> int:
     env = entorno()
     codigo = 0
@@ -424,7 +429,18 @@ USO = """uso:
   ./netlabs apply <laboratorio>
   ./netlabs apply --site
   ./netlabs destroy <laboratorio>
+  ./netlabs limpia [--simular]
 """
+
+
+# Las únicas banderas que cada verbo anuncia. Lo que no está aquí es una errata, y
+# una errata no puede ejecutar lo contrario de lo que se pidió: `limpia --simulr`
+# sería un borrado de verdad en vez de una simulación. Se rechaza antes de actuar.
+BANDERAS = {
+    "check": frozenset(),
+    "docs": frozenset({"--check"}),
+    "limpia": frozenset({"--simular"}),
+}
 
 
 def main(argv: list[str]) -> int:
@@ -432,8 +448,16 @@ def main(argv: list[str]) -> int:
         print(USO)
         return 2
     verbo, resto = argv[1], argv[2:]
+    if verbo in BANDERAS:
+        desconocidos = [argumento for argumento in resto if argumento not in BANDERAS[verbo]]
+        if desconocidos:
+            print(f"argumento desconocido para {verbo}: {desconocidos[0]}")
+            print(USO)
+            return 2
     if verbo == "check":
         return verbo_check()
+    if verbo == "limpia":
+        return verbo_limpia("--simular" in resto)
     if verbo == "docs":
         return verbo_docs("--check" in resto)
     if verbo == "plan" and resto:
