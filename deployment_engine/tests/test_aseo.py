@@ -43,7 +43,10 @@ class RepoDeVerdad:
         git(self.principal, "config", "user.email", "prueba@example.invalid")
         git(self.principal, "config", "user.name", "Prueba")
         (self.principal / "README.md").write_text("principal\n")
-        git(self.principal, "add", "README.md")
+        # `secrets.yml` se ignora de verdad, como en el repositorio: es la mitad
+        # del caso de las credenciales locales.
+        (self.principal / ".gitignore").write_text("secrets.yml\n")
+        git(self.principal, "add", "README.md", ".gitignore")
         git(self.principal, "commit", "--quiet", "-m", "primer commit")
         git(self.principal, "branch", "-M", "main")
         git(self.principal, "push", "--quiet", "-u", "origin", "main")
@@ -128,6 +131,72 @@ class ElAseo(unittest.TestCase):
         self.assertEqual(codigo, 0, salida)
         self.assertTrue(ruta.exists(), "no se retira un worktree cuyo trabajo no está en main ni en origin")
         self.assertIn("sin mezclar", salida)
+
+    def test_no_retira_un_worktree_suelto_si_git_no_puede_compararlo(self):
+        # Sin rama `main` local, `rev-list main..HEAD` falla. Un cero de consuelo
+        # convertiría el fallo en «ya está integrado» y retiraría trabajo único.
+        ruta = self.repo.base / "suelto"
+        git(self.repo.principal, "worktree", "add", "--quiet", "--detach", str(ruta), "main")
+        (ruta / "unico.txt").write_text("sólo vive aquí\n")
+        git(ruta, "add", "unico.txt")
+        git(ruta, "commit", "--quiet", "-m", "trabajo suelto")
+        git(self.repo.principal, "checkout", "--quiet", "--detach", "HEAD")
+        git(self.repo.principal, "branch", "-m", "main", "tronco")
+        self.repo.envejecer(ruta)
+
+        plan = aseo.planificar(self.repo.principal)
+        self.assertIn("no se pudo comparar", self.motivos(plan)[str(ruta)])
+
+        codigo, salida = self.correr()
+        self.assertEqual(codigo, 0, salida)
+        self.assertTrue(ruta.exists(), "si git no puede comprobarlo, el worktree se conserva")
+        self.assertTrue((ruta / "unico.txt").exists())
+
+    def test_no_retira_un_worktree_con_sus_propias_credenciales(self):
+        # `secrets.yml` está ignorado por git: para el aseo sería invisible, y
+        # retirar la carpeta se llevaría por delante las credenciales de su dueño.
+        self.repo.rama("fusionada")
+        ruta = self.repo.worktree("con-claves", "fusionada")
+        (ruta / "secrets.yml").write_text("management:\n  password: local\n")
+        self.repo.envejecer(ruta)
+
+        plan = aseo.planificar(self.repo.principal)
+        self.assertIn("credenciales", self.motivos(plan)[str(ruta)])
+
+        codigo, salida = self.correr()
+        self.assertEqual(codigo, 0, salida)
+        self.assertTrue((ruta / "secrets.yml").exists(), "las credenciales locales no se borran")
+
+    def test_no_retira_un_worktree_cuya_rama_crecio_despues_de_publicarse(self):
+        # Publicar no es guardar: si la rama remota no contiene el HEAD local, los
+        # commits nuevos sólo viven en la carpeta que se iba a retirar.
+        self.repo.rama("publicada")
+        git(self.repo.principal, "push", "--quiet", "origin", "publicada")
+        ruta = self.repo.worktree("a-medias", "publicada")
+        (ruta / "despues.txt").write_text("sin subir\n")
+        git(ruta, "add", "despues.txt")
+        git(ruta, "commit", "--quiet", "-m", "después de publicar")
+        self.repo.envejecer(ruta)
+
+        plan = aseo.planificar(self.repo.principal)
+        self.assertIn("no están todos en origin", self.motivos(plan)[str(ruta)])
+
+        codigo, salida = self.correr()
+        self.assertEqual(codigo, 0, salida)
+        self.assertTrue(ruta.exists(), "una rama publicada que ha crecido sigue sin guardar")
+        self.assertTrue((ruta / "despues.txt").exists())
+
+    def test_retira_un_worktree_cuya_rama_si_esta_entera_en_origin(self):
+        # El otro lado del caso anterior: si origin ya contiene el HEAD, la carpeta
+        # no guarda nada que no se pueda volver a bajar.
+        self.repo.rama("entera", commit=True)
+        git(self.repo.principal, "push", "--quiet", "origin", "entera")
+        ruta = self.repo.worktree("publicada-entera", "entera")
+        self.repo.envejecer(ruta)
+
+        codigo, salida = self.correr()
+        self.assertEqual(codigo, 0, salida)
+        self.assertFalse(ruta.exists(), "un worktree cuyo HEAD está en origin se retira")
 
     def test_simular_no_modifica_nada(self):
         self.repo.rama("fusionada")

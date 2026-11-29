@@ -4,9 +4,10 @@
 #              sin recogerlo; el desorden es local, no del remoto.
 # INVARIANTES: sólo borra ramas con `git branch -d` (nunca `-D`): una rama con
 #              commits sin mezclar no se borra ni aunque se pida.
-#              No retira un worktree sucio, ni uno con commits propios que no estén
-#              ya en `main` o publicados en `origin`, ni uno recién creado (puede
-#              estar en uso). Lo que no toca se dice, con su motivo.
+#              No retira un worktree sucio, ni con su propio `secrets.yml`, ni con
+#              commits propios que no estén ya en `main` o en origin, ni cuando git no
+#              puede comprobar si lo están (un error no es un cero), ni uno recién
+#              creado (puede estar en uso). Lo que no toca se dice, con su motivo.
 #              `--simular` no escribe: ni siquiera poda el remoto.
 # LÍMITES:     no habla con GitHub ni con el hipervisor; decide con lo que hay en
 #              `git` (refs, worktrees, estado del árbol). No toca el checkout
@@ -93,15 +94,43 @@ def fusionada_en_main(rama: str, raiz: pathlib.Path = RAIZ) -> bool:
                 comprobar=False).returncode == 0
 
 
-def publicada(rama: str, raiz: pathlib.Path = RAIZ) -> bool:
-    """¿Su commit está en origen? Una rama publicada se puede volver a bajar."""
-    return _git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{rama}",
-                cwd=raiz, comprobar=False).returncode == 0
+def publicada(rama: str, raiz: pathlib.Path = RAIZ, commit: str | None = None) -> bool:
+    """¿Su trabajo está en origen? Una rama publicada se puede volver a bajar.
+
+    Con `commit`, la pregunta es la que de verdad importa al retirar un worktree:
+    no que la rama exista en el remoto, sino que el remoto ya contenga ese HEAD.
+    Un agente que publicó y siguió commiteando tiene una rama «publicada» cuyo
+    trabajo nuevo sólo vive en su carpeta; darla por guardada es perderlo.
+    """
+    remota = f"refs/remotes/origin/{rama}"
+    if _git("rev-parse", "--verify", "-q", remota, cwd=raiz, comprobar=False).returncode != 0:
+        return False
+    if commit is None:
+        return True
+    return _git("merge-base", "--is-ancestor", commit, remota, cwd=raiz,
+                comprobar=False).returncode == 0
 
 
-def _commits_fuera_de_main(ruta: pathlib.Path) -> int:
-    texto = _salida("rev-list", "--count", "main..HEAD", cwd=ruta)
-    return int(texto) if texto.isdigit() else 0
+def _commits_fuera_de_main(ruta: pathlib.Path) -> int | None:
+    """Cuántos commits de HEAD no están en main, o None si git no lo puede decir.
+
+    La diferencia entre «cero commits» y «no lo sé» es la diferencia entre
+    retirar un worktree y borrar trabajo: si falta `main` —o el worktree está
+    roto—, `rev-list` falla, y un cero de consuelo se lleva por delante commits
+    únicos que nadie volverá a tener.
+    """
+    proceso = _git("rev-list", "--count", "main..HEAD", cwd=ruta, comprobar=False)
+    texto = proceso.stdout.strip()
+    if proceso.returncode != 0 or not texto.isdigit():
+        return None
+    return int(texto)
+
+
+def _credenciales(ruta: pathlib.Path) -> bool:
+    # `secrets.yml` está en .gitignore, así que un worktree que lo lleve lo lleva
+    # porque alguien lo escribió a mano ahí: para git es invisible, para su dueño
+    # son sus credenciales. Retirar la carpeta se las lleva con ella.
+    return (ruta / "secrets.yml").is_file()
 
 
 def _sucio(ruta: pathlib.Path) -> bool:
@@ -150,6 +179,11 @@ def planificar(raiz: pathlib.Path = RAIZ, ahora: float | None = None) -> Plan:
             plan.conservados.append(Movimiento("worktree", str(ruta),
                                                "tiene cambios sin commitear"))
             continue
+        if _credenciales(ruta):
+            plan.conservados.append(Movimiento(
+                "worktree", str(ruta),
+                "tiene su propio secrets.yml: son credenciales escritas a mano"))
+            continue
         if _reciente(ruta, ahora):
             plan.conservados.append(Movimiento(
                 "worktree", str(ruta),
@@ -157,7 +191,11 @@ def planificar(raiz: pathlib.Path = RAIZ, ahora: float | None = None) -> Plan:
             continue
         if rama is None:
             fuera = _commits_fuera_de_main(ruta)
-            if fuera:
+            if fuera is None:
+                plan.conservados.append(Movimiento(
+                    "worktree", str(ruta),
+                    "no se pudo comparar su HEAD con main: no se retira a ciegas"))
+            elif fuera:
                 plan.conservados.append(Movimiento(
                     "worktree", str(ruta),
                     f"{fuera} commit(s) en HEAD suelto que no están en main"))
@@ -165,12 +203,13 @@ def planificar(raiz: pathlib.Path = RAIZ, ahora: float | None = None) -> Plan:
                 plan.acciones.append(Movimiento(
                     "worktree", str(ruta), "HEAD suelto ya contenido en main"))
             continue
-        if not fusionada_en_main(rama, raiz) and not publicada(rama, raiz):
+        if not fusionada_en_main(rama, raiz) and not publicada(rama, raiz, arbol.get("head")):
             plan.conservados.append(Movimiento(
                 "worktree", str(ruta),
-                f"la rama {rama} tiene commits sin mezclar y no está en origin"))
+                f"la rama {rama} tiene commits sin mezclar que no están todos en origin"))
             continue
-        causa = "fusionada en main" if fusionada_en_main(rama, raiz) else "publicada en origin"
+        causa = ("fusionada en main" if fusionada_en_main(rama, raiz)
+                 else "publicada en origin")
         plan.acciones.append(Movimiento("worktree", str(ruta),
                                         f"limpio; rama {rama} {causa}", rama=rama))
 
