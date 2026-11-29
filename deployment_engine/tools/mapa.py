@@ -107,7 +107,7 @@ def disposicion(svg: str) -> dict:
     ancho, alto = raiz.get("width"), raiz.get("height")
     if ancho is None or alto is None:
         raise ValueError("el plano no declara su tamaño: no hay mapa que colocar")
-    areas, equipos, tamanos, cables_del_plano = [], {}, {}, []
+    areas, equipos, tamanos, cables_del_plano, salidas = [], {}, {}, [], []
     for grupo in raiz.iter():
         atributos = grupo.attrib
         if "data-area" in atributos:
@@ -121,6 +121,20 @@ def disposicion(svg: str) -> dict:
                 "alto": float(atributos["data-alto"]),
                 "nube": atributos.get("data-nube") == "1",
             })
+        elif "data-salida" in atributos:
+            # El rótulo de una salida a internet (`exit: true`): no es un área —dentro
+            # de ella no hay nada que numerar—, pero se lee como los demás rótulos,
+            # con el nombre de la salida y su tramo, y la vista lo dibuja como una caja
+            # de texto. Sin esto el mapa se quedaba sin las salidas, que es media
+            # topología del laboratorio.
+            salidas.append({
+                "titulo": atributos["data-salida"],
+                "bloque": atributos.get("data-bloque", ""),
+                "x": float(atributos["data-x"]),
+                "y": float(atributos["data-y"]),
+                "ancho": float(atributos["data-ancho"]),
+                "alto": float(atributos["data-alto"]),
+            })
         elif "data-rol" in atributos:
             equipos[atributos["data-rol"]] = (float(atributos["data-x"]),
                                               float(atributos["data-y"]))
@@ -131,8 +145,8 @@ def disposicion(svg: str) -> dict:
         elif atributos.get("class") == "cable" and "data-a" in atributos:
             cables_del_plano.append({"a": atributos["data-a"], "pa": int(atributos["data-pa"]),
                                      "z": atributos["data-z"], "pz": int(atributos["data-pz"])})
-    return {"ancho": float(ancho), "alto": float(alto),
-            "areas": areas, "equipos": equipos, "tamanos": tamanos, "cables": cables_del_plano}
+    return {"ancho": float(ancho), "alto": float(alto), "areas": areas, "equipos": equipos,
+            "tamanos": tamanos, "cables": cables_del_plano, "salidas": salidas}
 
 
 def renglones(area: dict) -> list:
@@ -524,10 +538,20 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
         elementos += cajas
         numero += len(cajas)
 
+    # El rótulo de una salida a internet no rotula un área —no hay caja que rotular—,
+    # pero se lee igual que los demás: el nombre de la salida y, debajo, su tramo. Va
+    # donde el plano lo dibuja, en la banda que se reservó bajo la nube, y por eso el
+    # plano declara su caja en los `data-*` como declara la de cada área.
+    for salida in donde["salidas"]:
+        cajas = cajas_de_texto([salida["titulo"], salida["bloque"]],
+                               salida["x"], salida["y"], numero + 1)
+        elementos += cajas
+        numero += len(cajas)
+
     return {
         **AJUSTES_DEL_MAPA,
         "width": round(donde["ancho"]), "height": round(donde["alto"]),
-        "elements": elementos, "links": enlaces,
+        "elements": elementos, "links": enlaces, "salidas": donde["salidas"],
     }
 
 

@@ -346,6 +346,28 @@ class TestPlanoAnidado(unittest.TestCase):
             self.assertIn(round((cajas[rol][0] + cajas[rol][2]) / 2, 1),
                           [round(pata[0][0][0], 1) for pata in patas],
                           f"ninguna pata sale de {rol}")
+        # Y sus rótulos, que son mucho más anchos que los símbolos —el nombre de la
+        # salida y su tramo—, se reparten en filas: los tres routers comparten techo y
+        # los tres rótulos caían a la misma altura, a 86,5 píxeles unos de otros, con
+        # más de doscientos de ancho. Sin filas se escriben uno encima de otro.
+        rotulos = cajas_de_salida(svg)
+        self.assertEqual(len(rotulos), 3, f"no hay una caja por salida: {rotulos}")
+        alturas = {round(rotulo["y"], 1) for rotulo in rotulos}
+        self.assertEqual(len(alturas), 3,
+                         f"los tres rótulos caen a la misma altura: {sorted(alturas)}")
+        for i, uno in enumerate(rotulos):
+            for otro in rotulos[i + 1:]:
+                self.assertFalse(
+                    se_pisan((uno["x"], uno["y"], uno["x"] + uno["ancho"],
+                              uno["y"] + uno["alto"]),
+                             (otro["x"], otro["y"], otro["x"] + otro["ancho"],
+                              otro["y"] + otro["alto"])),
+                    f"«{uno['titulo']}» y «{otro['titulo']}» se escriben uno encima del otro")
+            # Y la caja que declara es ancha y alta para su texto: es la que lee el mapa.
+            for texto, fuente in ((uno["titulo"], 12.5), (uno["bloque"], 10.5)):
+                self.assertLessEqual(len(texto) * fuente * 0.52, uno["ancho"],
+                                     f"«{texto}» no cabe en su caja")
+            self.assertLessEqual(2 * 24, uno["alto"], "la caja no cabe el nombre y el tramo")
 
     def test_ninguna_area_se_sale_del_lienzo(self):
         """Una salida a internet no puede quedar recortada por el borde del SVG.
@@ -422,6 +444,23 @@ def cajas_y_equipos(svg):
         for m in re.finditer(r'<g data-rol="([^"]*)" data-x="([\d.-]+)" data-y="([\d.-]+)"', svg)
     ]
     return areas, equipos
+
+
+def cajas_de_salida(svg):
+    """Las cajas que el plano declara para el rótulo de cada salida, con su nombre.
+
+    Van en los `data-*` del grupo, como la caja de cada área, y son las mismas que lee
+    el mapa de la vista para escribir el nombre de la salida y su tramo: sin ellas el
+    mapa se quedaba sin las salidas, que es media topología del laboratorio.
+    """
+    return [
+        {"titulo": m.group(1), "bloque": m.group(2), "x": float(m.group(3)),
+         "y": float(m.group(4)), "ancho": float(m.group(5)), "alto": float(m.group(6))}
+        for m in re.finditer(
+            r'<g class="salida" data-salida="([^"]*)" data-bloque="([^"]*)" '
+            r'data-x="([\d.-]+)" data-y="([\d.-]+)" data-ancho="([\d.-]+)" '
+            r'data-alto="([\d.-]+)">', svg)
+    ]
 
 
 def tramos_de(svg):
@@ -872,3 +911,108 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                                msg="el tránsito ya no está centrado sobre la empresa")
         self.assertLessEqual(transito["y"] + transito["alto"], empresa["y"] + 0.5,
                              "el tránsito ya no es una banda por encima de la empresa")
+
+    def test_una_salida_sin_transito_se_dibuja_igual(self):
+        """Una sede puede salir a internet sin que el laboratorio declare al proveedor.
+
+        Es el caso de un laboratorio con una sola LAN y su salida: no hay nube a la que
+        subir la pata, y sin una vuelta que dibuje el enlace la salida declarada —una red
+        válida— desaparecía del plano. Se demuestra que el enlace se dibuja igual, con su
+        rótulo, y que el lienzo crece para no recortarlo por el borde.
+        """
+        lab = {
+            "lab": "una_sede_y_su_salida",
+            "address_spaces": ["10.0.0.0/8"],
+            "networks": [
+                {"name": "sede", "address": "10.1.0.0/16", "title": "Sede"},
+                {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
+                 "exit": True},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["sede", "salida"]},
+                {"role": "pst1", "type": "workstation", "networks": ["sede"]},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        areas, _ = cajas_y_equipos(svg)
+        self.assertFalse([a for a in areas if a["nube"]],
+                         "el laboratorio no declara tránsito: no hay nube que dibujar")
+        self.assertIn(">Salida</text>", svg, "la salida no se dibuja sin tránsito")
+        self.assertIn(f'>{plano._bloque("172.30.10.0/24")}</text>', svg,
+                      "falta el tramo de la salida")
+        patas = patas_de_salida(svg)
+        self.assertEqual(len(patas), 1, f"no hay una pata para la salida: {patas}")
+        # Sin nube, la pata sube por encima de la empresa —no hay base por la que entrar—
+        # y el lienzo la cuenta: sin contarla, el SVG la recortaría por el borde.
+        empresa = min(a["y"] for a in areas if a["hijas"])
+        self.assertLess(patas[0][-1][1][1], empresa,
+                        "la salida no sube por encima de la empresa")
+        caja = re.search(r'<svg[^>]*width="([0-9.]+)" height="([0-9.]+)"', svg)
+        tr = re.search(r'<g transform="translate\(([0-9.-]+),([0-9.-]+)\)">', svg)
+        self.assertIsNotNone(caja, "el SVG no declara su tamaño")
+        self.assertIsNotNone(tr, "el SVG no declara su traslación")
+        ancho, alto = float(caja.group(1)), float(caja.group(2))
+        dx, dy = float(tr.group(1)), float(tr.group(2))
+        rotulos = cajas_de_salida(svg)
+        self.assertEqual(len(rotulos), 1, "falta la caja de la salida")
+        for rotulo in rotulos:
+            self.assertGreaterEqual(rotulo["x"] + dx, -0.5,
+                                    "el rótulo de la salida se sale por la izquierda")
+            self.assertGreaterEqual(rotulo["y"] + dy, -0.5,
+                                    "el rótulo de la salida se sale por arriba")
+            self.assertLessEqual(rotulo["x"] + rotulo["ancho"] + dx, ancho + 0.5,
+                                 "el rótulo de la salida se sale por la derecha")
+            self.assertLessEqual(rotulo["y"] + rotulo["alto"] + dy, alto + 0.5,
+                                 "el rótulo de la salida se sale por abajo")
+
+    def test_un_transito_sin_equipos_se_alcanza_con_su_pata(self):
+        """Una nube sin equipos nuestros no tiene a qué atar un cable: se entra por su base.
+
+        Es el caso de un tránsito declarado entre dos sedes —el proveedor no está dentro,
+        pero las dos se ven por ahí—: sin la pata, la nube quedaba suelta y el plano dejaba
+        de decir que esas dos sedes se hablan. Se comprueba que cada router que se asoma
+        entra por la base de la nube, y que no hay dos que entren por el mismo punto.
+        """
+        lab = {
+            "lab": "transito_entre_dos_sedes",
+            "address_spaces": ["10.0.0.0/8"],
+            "networks": [
+                {"name": "transito", "address": "203.0.113.0/24", "title": "Transito",
+                 "shape": "cloud"},
+                {"name": "uno", "address": "10.1.0.0/16", "title": "Sede uno"},
+                {"name": "dos", "address": "10.2.0.0/16", "title": "Sede dos"},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["uno", "transito"]},
+                {"role": "rte2", "type": "router", "networks": ["dos", "transito"]},
+                {"role": "pst1", "type": "workstation", "networks": ["uno"]},
+                {"role": "pst2", "type": "workstation", "networks": ["dos"]},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+                {"a": {"node": "rte2", "port": 1}, "z": {"node": "pst2", "port": 1}},
+            ],
+        }
+        raiz, _, _, _, _ = montar(lab)
+        nubes = [r for r in plano._todas(raiz) if r.nube]
+        self.assertEqual(len(nubes), 1, "falta la nube del tránsito")
+        self.assertFalse(plano._equipos_de(nubes[0]),
+                         "el tránsito no debería llevar equipos dentro")
+        svg = plano.plano(lab, "topologia")
+        areas, equipos = cajas_y_equipos(svg)
+        nube = next(a for a in areas if a["nube"])
+        base = nube["y"] + nube["alto"] - 8
+        entradas = sorted(
+            round(otro[0], 1) for uno, otro in tramos_de(svg)
+            if abs(otro[1] - base) < 1.0 and abs(otro[0] - uno[0]) < 1.0
+            and nube["x"] <= otro[0] <= nube["x"] + nube["ancho"])
+        self.assertEqual(len(entradas), 2, f"faltan patas a la nube: {entradas}")
+        for rol in ("rte1", "rte2"):
+            x = next(e["x"] for e in equipos if e["rol"] == rol)
+            self.assertTrue(
+                any(abs(uno[0] - x) < 1.0 and abs(otro[0] - x) < 1.0
+                    and abs(otro[1] - base) < 1.0 for uno, otro in tramos_de(svg)),
+                f"la pata de {rol} no entra por la base de la nube")
