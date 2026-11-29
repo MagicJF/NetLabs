@@ -32,9 +32,13 @@
              ['-o', 'ProxyCommand=ssh -i ' ~ clave ~ ' -p ' ~ puerto | string ~
                    ' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -W %h:%p root@127.0.0.1'] }}
       ansible.builtin.command:
+        # `ConnectTimeout` acota el saludo SSH: un puerto que acepta la conexión pero no
+        # contesta al saludo dejaría la orden esperando sin límite, y con ella la espera
+        # que viene detrás, que nunca llegaría a agotar su propio tope.
         argv: >-
           {{ ['ssh', '-i', clave, '-p', interior_puerto_exterior | string,
-              '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+              '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+              '-o', 'StrictHostKeyChecking=no',
               '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR']
              + interior_proxy + [interior_destino] + comando }}
         # La clave de una credencial viaja por la entrada estándar, nunca por la
@@ -42,6 +46,17 @@
         # operaciones recibe una entrada vacía y no lee nada.
         stdin: "{{ interior_secreto | default('') }}"
       register: interior
+      # Una puerta que se cierra sola mientras se la usa —el túnel que se releva es la
+      # misma conexión por la que se entra— no es un fallo del interior: es el relevo en
+      # curso. Quien sondea lo dice (`interior_reintentos`) y la tarea vuelve a entrar, con
+      # tope: se repite el intento entero, así que un corte de conexión también se recupera
+      # y no sólo una lectura que devolvió otra cosa. Sin ese dato, un solo intento, como
+      # siempre: lo que no se pide no cambia de comportamiento.
+      retries: "{{ interior_reintentos | default(1) | int }}"
+      delay: "{{ interior_reintento_espera | default(2) | int }}"
+      until: >-
+        (interior_reintentos | default(1) | int) <= 1
+        or (interior.rc | default(0) | int) == 0
       # Una tarea que toca una clave no imprime su salida.
       no_log: "{{ (interior_secreto | default('')) | length > 0 }}"
       # Una lectura no cambia nada; una escritura sí, y decirlo es lo que permite

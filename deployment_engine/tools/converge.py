@@ -1573,6 +1573,28 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         recarga = (f"systemctl try-restart {shlex.quote(fichero['restart'])} && "
                    f"install -d {shlex.quote(os.path.dirname(marca))} && "
                    f"printf '%s' {shlex.quote(esperado)} > {shlex.quote(marca)}")
+        # La marca de una pasada anterior no es recibo de ESTA recarga. Si alguien tocó
+        # el fichero a mano, el servicio pudo releerlo y dejar la marca con la huella de
+        # lo declarado; al restaurar el contenido, la marca vieja casaría con la huella
+        # esperada y quien la espera daría por hecho el reinicio antes de que ocurra —o
+        # aunque falle—. Por eso se borra antes de pedir la recarga, y en el cliente, no
+        # dentro de la unidad desprendida: si se borrase allí, el sondeo podría leerla
+        # todavía en el hueco entre encolarla y que systemd la empiece.
+        sin_marca = f"rm -f {shlex.quote(marca)}"
+        # Hay un servicio cuyo reinicio **corta la misma conexión** por la que se le pide:
+        # el túnel que lleva hasta su invitado. Reiniciándolo desde el cliente, el cliente
+        # muere antes de escribir la marca, la tarea ve la conexión caída y falla aunque el
+        # servicio vuelva —y la marca que falta hace reintentar el reinicio en cada pasada,
+        # sin llegar nunca—. `desprende` encarga la recarga a systemd (una unidad
+        # transitoria, sin cliente que se corte) para que la marca la escriba quien la
+        # cumple; el cliente vuelve en cuanto queda encolada y el resultado se comprueba al
+        # reconectar. No se hace siempre porque, desprendida, una errata en el nombre de la
+        # unidad ya no viaja en el código de salida de la tarea.
+        if fichero.get("desprende"):
+            recarga = (f"{sin_marca} && systemd-run --collect --quiet -- /bin/sh -c "
+                       f"{shlex.quote(recarga)}")
+        else:
+            recarga = f"{sin_marca} && {recarga}"
         ops.append({
             "cmd": _sh(recarga),
             "effect": (f"releer la configuración de {fichero['restart']}: cambió "
@@ -1652,6 +1674,43 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         ops.append({"cmd": ["hostnamectl", "set-hostname", identidad],
                     "effect": f"nombre del equipo -> {identidad}"})
     return ops
+
+
+def recargas_desprendidas(node: dict) -> list[dict]:
+    """Las recargas que hay que confirmar reentrando: las que el cliente no puede ver.
+
+    Un fichero con `desprende` encarga su recarga a systemd y el cliente vuelve antes de
+    que termine: la única señal de que la unidad releyó su configuración es la marca que
+    escribe quien la cumple. Se devuelve, por cada una, la marca que hay que esperar y la
+    huella que debe llevar —la del contenido declarado—, para que quien la pidió vuelva a
+    entrar a comprobarla. Sin esta comprobación, un `try-restart` que falló deja el
+    servicio con la configuración vieja y el apply anuncia un sitio listo que no lo está.
+    """
+    recargas = []
+    for fichero in (node.get("configure") or {}).get("files") or []:
+        if fichero.get("restart") and fichero.get("desprende"):
+            recargas.append({
+                "ruta": fichero["path"],
+                "marca": _marca_recarga(fichero["path"]),
+                "huella": _sha256(fichero["content"]),
+            })
+    return recargas
+
+
+def espera_recarga_cmd(recarga: dict, intentos: int = 15, espera: int = 2) -> list:
+    """El sondeo de una recarga desprendida: la marca, hasta que la escriba quien la cumple.
+
+    Con tope —un número de intentos y una espera entre ellos— y con un `exit` que dice si
+    apareció. El tope va dentro del script porque `until` no es válido sobre un
+    `include_tasks` (medido): el `systemd-run` que lanzó la recarga ya devolvió el control,
+    así que la única señal de que terminó es la marca, y un tope agotado es un fallo, no un
+    verde.
+    """
+    return _sh(
+        f"for i in $(seq 1 {int(intentos)}); do "
+        f"[ \"$(cat {shlex.quote(recarga['marca'])} 2>/dev/null)\" = {shlex.quote(recarga['huella'])} ] "
+        f"&& exit 0; sleep {int(espera)}; done; exit 1"
+    )
 
 
 # ---------------------------------------------------------------------------

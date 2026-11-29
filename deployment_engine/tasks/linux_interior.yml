@@ -60,3 +60,22 @@
   loop: "{{ linux_ops }}"
   loop_control: {loop_var: linux_op, label: "{{ linux_op.effect }}"}
   when: linux_ops | length > 0
+
+# Escribir el fichero de un servicio no es que el servicio lo haya releído: la recarga
+# desprendida la ejecuta systemd y el cliente vuelve antes de que termine, así que el
+# código de salida no prueba nada y una unidad con el nombre mal escrito no se notaría
+# en ningún sitio. Se espera la marca que escribe quien cumple la recarga —la misma que
+# comprobó `netlabs_linux_ops` para no repetir el reintento—, aquí y no en el verbo que
+# la pidió: así vale para `apply --site` y para cualquier laboratorio que declare
+# `desprende`, y un tope agotado es un fallo, no un verde. Quien sabe que la recarga
+# corta la misma puerta por la que entra —el túnel de la consola— lo dice
+# (`linux_confirma_recargas: false`) y la espera él, reentrando.
+- name: "interior · la recarga desprendida dejó su marca"
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "interior · esperar la marca de {{ recarga.ruta }}"
+    interior_salto: "{{ linux_nodo.name != env.management.guest }}"
+    comando: "{{ recarga | netlabs_espera_recarga_cmd }}"
+  loop: "{{ linux_nodo | netlabs_recargas_desprendidas }}"
+  loop_control: {loop_var: recarga, label: "{{ recarga.ruta }}"}
+  when: linux_confirma_recargas | default(true) | bool

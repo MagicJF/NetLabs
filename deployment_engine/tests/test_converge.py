@@ -414,6 +414,86 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertEqual(len(ops), 1)
         self.assertIn("try-restart x.service", ops[0]["cmd"][2])
         self.assertIn(converge._marca_recarga("/etc/x.conf"), ops[0]["cmd"][2])
+        # Y no se desprende: la tarea espera al reinicio y dice si la unidad no existe.
+        self.assertNotIn("systemd-run", ops[0]["cmd"][2])
+
+    def test_una_recarga_desprendida_la_ejecuta_systemd_y_no_el_cliente(self):
+        # El túnel que lleva hasta el invitado **es** el servicio que se reinicia: un
+        # cliente que lo reinicia desde dentro muere antes de escribir la marca, y la
+        # tarea vería la conexión caída aunque el túnel vuelva. Desprendida, la recarga
+        # la ejecuta systemd —sin cliente que se corte— y la marca la escribe quien la
+        # cumple.
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        huella = converge._sha256("a=1\n")
+        actual = {"hostname": "netxms", "files": {"/etc/tunnel.sh": huella}, "reloads": {}}
+        ops = converge.linux_ops(nodo, actual)
+        self.assertEqual(len(ops), 1)
+        self.assertIn("systemd-run", ops[0]["cmd"][2])
+        self.assertIn("try-restart netlabs-tunnel", ops[0]["cmd"][2])
+        self.assertIn(converge._marca_recarga("/etc/tunnel.sh"), ops[0]["cmd"][2])
+
+    def test_una_marca_anterior_no_confirma_la_recarga_pendiente(self):
+        """La marca de una pasada anterior no da por hecho un reinicio que aún no ocurrió.
+
+        Demuestra que, cuando el fichero se tocó a mano y el servicio conservaba la marca
+        con la huella de lo declarado, la recarga pendiente borra esa marca antes de
+        encolarla —y desde el cliente, no desde la unidad desprendida— para que la espera
+        no la acepte como recibo del reinicio que está por venir.
+        """
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        huella = converge._sha256("a=1\n")
+        # El fichero no coincide —alguien lo cambió a mano— pero la marca sí: es justo la
+        # situación en la que la espera pasaría sin que el reinicio nuevo haya ocurrido.
+        actual = {"hostname": "netxms",
+                  "files": {"/etc/tunnel.sh": converge._sha256("a=2\n")},
+                  "reloads": {"/etc/tunnel.sh": huella}}
+        recargas = [op for op in converge.linux_ops(nodo, actual)
+                    if "releer" in op["effect"]]
+        self.assertEqual(len(recargas), 1)
+        guion = recargas[0]["cmd"][2]
+        self.assertIn(f"rm -f {converge._marca_recarga('/etc/tunnel.sh')}", guion)
+        # El borrado va antes de encolar la recarga: dentro de la unidad, el sondeo podría
+        # leer la marca vieja en el hueco entre `systemd-run` y el arranque de la unidad.
+        self.assertLess(guion.index("rm -f"), guion.index("systemd-run"))
+
+    def test_una_recarga_desprendida_deja_su_marca_para_esperarla(self):
+        """Una recarga desprendida se confirma reentrando: deja su marca y su huella.
+
+        Demuestra que la recarga que el cliente no puede ver —la que systemd ejecuta
+        después de que él vuelva— queda descrita por la marca que hay que esperar y la
+        huella que debe llevar, para que quien la pidió vuelva a entrar a comprobarla.
+        Sin esa señal, un `try-restart` que falló deja el servicio con la configuración
+        vieja y el apply anuncia un sitio listo que no lo está.
+        """
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        recargas = converge.recargas_desprendidas(nodo)
+        self.assertEqual(len(recargas), 1)
+        self.assertEqual(recargas[0]["ruta"], "/etc/tunnel.sh")
+        self.assertEqual(recargas[0]["marca"], converge._marca_recarga("/etc/tunnel.sh"))
+        self.assertEqual(recargas[0]["huella"], converge._sha256("a=1\n"))
+
+    def test_una_recarga_no_desprendida_no_deja_marca_que_esperar(self):
+        # La tarea espera al reinicio en línea y dice si la unidad no existe: no hay marca
+        # que sondear después, así que no se reentra a esperarla.
+        nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n",
+                                 "restart": "x.service"}])
+        self.assertEqual(converge.recargas_desprendidas(nodo), [])
+
+    def test_el_sondeo_de_la_recarga_desprendida_espera_la_marca_con_tope(self):
+        # Con tope —intentos y espera— y con un `exit` que dice si la marca apareció: un
+        # tope agotado es un fallo, no un verde.
+        cmd = converge.espera_recarga_cmd(
+            {"marca": "/var/lib/netlabs/reload/abc.ok", "huella": "deadbeef"},
+            intentos=4, espera=1)
+        self.assertEqual(cmd[:2], ["sh", "-c"])
+        self.assertIn("seq 1 4", cmd[2])
+        self.assertIn("/var/lib/netlabs/reload/abc.ok", cmd[2])
+        self.assertIn("deadbeef", cmd[2])
+        self.assertIn("sleep 1", cmd[2])
+        self.assertTrue(cmd[2].rstrip("'\n").endswith("exit 1"))
 
     def test_una_recarga_ya_hecha_no_escribe(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n",

@@ -35,7 +35,7 @@ management:
   # control (por el 443, que es lo único que el cortafuegos de casa deja entrar).
   # Son tres, y cada uno publica un servicio de ese mismo invitado: su SSH (22 →
   # 2210, el camino por el que el motor llega a la red de gestión), su consola web
-  # (8080 → 8443, el puerto REAL de Tomcat, no su 443 muerto; ADR 0031) y el
+  # (8080 → 8443, el puerto REAL de Tomcat, no su 443 muerto) y el
   # protocolo de la vista (4701 → 4701), por el que conectan TANTO esa
   # consola web COMO el cliente de escritorio. El 4701 hace falta porque el Agent
   # Explorer de la consola web está roto por un defecto de NetXMS (ADR 0029):

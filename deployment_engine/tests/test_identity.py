@@ -1051,6 +1051,31 @@ class ElReinicioDeUnFichero(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "mode\\?, restart\\?"):
             identity.validate(lab, entorno())
 
+    def test_una_recarga_se_puede_desprender_de_quien_la_pide(self):
+        # Un servicio que reinicia `desprendido` es uno cuyo reinicio corta la conexión
+        # por la que se le pide —el túnel que lleva a su invitado—: el reinicio lo ejecuta
+        # systemd, no el cliente que se cortaría.
+        lab = self.laboratorio_base()
+        fichero = lab["nodes"][0]["configure"]["files"][0]
+        fichero["restart"] = "netxms-server"
+        fichero["desprende"] = True
+        identity.validate(lab, entorno())  # no levanta: la clave es válida
+
+    def test_desprender_sin_desprendido_no_tiene_sentido(self):
+        lab = self.laboratorio_base()
+        # El tercer fichero de la base no declara `restart`: no hay recarga que desprender.
+        lab["nodes"][0]["configure"]["files"][2]["desprende"] = True
+        with self.assertRaisesRegex(identity.LabError, "sin 'restart'"):
+            identity.validate(lab, entorno())
+
+    def test_un_desprender_que_no_es_booleano_se_rechaza(self):
+        lab = self.laboratorio_base()
+        fichero = lab["nodes"][0]["configure"]["files"][0]
+        fichero["restart"] = "netxms-server"
+        fichero["desprende"] = "sí"
+        with self.assertRaisesRegex(identity.LabError, "verdadero o falso"):
+            identity.validate(lab, entorno())
+
 
 class LaEscuchaDeLosRegistrosSegunElEntorno(unittest.TestCase):
     """Que la vista escuche los registros se declara en el entorno y se revisa donde está escrito.
