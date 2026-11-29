@@ -111,12 +111,17 @@ CATALOGO = {
     },
 }
 
-# Cuántas tarjetas de red admite un invitado antes de que la MAC derivada no quepa
-# (`derive_mac` es una biyección para `iface` de 0 a 15: 16 tarjetas). Un equipo necesita
-# una tarjeta por boca MÁS la de gestión, así que un aparato de más de 15 bocas no cabe
-# entero en un invitado: para ésos hay que declarar `bocas: cableadas`. Medido contra
-# `derive_mac`, no supuesto.
-EMULACION_MAX_BOCAS = 15
+# Cuántas bocas admite un invitado emulado ENTERO antes de que el aparato deje de ser
+# razonable para el hipervisor. NO es un límite del hipervisor, y tampoco lo es de la MAC
+# derivada (`derive_mac` da un campo de dos dígitos hexadecimales a la tarjeta: 256), sino
+# una elección nuestra, y su motivo: cada boca emulada es UNA tarjeta de red y cada cable
+# UN puente, así que el coste real lo pone el hipervisor. El tope está en 32 porque cubre
+# entero el aparato arquetípico —un switch de 24 bocas de cobre y 2 de fibra (26), con
+# holgura— y deja fuera, a propósito, el armario de 48 bocas entero: 48 tarjetas más la de
+# gestión ya es un invitado que pesa, y varios de ésos se llevan el hipervisor por delante.
+# Un aparato de más bocas no se cuela: se declara `bocas: cableadas` (la válvula), que
+# emula sólo las patas cableadas. Medido contra `derive_mac`, no supuesto.
+EMULACION_MAX_BOCAS = 32
 
 
 def ficha(model: str) -> dict | None:

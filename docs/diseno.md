@@ -592,7 +592,7 @@ ni DHCP, ni VLAN: si tuviera cualquiera de esas cosas, sería un conmutador, y e
 conmutadores.
 
 **El nombre del cable lleva la letra del laboratorio y sus dos puntas.** Se nombra
-`<letra>_<equipo>p<puerto>_<equipo>p<puerto>`, y cada equipo por su rol:
+`<letra>_<equipo><puerto>_<equipo><puerto>`, y cada equipo por su rol:
 
 ```
 c_rte1p1_swc1p1     laboratorio `c`: el router de borde 1 -> el switch de núcleo 1
@@ -601,17 +601,20 @@ b_rte1p2_wsp2p1     laboratorio `b`: el router de borde 1 -> el segundo puesto
 
 **La letra es la del nombre del laboratorio** (`c_enrutar_y_conmutar`) y es lo que hace
 que dos laboratorios con la misma topología en el mismo hipervisor no compartan un solo
-nombre de puente. Cada punta mide seis caracteres (dos de tipo, una de función, el
-ordinal, `p` y el puerto), así que el nombre mide 15 y **cabe en el tope de 15
-caracteres de un nombre de interfaz en Linux** (`IFNAMSIZ` es 16, con el nulo final). El
-nombre del cable dice qué une sin consultar la declaración: es la mitad de la
-documentación.
+nombre de puente. Cada punta mide seis caracteres, así que el nombre mide 15 y **cabe en
+el tope de 15 caracteres de un nombre de interfaz en Linux** (`IFNAMSIZ` es 16, con el
+nulo final). El nombre del cable dice qué une sin consultar la declaración: es la mitad
+de la documentación.
 
-**Por qué el puerto es de una cifra.** El tope de 15 no es una convención: es del
-kernel. Con la letra del laboratorio y las dos puntas dentro, el puerto cabe en una
-cifra, y de ahí que **un equipo no pueda tener más de nueve puertos cableados**. El
-límite se dice: al pedir el puerto 10 el motor se para con un mensaje, en vez de dejar
-que la API de Proxmox acepte el nombre y el puente falle después, al levantarlo.
+**Por qué la punta mide seis.** El rol mide siempre cuatro caracteres (dos de tipo, una de
+función y el ordinal), y el puerto viene detrás, así que la punta se lee sin ambigüedad:
+`rte110` es `rte1` y el puerto 10, nunca `rte11` y el 0. La `p` de separador se cae **sólo
+cuando el puerto ocupa dos cifras** (`rte1p9` con una, `rte110` con dos), que es lo que
+mantiene la punta en seis y deja el tope de 15 como está; el puerto de una cifra no cambia,
+así que nada ya desplegado migra por esto. De ahí que **un equipo no pueda tener más de 99
+puertos cableados**. El límite se dice: al pedir el puerto 100 el motor se para con un
+mensaje, en vez de dejar que la API de Proxmox acepte el nombre y el puente falle después,
+al levantarlo.
 
 **El comentario del puente dice de quién es.** Como el cable no puede llevar CIDR, su marca vive
 en el comentario: `netlabs lab=<lab> space=<cidr> cable=<nombre>`. Es lo que permite a `destroy`
@@ -642,6 +645,16 @@ motor mapea cada cable a su tarjeta y **renombra** cada una al nombre real de su
 plano, el del mapa y el del router son el mismo. El informe dice en voz alta cuántas bocas tiene el
 aparato y cuántas van sin cable, para que un aparato más grande de lo que el laboratorio necesita no
 se cuele en silencio.
+
+**El aparato entero cabe hasta 32 bocas.** Un invitado admite un aparato de hasta
+`EMULACION_MAX_BOCAS` bocas (32) emulado entero; por encima, el motor no lo cuela: se para al
+validar y pide declarar `bocas: cableadas`, que emula **sólo las patas cableadas** (la salida
+declarativa; el defecto sigue siendo el aparato fiel). El 32 no es un límite del hipervisor ni el
+tope de la MAC derivada —que daría 256, con dos dígitos hexadecimales para la tarjeta—: es una
+elección, y su porqué es que **el muro de verdad es el hipervisor**: cada boca es una tarjeta de red
+y cada cable un puente, así que un laboratorio con varios aparatos de 48 bocas enteros se lo lleva
+por delante. El dial está donde cubre entero el aparato arquetípico —un switch de 24 bocas de cobre
+y 2 de fibra (26)— con holgura.
 
 **Lo que esto NO es.** El aparato describe la FORMA de la máquina: sus bocas, sus nombres y sus tipos.
 No se emula conmutación en hardware, ni descarga, ni PoE, ni semántica de fibra (un cable a una boca

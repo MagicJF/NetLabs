@@ -275,8 +275,9 @@ def _rango_de_pata(node: dict, port) -> int:
     """El ordinal de la boca entre las cableadas, que es lo que cabe en el puente.
 
     El nombre de un puente de Linux tiene 15 caracteres, así que lleva la letra del
-    laboratorio y las dos puntas por su ordinal, no por el nombre de la boca. Para un
-    equipo sin modelo el ordinal es su número de puerto y queda como hoy.
+    laboratorio y las dos puntas por su ordinal (`f_swa1p9_wsp1p1`, `f_swa110_wsp111`),
+    no por el nombre de la boca. Para un equipo sin modelo el ordinal es su número de
+    puerto y queda como hoy.
     """
     bocas = [boca for boca, _ in patas_declaradas(node)]
     if port not in bocas:
@@ -292,14 +293,22 @@ def _rango_de_pata(node: dict, port) -> int:
 def derive_mac(vmid: int, iface: int = 0) -> str:
     """La MAC de la interfaz `iface` es función pura del vmid.
 
-    `vmid << 4 | iface` es una biyección para los vmids que Proxmox admite, así
+    `vmid << 8 | iface` es una biyección para los vmids que el plano admite, así
     que dos invitados (o dos interfaces) no pueden compartir MAC sin compartir
-    vmid, y entonces el choque lo habría dicho la API antes.
+    vmid, y entonces el choque lo habría dicho la API antes. El campo de la tarjeta
+    son DOS dígitos hexadecimales (0..255), no uno: es lo que deja una tarjeta por
+    boca en aparatos grandes sin que el vmid se quede sin sitio (el tope del /16 de
+    gestión son 64769, por debajo de los 65535 que caben en los dos bytes del vmid).
     """
     _check_vmid(vmid)
-    if not 0 <= iface < 16:
-        raise LabError(f"una interfaz {iface} no cabe en la MAC derivada de {vmid}: se admiten 16")
-    valor = (vmid << 4) | iface
+    if not 0 <= iface < 256:
+        raise LabError(f"una interfaz {iface} no cabe en la MAC derivada de {vmid}: se admiten 256")
+    if vmid > 0xFFFF:
+        raise LabError(
+            f"el vmid {vmid} no cabe en la MAC derivada: el campo del vmid son dos bytes "
+            "(el tope del plano de gestión es 64769, así que un vmid así no es de este motor)"
+        )
+    valor = (vmid << 8) | iface
     return "BC:24:11:{:02X}:{:02X}:{:02X}".format(
         (valor >> 16) & 0xFF, (valor >> 8) & 0xFF, valor & 0xFF
     )
@@ -910,10 +919,11 @@ def _validate_links(lab: dict) -> None:
     red, es un olvido— ni unir dos puertos de redes distintas, que sería un
     cable que mezcla dos planes de direcciones sin decirlo.
 
-    Un puerto se llama con una sola cifra porque el nombre del cable tiene que
-    caber en los 15 caracteres de un nombre de interfaz de Linux: la letra del
-    laboratorio, las dos puntas con su `p` y su puerto. De ahí que un equipo no
-    pueda tener más de nueve puertos cableados, y que se diga aquí.
+    Un puerto se llama con una o dos cifras: el nombre del cable tiene que caber en
+    los 15 caracteres de un nombre de interfaz de Linux —la letra del laboratorio y
+    las dos puntas, que llevan la `p` solo si el puerto es de una cifra (`rte1p9`,
+    `rte110`)—. De ahí que un equipo no pueda tener más de 99 puertos cableados, y
+    que se diga aquí.
     """
     links = lab.get("links")
     if not isinstance(links, list) or not links:
@@ -960,11 +970,11 @@ def _validate_links(lab: dict) -> None:
                         "está declarada en 'networks': sólo las bocas declaradas llevan cable"
                     )
             else:
-                if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 9:
+                if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 99:
                     raise LabError(
-                        f"el puerto de {body['node']!r} tiene que ser un entero de 1 a 9: "
-                        "el nombre del cable es `letra+punta+p+puerto` y tiene que caber en los "
-                        "15 caracteres de un nombre de interfaz de Linux"
+                        f"el puerto de {body['node']!r} tiene que ser un entero de 1 a 99: "
+                        "el nombre del cable lleva la punta con su puerto y tiene que caber "
+                        "en los 15 caracteres de un nombre de interfaz de Linux"
                     )
                 if port > len(node["networks"]):
                     raise LabError(
@@ -1129,11 +1139,11 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
                     f"el nodo {role!r} cablea la boca {boca!r}, que el aparato "
                     f"{node['model']!r} no tiene: sus bocas son {', '.join(sorted(bocas))}"
                 )
-        if len(nets) > 9:
+        if len(nets) > 99:
             raise LabError(
                 f"el nodo {role!r} cablea {len(nets)} bocas: el nombre del cable lleva el "
                 "ordinal de cada punta y tiene que caber en 15 caracteres, así que no "
-                "caben más de 9 patas cableadas por equipo"
+                "caben más de 99 patas cableadas por equipo"
             )
         nets = list(nets.values())
     else:
@@ -1980,8 +1990,19 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
 
 
 def _endpoint(role: str, port: int) -> str:
-    """La punta de un cable: el nombre del equipo y el puerto (`rte1p1`)."""
-    return f"{role}p{port}"
+    """La punta de un cable: `rte1p1` (puerto de una cifra) o `rte110` (de dos).
+
+    El nombre del puente tiene que caber en los 15 caracteres de un nombre de interfaz de
+    Linux, así que la punta no puede pasar de seis. Con la `p` de separador un puerto de
+    dos cifras mediría siete (`rol`+`p`+`puerto`) y las dos puntas más letra y separadores
+    no cabrían; por eso la `p` se cae **justo cuando el puerto ocupa dos cifras**, y el
+    puerto de una cifra no cambia (`rte1p1`), así que ningún laboratorio ya desplegado
+    migra por esto. El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función y
+    el ordinal), así que lo que viene detrás es el puerto y no hay duda al leerlo: en
+    `rte110` el equipo es lo de cuatro letras y el puerto, 10; nunca un puerto 0 tras un
+    equipo de cinco.
+    """
+    return f"{role}p{port}" if port <= 9 else f"{role}{port}"
 
 
 def _nombre_de_salida(letra: str, red: str) -> str:

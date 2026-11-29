@@ -70,11 +70,15 @@ nace `ether<N+1>`), y el motor, ya con el router arrancado, renombra por el `def
 —que sobrevive al renombrado, igual que en la pata de gestión (ADR 0032)— al nombre real de la boca.
 Es idempotente: la segunda pasada no escribe nada. Un equipo sin `model` no se renombra nunca.
 
-**7. Lo que NO cabe entero, lo dice.** Un invitado admite 16 tarjetas y la MAC derivada es una
-biyección justo hasta ahí (`derive_mac`); con la pata de gestión, no caben más de **15 bocas** en un
-aparato emulado entero (`EMULACION_MAX_BOCAS`, medido contra `derive_mac`, no supuesto). Un aparato
-de más bocas —un CRS354 de 60— no se cuela: al validar se para y pide declarar `bocas: cableadas`,
-que emula sólo las patas cableadas (la opción declarativa; el defecto sigue siendo el fiel).
+**7. Lo que NO cabe entero, lo dice.** El tope de la MAC derivada (`derive_mac`) da un campo
+de dos dígitos hexadecimales a la tarjeta —256—, así que no es ella la que aprieta. **El muro
+de verdad es el hipervisor:** cada boca emulada es UNA tarjeta de red y cada cable UN puente,
+así que un laboratorio con varios aparatos de 48 bocas enteros se lo lleva por delante. Por eso
+el dial está en **32 bocas** (`EMULACION_MAX_BOCAS`, medido contra `derive_mac`, no supuesto):
+es lo que cubre entero el aparato arquetípico —un switch de 24 bocas de cobre y 2 de fibra (26),
+con holgura— y deja fuera, a propósito, el armario de 48. Un aparato de más bocas —un CRS354 de
+60— no se cuela: al validar se para y pide declarar `bocas: cableadas`, que emula sólo las patas
+cableadas (la opción declarativa; el defecto sigue siendo el fiel).
 
 ## El límite, dicho en voz alta
 
@@ -98,12 +102,15 @@ En `f_acme_cuatro_departamentos` (14 equipos de red, 25 cables), con el aparato 
 | puentes de cable | 25 (los mismos que antes: el aparato no añade cables) |
 | bocas libres emuladas caídas | **52** (2+4+3+3+2+2+3×4+6×4) |
 
-El tope real por invitado en este repositorio son 15 bocas (`derive_mac`), así que 11 es holgado; 14
-puentes más en un hipervisor que ya trae los del laboratorio es barato, y su nombre (`f_<equipo>libres`)
-los hace reconocibles y retirables como cualquier otro. Con los aparatos ajustados al tamaño que cada
-equipo necesita, el coste no crece: si en vez de eso se le hubiera puesto a cada switch un CRS354, no
-habría cabido entero en un invitado y habría habido que declarar `bocas: cableadas`. **No se midió en
-un hipervisor desplegado**: los números son del plan y del tope de tarjetas del motor.
+El tope real por invitado en este repositorio son 32 bocas (`EMULACION_MAX_BOCAS`), así que 11 es
+holgado; 14 puentes más en un hipervisor que ya trae los del laboratorio es barato, y su nombre
+(`f_<equipo>libres`) los hace reconocibles y retirables como cualquier otro. Con los aparatos
+ajustados al tamaño que cada equipo necesita, el coste no crece: si en vez de eso se le hubiera
+puesto a cada switch un CRS354, no habría cabido entero en un invitado y habría habido que declarar
+`bocas: cableadas`. **El muro de verdad es el hipervisor, no el número:** cada boca es una tarjeta y
+cada cable un puente, así que el mismo laboratorio con los 14 aparatos de 48 bocas completos se
+llevaría por delante al hipervisor. **No se midió en un hipervisor desplegado**: los números son del
+plan y del tope de tarjetas del motor.
 
 ## Consecuencias
 
@@ -120,6 +127,12 @@ un hipervisor desplegado**: los números son del plan y del tope de tarjetas del
   equipo necesita (hEX, hEX S, CRS305-1G-4S+IN y CRS310-8G+2S+IN). Los demás laboratorios no llevan
   `model` y se comportan como antes.
 - La forma del YAML, el catálogo y el límite quedan en `docs/diseno.md` §2 y §3.9.
+- El nombre de la punta del cable no lleva `p` cuando el puerto ocupa dos cifras (`rte110`), para
+  que quepa en los 15 caracteres sin tocar el puerto de una cifra (`rte1p1`): nada desplegado migra.
+- La derivación de MAC da dos dígitos hexadecimales a la tarjeta (`derive_mac`), lo que deja sitio
+  al campo de dos bytes del vmid. **Cambia la MAC de todo invitado ya desplegado**; el motor la
+  reconcilia en el siguiente `apply` (reserva la dirección nueva y recrea la tarjeta, y con ella el
+  invitado), pero conviene saberlo.
 - **Lo que este ADR no puede afirmar sin desplegar:** que RouterOS renombre y muestre caídas las bocas
   libres como aquí se describe exige un `apply` contra el hipervisor de verdad; lo comprobado en frío
   son las pruebas puras del catálogo, la validación, la derivación de tarjetas, el renombrado y el

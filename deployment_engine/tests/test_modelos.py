@@ -150,15 +150,29 @@ class ElAparatoSeValida(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "sólo las bocas declaradas llevan cable"):
             identity.validate(lab, entorno())
 
-    def test_un_aparato_que_no_cabe_entero_lo_dice_y_admite_solo_las_cableadas(self):
-        # Un switch de armario (26 bocas) en un invitado que no admite tantas tarjetas: no
-        # se cuela en silencio, y el equipo puede declarar `bocas: cableadas`.
+    def test_un_modelo_de_26_bocas_cabe_entero(self):
+        # El switch arquetípico —24 bocas de cobre y 2 de fibra (26)— cabe ENTERO: es lo
+        # que cubre el tope. Se emula con sus 26 bocas, y las libres quedan caídas.
         lab = copy.deepcopy(laboratorio())
         swa1 = nodo(lab, "swa1")
         swa1["model"] = "CRS326-24G-2S+RM"
+        identity.validate(lab, entorno())    # 26 <= EMULACION_MAX_BOCAS: pasa
+        self.assertEqual(len(identity.tarjetas_de(swa1)), 26)
+        nombres = [t["name"] for t in identity.tarjetas_de(swa1)]
+        self.assertEqual(nombres[:3], ["ether1", "ether2", "ether3"])
+        self.assertIn("ether24", nombres)
+        self.assertIn("sfp-sfpplus2", nombres)
+
+    def test_un_aparato_que_no_cabe_entero_lo_dice_y_admite_solo_las_cableadas(self):
+        # Un armario de 48 bocas de cobre, 4 jaulas SFP+ y 2 QSFP+ (que RouterOS desdobla
+        # en 8 canales: 60 bocas) no cabe entero en un invitado: no se cuela en silencio,
+        # y el equipo puede declarar `bocas: cableadas`.
+        lab = copy.deepcopy(laboratorio())
+        swa1 = nodo(lab, "swa1")
+        swa1["model"] = "CRS354-48G-4S+2Q+RM"
         with self.assertRaisesRegex(identity.LabError, "no cabe entero"):
             identity.validate(lab, entorno())
-        self.assertEqual(len(identity.tarjetas_de(swa1)), 26)
+        self.assertEqual(len(identity.tarjetas_de(swa1)), 60)
         swa1["bocas"] = "cableadas"
         identity.validate(lab, entorno())    # ya pasa
         emuladas = [t["name"] for t in identity.tarjetas_de(swa1)]
