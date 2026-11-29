@@ -41,12 +41,35 @@ systemctl --user link ~/repos/netlabs/systemd/netlabs-limpia.service \
                        ~/repos/netlabs/systemd/netlabs-limpia.timer
 systemctl --user daemon-reload
 systemctl --user enable --now netlabs-limpia.timer
-systemd-analyze --user verify                                    # sin quejas
+systemd-analyze --user verify ~/repos/netlabs/systemd/netlabs-limpia.service \
+                                ~/repos/netlabs/systemd/netlabs-limpia.timer  # sin quejas
 systemctl --user list-timers netlabs-limpia.timer --no-pager     # NEXT = mañana 04:0x
 ```
 
 Al estar enlazadas (no copiadas), un cambio en este directorio se recoge con `daemon-reload`:
 no hay dos versiones del `.timer` que se puedan desincronizar.
+
+### El enganche tras cada mezcla se instala aparte
+
+Estos pasos instalan **sólo el aseo diario**. El que corre tras cada mezcla no está en este
+directorio y no se puede enlazar desde aquí: `puerta.py` y su unidad `puerta-netlabs.service` son
+del vigilante de PRs, no del repositorio —el motor despliega laboratorios, no vigila PRs—, y su
+unidad se instala **copiada** en `~/.config/systemd/user/` porque se actualiza a su ritmo y no al
+del repositorio. En una máquina sin ese vigilante, esta instalación deja el temporizador
+funcionando y el aseo tras la mezcla simplemente no ocurre: no se rompe nada, hay una pasada de
+menos.
+
+Dónde vive el script no lo dice esta guía —lo dice la unidad, que es la que lo arranca—, así que
+se comprueba en ella:
+
+```sh
+systemctl --user cat puerta-netlabs.service        # ExecStart = el puerta.py que corre
+systemctl --user is-active puerta-netlabs.service  # active = el enganche está vivo
+```
+
+El enganche, en el script que nombre ese `ExecStart`, es una llamada a `./netlabs limpia` envuelta
+en `try/except` con tiempo máximo, y deja una línea por mezcla con el resultado en
+`cache/puerta-netlabs/aseo.log` del perfil del agente.
 
 ## Comprobarlo a mano
 
