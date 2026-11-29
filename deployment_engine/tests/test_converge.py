@@ -348,6 +348,24 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertEqual(len(ops), 1)
         self.assertIn("try-restart x.service", ops[0]["cmd"][2])
         self.assertIn(converge._marca_recarga("/etc/x.conf"), ops[0]["cmd"][2])
+        # Y no se desprende: la tarea espera al reinicio y dice si la unidad no existe.
+        self.assertNotIn("systemd-run", ops[0]["cmd"][2])
+
+    def test_una_recarga_desprendida_la_ejecuta_systemd_y_no_el_cliente(self):
+        # El túnel que lleva hasta el invitado **es** el servicio que se reinicia: un
+        # cliente que lo reinicia desde dentro muere antes de escribir la marca, y la
+        # tarea vería la conexión caída aunque el túnel vuelva. Desprendida, la recarga
+        # la ejecuta systemd —sin cliente que se corte— y la marca la escribe quien la
+        # cumple.
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        huella = converge._sha256("a=1\n")
+        actual = {"hostname": "netxms", "files": {"/etc/tunnel.sh": huella}, "reloads": {}}
+        ops = converge.linux_ops(nodo, actual)
+        self.assertEqual(len(ops), 1)
+        self.assertIn("systemd-run", ops[0]["cmd"][2])
+        self.assertIn("try-restart netlabs-tunnel", ops[0]["cmd"][2])
+        self.assertIn(converge._marca_recarga("/etc/tunnel.sh"), ops[0]["cmd"][2])
 
     def test_una_recarga_ya_hecha_no_escribe(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n",

@@ -1497,6 +1497,17 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         recarga = (f"systemctl try-restart {shlex.quote(fichero['restart'])} && "
                    f"install -d {shlex.quote(os.path.dirname(marca))} && "
                    f"printf '%s' {shlex.quote(esperado)} > {shlex.quote(marca)}")
+        # Hay un servicio cuyo reinicio **corta la misma conexión** por la que se le pide:
+        # el túnel que lleva hasta su invitado. Reiniciándolo desde el cliente, el cliente
+        # muere antes de escribir la marca, la tarea ve la conexión caída y falla aunque el
+        # servicio vuelva —y la marca que falta hace reintentar el reinicio en cada pasada,
+        # sin llegar nunca—. `desprende` encarga la recarga a systemd (una unidad
+        # transitoria, sin cliente que se corte) para que la marca la escriba quien la
+        # cumple; el cliente vuelve en cuanto queda encolada y el resultado se comprueba al
+        # reconectar. No se hace siempre porque, desprendida, una errata en el nombre de la
+        # unidad ya no viaja en el código de salida de la tarea.
+        if fichero.get("desprende"):
+            recarga = f"systemd-run --collect --quiet -- /bin/sh -c {shlex.quote(recarga)}"
         ops.append({
             "cmd": _sh(recarga),
             "effect": (f"releer la configuración de {fichero['restart']}: cambió "

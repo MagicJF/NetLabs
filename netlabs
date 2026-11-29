@@ -341,7 +341,8 @@ def verbo_apply_site() -> int:
     camino_abierto = _escucha(puerto)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
-    codigo = ansible("site.yml", {"netlabs_plan_out": destino}, log)
+    codigo = ansible("site.yml", {"netlabs_plan_out": destino,
+                                  "netlabs_camino_abierto": camino_abierto}, log)
     if codigo != 0 or not destino.exists():
         print(f"\ninforme: {log.relative_to(RAIZ)}")
         return codigo

@@ -44,7 +44,7 @@ CLAVE = "[CLAVE PRIVADA DE PRUEBA — NO ES UNA CLAVE]"
 def _nodo(env=None):
     """El nodo que `site.yml` converge: el invitado de gestión con su guion declarado."""
     return {"name": "netxms", "configure": {"files": [
-        {"path": TUNEL, "mode": "0755", "restart": "netlabs-tunnel",
+        {"path": TUNEL, "mode": "0755", "restart": "netlabs-tunnel", "desprende": True,
          "content": site_console.contenido_de_tunel(env or _entorno(), SECRETOS)}]}}
 
 
@@ -78,19 +78,22 @@ class LaConsolaSePublicaEnSuPuertoReal(unittest.TestCase):
 class ElTunelDelInvitadoSeConvergePorElCamino(unittest.TestCase):
     """El fichero declarado, por la maquinaria de siempre (`converge.linux_ops`)."""
 
-    def test_un_invitado_con_el_443_muerto_se_reescribe_y_reinicia(self):
+    def test_un_invitado_con_el_443_muerto_se_reescribe_y_se_relanza_desprendido(self):
         # Un invitado que quedó publicando el 443 muerto tiene que corregirse: la
-        # convergencia escribe el fichero declarado (el 8080) y pide el reinicio del
-        # servicio, que es lo que hace que lo relea. Sin el reinicio, el fichero nuevo
-        # no cambia nada.
+        # convergencia escribe el fichero declarado (el 8080) y pide la recarga, que es lo
+        # que hace que el servicio lo relea. Sin la recarga, el fichero nuevo no cambia
+        # nada. Y la recarga va desprendida: el servicio que se reinicia es el propio
+        # túnel por el que se ha entrado, así que la ejecuta systemd y no el cliente, que
+        # moriría antes de dejar su marca.
         viejo = site_console.contenido_de_tunel(_entorno(), SECRETOS).replace(
             "localhost:8080", "localhost:443")
         actual = {"hostname": "netxms", "files": {TUNEL: converge._sha256(viejo)}}
         ops = converge.linux_ops(_nodo(), actual)
-        efectos = [op["effect"] for op in ops]
-        self.assertIn(f"fichero {TUNEL}", efectos)
-        self.assertTrue(any("try-restart netlabs-tunnel" in op["cmd"][2] for op in ops),
-                        "un fichero que es la configuración del servicio tiene que releerse")
+        self.assertIn(f"fichero {TUNEL}", [op["effect"] for op in ops])
+        recarga = [op for op in ops if "try-restart" in op["cmd"][2]]
+        self.assertEqual(len(recarga), 1,
+                         "un fichero que es la configuración del servicio tiene que releerse")
+        self.assertIn("systemd-run", recarga[0]["cmd"][2])
 
     def test_un_invitado_ya_al_dia_no_se_toca(self):
         # El segundo apply no escribe: si el invitado ya tiene el fichero declarado y su

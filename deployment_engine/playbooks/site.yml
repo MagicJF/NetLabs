@@ -113,10 +113,11 @@
     # verbo ni volviendo a la consola —que se usa una sola vez—. Un invitado que quedó
     # publicando su consola en el `443`, donde no escucha nadie, se corrige al repetir
     # `apply --site`. La convergencia es la de cualquier interior: compara lo que hay con
-    # lo declarado, y sólo si escribe pide el `try-restart` y deja su marca —de modo que un
-    # reinicio interrumpido entre la escritura y la recarga se recupera en la pasada
-    # siguiente, y la segunda pasada, con todo al día, no escribe nada—.
-    - name: "sitio · ¿hay camino hacia su invitado?"
+    # lo declarado, y sólo si escribe pide la recarga y deja su marca —de modo que una
+    # recarga interrumpida se recupera en la pasada siguiente, y la segunda pasada, con
+    # todo al día, no escribe nada—. La recarga va `desprendida`: este servicio **es** el
+    # túnel por el que se le pide, y reiniciarlo desde el cliente mataría al cliente.
+    - name: "sitio · ¿deja entrar el camino?"
       ansible.builtin.command:
         argv: [ssh, -i, "{{ clave }}", -p, "{{ puerto }}", -o, BatchMode=yes,
                -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
@@ -124,6 +125,19 @@
       register: sitio_camino
       changed_when: false
       failed_when: false
+
+    # El camino escucha pero no deja entrar: no es «todavía no hay túnel» —eso lo abre la
+    # consola, más abajo—, es un acceso roto (la clave ya no vale, por ejemplo). Se dice y
+    # se para, en vez de anunciar un sitio listo que sigue publicando el destino viejo.
+    - name: "sitio · el camino escucha pero no deja entrar"
+      ansible.builtin.fail:
+        msg: >-
+          el camino escucha en 127.0.0.1:{{ puerto }} pero el invitado
+          ({{ env.management.guest }}) rechaza la clave del túnel, así que no se puede
+          dejar su guion al día. Revisa su clave autorizada.
+      when:
+        - netlabs_camino_abierto | default(false) | bool
+        - (sitio_camino.rc | default(1) | int) != 0
 
     - name: "sitio · el túnel de la consola, al día por el camino abierto"
       include_tasks: ../tasks/linux_interior.yml
@@ -135,11 +149,22 @@
               - path: /etc/netlabs/tunnel.sh
                 mode: "0755"
                 restart: netlabs-tunnel
+                desprende: true
                 content: "{{ env | netlabs_tunel_de_la_consola(secrets) }}"
         objetivo: "{{ sitio.mgmt_address }}"
         linux_descripcion: "túnel de la consola"
       # Sin camino todavía no hay a dónde entrar: lo abre la consola, más abajo, cuando
       # es la primera vez.
+      when: (sitio_camino.rc | default(1) | int) == 0
+
+    # La recarga se desprendió, pero el camino se corta igual un instante mientras el
+    # túnel vuelve: se espera a que vuelva —sondeando, no a ciegas—. Si no vuelve, es un
+    # fallo, no un verde.
+    - name: "sitio · esperar a que el camino vuelva"
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ puerto }}"
+        timeout: 30
       when: (sitio_camino.rc | default(1) | int) == 0
 
     - name: sitio · el invitado está en pie
