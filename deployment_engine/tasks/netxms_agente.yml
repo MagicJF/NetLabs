@@ -34,6 +34,7 @@
     # Un plan vacío por defecto: si no hay nodos con agente, el cálculo de abajo no
     # corre y quien lo consume después no puede tropezar con una variable indefinida.
     netxms_agente_plan: []
+    netxms_huella_plan: []
 
 # Números de objeto: el error se ve.
 - name: netxms · los que ya están en la vista, para leer su ficha
@@ -126,3 +127,34 @@
   # `apply` con ella. Un laboratorio desplegado que no se puede mirar por dentro no
   # está desplegado, y eso se dice aquí en vez de dejarlo pasar.
   when: netxms_agente_plan | length > 0
+
+# La ficha puede decir `isNativeAgent` y el canal estar muerto: cuando el invitado se rehace o
+# el agente se reinstala, su certificado es otro y la vista —que fijó el viejo en el primer
+# contacto— lo rechaza (`SYS_AGENT_TLS_CERT_MISMATCH`). El motor miraba sólo la ficha, así que
+# daba por bueno un nodo ciego: se quedó así el 29-nov-2026, con dos equipos en naranja en el
+# mapa y sin que ningún `apply` dijera nada. Aquí se suelta la huella; la vista fija la nueva
+# sola en el contacto siguiente (ADR 0037).
+- name: netxms · a quién hay que soltarle la huella del agente
+  ansible.builtin.set_fact:
+    netxms_huella_plan: >-
+      {{ netxms_agente_nodos | netlabs_netxms_huella_ops(
+           netxms_censo, netxms_agente_fichas | default([], true)) }}
+  when: netxms_agente_nodos | length > 0
+
+- name: netxms · la huella que hay que soltar
+  ansible.builtin.debug:
+    msg: "{{ netxms_huella_plan | map(attribute='effect') | list }}"
+  when: netxms_huella_plan | length > 0
+
+- name: netxms · soltar la huella del agente que la vista se quedó vieja
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · {{ netxms_op.effect }}"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: true
+    interior_cambia_salida: true
+    comando: "{{ netxms_op.cmd }}"
+  loop: "{{ netxms_huella_plan }}"
+  loop_control: {loop_var: netxms_op, label: "{{ netxms_op.effect }}"}
+  when: netxms_huella_plan | length > 0

@@ -140,6 +140,83 @@ nodes:
             bien = (not agotado) and b"changed successfully" in salida
             sys.exit(0 if bien and estado is not None
                      and os.WIFEXITED(estado) and os.WEXITSTATUS(estado) == 0 else 1)
+        # La vista fija (TOFU) la huella del certificado del agente en el primer contacto.
+        # Si el agente se reinstala o el invitado se rehace, el certificado es otro, la
+        # vista rechaza el canal y el equipo se queda en MAJOR con el evento
+        # SYS_AGENT_TLS_CERT_MISMATCH (185) —el 29-nov-2026, wsp2 y svs2—. El API de esta
+        # versión no deja tocar ni la huella ni el modo TLS (grupo `agent` del openapi de
+        # 7.0.4: ni un campo), y la consola lo resuelve con un botón; esto es ese botón.
+        # No se suelta por «el agente no contesta» —un agente parado no ha fallado en la
+        # huella— sino porque su último fallo de huella es MÁS NUEVO que su última
+        # comunicación buena: eso es un certificado nuevo, no una máquina caída.
+        - path: /usr/local/sbin/netlabs-netxms-suelta-huella
+          mode: '0755'
+          content: |
+            #!/usr/bin/env python3
+            """Suelta la huella del agente de los nodos cuya huella fijada ya no vale.
+
+            Uso: netlabs-netxms-suelta-huella <id> [<id>...]
+            Los ids son números de objeto de la vista. Sin ids no hace nada, y eso no
+            es un error. Con el servidor parado mientras se escribe: con el servidor en
+            marcha la ficha vive en memoria y volvería a escribir la huella vieja.
+            """
+            import os, sqlite3, subprocess, sys
+
+            DB = os.environ.get("NETLABS_NETXMS_DB", "/var/lib/netxms/netxms.db")
+            SYSTEMCTL = os.environ.get("NETLABS_SYSTEMCTL", "systemctl")
+            SERVICIO = os.environ.get("NETLABS_NETXMS_SERVICIO", "netxms-server")
+            MISMATCH = 185          # SYS_AGENT_TLS_CERT_MISMATCH
+
+            def estorban(con, ids):
+                """Los ids cuya huella fijada es más vieja que su último fallo de huella."""
+                fuera = []
+                for i in ids:
+                    fila = con.execute(
+                        "select agent_cert_fingerprint, last_agent_comm_time "
+                        "from nodes where id = ?", (i,)).fetchone()
+                    if not fila or not fila[0]:
+                        continue        # sin huella fijada: la vista aprende sola
+                    fallo = con.execute(
+                        "select max(event_timestamp) from event_log "
+                        "where event_source = ? and event_code = ?", (i, MISMATCH)).fetchone()[0]
+                    if fallo and fallo > (fila[1] or 0):
+                        fuera.append(i)
+                return fuera
+
+            def suelta(ids):
+                subprocess.run([SYSTEMCTL, "stop", SERVICIO], check=True)
+                con = sqlite3.connect(DB)
+                try:
+                    con.executemany("update nodes set agent_cert_fingerprint = '' "
+                                    "where id = ?", [(i,) for i in ids])
+                    con.commit()
+                finally:
+                    con.close()
+                subprocess.run([SYSTEMCTL, "start", SERVICIO], check=True)
+
+            def main(argv):
+                ids = []
+                for trozo in argv:
+                    ids += [int(t) for t in trozo.replace(",", " ").split() if t.isdigit()]
+                if not ids:
+                    print("sin nodos que mirar")
+                    return 0
+                con = sqlite3.connect(DB)
+                try:
+                    fuera = estorban(con, ids)
+                finally:
+                    con.close()
+                if not fuera:
+                    print("nada que soltar: ninguna huella fijada es más vieja que su "
+                          "último fallo")
+                    return 0
+                print("suelto la huella de: " + ", ".join(str(i) for i in fuera))
+                suelta(fuera)
+                print("la vista volverá a fijarla en el primer contacto del agente")
+                return 0
+
+            if __name__ == "__main__":
+                sys.exit(main(sys.argv[1:]))
       # Una base de datos recién creada no tiene esquema y el servidor sale con
       # NOTIMPLEMENTED. `nxdbmgr init` lo crea una sola vez; la marca que deja
       # (`creates`) es lo que hace que el segundo apply no lo repita. El WAR se

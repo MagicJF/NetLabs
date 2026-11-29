@@ -2574,6 +2574,13 @@ NETXMS_SONDEO_INTERVALO = "Objects.ConfigurationPollingInterval"
 # consta, y no por una cifra inventada.
 NETXMS_SONDEO_INTERVALO_POR_DEFECTO = 3600
 NETXMS_AGENTE_ESPERA = 15        # cada cuánto se mira si la vista ya lo ve
+# El ayudante que suelta la huella del agente cuando la vista se quedó con la vieja. Vive
+# en el invitado de gestión, que es el que tiene delante el registro de eventos y el
+# servicio que hay que parar para escribir la ficha.
+NETXMS_SUELTA_HUELLA = "/usr/local/sbin/netlabs-netxms-suelta-huella"
+# Los dos estados con los que la vista dice que un equipo está mal: MAJOR y CRITICAL. Un
+# nodo con agente que la vista da por bueno no se mira siquiera.
+NETXMS_ESTADOS_MALOS = (3, 4)
 # El colchón sobre un intervalo: el sondeo tarda un poco en terminar tras su turno, y sin
 # él una espera de justo un intervalo podría rendirse en el mismo instante en que la vista
 # empieza a mirar. No inventa cadencia: sólo cubre que un sondeo ya disparado acabe.
@@ -2674,6 +2681,69 @@ def netxms_agente_cmd(api: str, id_objeto, intervalo: int,
     return _sh(script)
 
 
+def _objetos_por_direccion(encontrados: list | None) -> dict:
+    """Nombre → {dirección: id de objeto} de lo que hay hoy en la vista."""
+    direccion_de: dict = {}
+    for objeto in encontrados or []:
+        nombre = str(objeto.get("name") or "").strip()
+        if nombre:
+            direccion_de.setdefault(nombre, {})[
+                str((objeto.get("ipAddress") or {}).get("address") or "")] = objeto.get("id")
+    return direccion_de
+
+
+def _fichas_por_id(detalles: list | None) -> dict:
+    """Las fichas leídas, por número de objeto."""
+    return {int(d["id"]): d for d in detalles or []
+            if isinstance(d, dict) and d.get("id") is not None}
+
+
+def netxms_huella_ops(nodes: list[dict], encontrados: list | None,
+                      detalles: list | None) -> list[dict]:
+    """Los nodos a los que hay que **soltarles** la huella del agente en la vista.
+
+    La vista fija (TOFU) la huella del certificado del agente en su primer contacto. Si el
+    agente se reinstala —o el invitado se rehace— el certificado es otro, la vista rechaza
+    el canal y el equipo se queda en MAJOR con el evento `SYS_AGENT_TLS_CERT_MISMATCH`,
+    ciego y **sin que el `apply` se entere**: la ficha sigue diciendo `isNativeAgent`, que
+    es lo único que miraba el motor, y así un nodo muerto pasaba por bueno. Pasó el
+    29-nov-2026: dos invitados se rehicieron y sus equipos se quedaron ciegos en la vista
+    sin que ninguna pasada lo dijera.
+
+    Aquí sólo se decide **a quién mirar**: los nodos finales con agente cuya ficha la vista
+    da por mala (`MAJOR` o `CRITICAL`). El que decide si de verdad hay una huella que soltar
+    —y no un agente parado, que no ha fallado en la huella— es el ayudante del invitado de
+    gestión, que es quien ve el registro de eventos y quien puede parar el servidor. Un
+    nodo sano no produce ninguna operación: el segundo `apply` no escribe.
+    """
+    direccion_de = _objetos_por_direccion(encontrados)
+    leidos = _fichas_por_id(detalles)
+    ids: list[int] = []
+    nombres: list[str] = []
+    for node in nodes or []:
+        if not _la_vista_mira_por_dentro(node):
+            continue
+        direccion = _direccion_de(node)
+        nombre = str(node.get("name") or node.get("role"))
+        id_objeto = (direccion_de.get(nombre) or {}).get(str(direccion))
+        if id_objeto is None:
+            continue
+        ficha = leidos.get(int(id_objeto)) or {}
+        if not (ficha.get("capabilities") or {}).get("isNativeAgent"):
+            continue
+        if int(ficha.get("status") or 0) not in NETXMS_ESTADOS_MALOS:
+            continue
+        ids.append(int(id_objeto))
+        nombres.append(nombre)
+    if not ids:
+        return []
+    return [{
+        "cmd": _sh(NETXMS_SUELTA_HUELLA + " " + " ".join(str(i) for i in ids)),
+        "effect": ("soltar la huella del agente de " + ", ".join(nombres) +
+                   " si la vista se la quedó vieja (equipo rehecho o agente reinstalado)"),
+    }]
+
+
 def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
                       api: str, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list[dict]:
@@ -2687,16 +2757,8 @@ def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: lis
     """
     if not any(_la_vista_mira_por_dentro(n) for n in nodes or []):
         return []
-    direccion_de: dict = {}
-    for objeto in encontrados or []:
-        nombre = str(objeto.get("name") or "").strip()
-        if nombre:
-            direccion_de.setdefault(nombre, {})[
-                str((objeto.get("ipAddress") or {}).get("address") or "")] = objeto.get("id")
-    leidos: dict = {}
-    for detalle in detalles or []:
-        if isinstance(detalle, dict) and detalle.get("id") is not None:
-            leidos[int(detalle["id"])] = detalle
+    direccion_de = _objetos_por_direccion(encontrados)
+    leidos = _fichas_por_id(detalles)
     ops: list[dict] = []
     for node in nodes or []:
         if not _la_vista_mira_por_dentro(node):

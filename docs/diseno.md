@@ -1100,6 +1100,14 @@ máquina (ADR 0027).
   está desplegado.
 - **Un nodo que la vista ya ve no produce ninguna llamada.** La comprobación es la ficha, así que la
   segunda pasada no escribe: la idempotencia se mantiene también aquí.
+- **La ficha no basta: la huella del agente se suelta cuando se queda vieja.** `isNativeAgent` se
+  queda encendida para siempre, así que un invitado rehecho —agente con certificado nuevo— pasaba
+  por bueno y el equipo se quedaba ciego y en MAJOR sin que el `apply` dijera nada. Cuando la vista
+  da el equipo por malo, el motor suelta la huella fijada y la vista vuelve a fijarla sola en el
+  contacto siguiente; el que decide si de verdad hay que soltarla es el ayudante del invitado de
+  gestión, mirando el registro de eventos: sólo si el fallo de huella es posterior a la última
+  comunicación buena, para no soltar la fijación de un equipo cuyo agente simplemente está parado
+  (ADR 0037).
 - **Apagarlo también es declararlo, y el área exige una dirección.** `agente: {enabled: false}` no es
   lo mismo que no declarar el área: la ausente dice «este nodo no se mira por dentro» y no pide nada;
   la apagada dice «deja de mirarlo», y eso es una diferencia que hay que escribir —el servicio del
