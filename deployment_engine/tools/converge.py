@@ -2980,14 +2980,22 @@ def netxms_subredes_de(objetos: list | None, espacios: list | None,
         if str(objeto.get("class") or "") != NETXMS_CLASE_SUBRED:
             continue
         red = _red_de_subred(objeto)
-        if red is None or not _en_el_espacio(red, espacios):
-            continue
         comentario = str(objeto.get("comments") or "")
         marca = netxms_lab_de_marca(comentario)
+        # La marca manda: una subred marcada es del laboratorio aunque su red no se
+        # pueda leer —se retira igual, y contarla es lo honesto—. El espacio sólo
+        # decide cuando no hay marca; una subred sin red legible y sin marca no se
+        # toca, porque no se puede demostrar de quién es.
+        if marca == lab:
+            dentro = True
+        else:
+            dentro = red is not None and _en_el_espacio(red, espacios)
+        if not dentro:
+            continue
         ficha = {
             "id": int(objeto["id"]),
-            "name": str(objeto.get("name") or str(red)),
-            "network": str(red),
+            "name": str(objeto.get("name") or (str(red) if red else f"subred {objeto['id']}")),
+            "network": str(red) if red else "",
             "comentario": comentario,
         }
         if marca and marca != lab:

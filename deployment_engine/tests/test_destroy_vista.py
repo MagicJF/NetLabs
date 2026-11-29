@@ -96,6 +96,25 @@ class LasSubredesDeLaVista(unittest.TestCase):
         self.assertEqual([s["id"] for s in plan["ajenas"]], [900])
         self.assertIn("otro_lab", plan["ajenas"][0]["motivo"])
 
+    def test_una_subred_marcada_se_retira_aunque_su_red_no_se_pueda_leer(self):
+        """La marca manda: si consta que es nuestra, la red ilegible no la salva.
+
+        Dejar de contarla sería volver a la aserción que mentía: una `Subnet` con
+        nuestra marca y sin `ipAddress` legible seguiría viva y el destroy diría «limpio».
+        """
+        vista = [{"id": 950, "class": "Subnet", "name": "red-rara",
+                  "comments": f"netlabs lab={LAB}"}]
+        plan = converge.netxms_subredes_borrar_ops(vista, [], LAB, API)
+        self.assertEqual([s["id"] for s in plan["suyos"]], [950])
+        self.assertEqual(len(plan["ops"]), 1)
+        self.assertEqual([(v["tipo"], v["id"]) for v in
+                          converge.netxms_vestigios({}, vista, {"id": 0}, LAB, [], [])],
+                         [("subred", 950)])
+
+    def test_una_subred_sin_marca_y_sin_red_legible_no_se_toca(self):
+        vista = [{"id": 951, "class": "Subnet", "name": "red-rara", "comments": None}]
+        self.assertEqual(converge.netxms_subredes_de(vista, ESPACIOS, LAB)["suyos"], [])
+
     def test_una_subred_que_no_es_subred_no_cuenta(self):
         vista = [subred(7, "10.71.1.0/24", clase="Node")]
         self.assertEqual(converge.netxms_subredes_de(vista, ESPACIOS, LAB)["suyos"], [])
