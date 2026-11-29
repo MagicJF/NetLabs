@@ -7,7 +7,8 @@
 #              El nombre de cada objeto que el motor crea en el interior lleva prefijo
 #              `netlabs-`: es la marca que separa lo suyo de lo que ya estaba.
 #              Ninguna llamada depende de la posición en una lista: las interfaces se
-#              citan por el nombre que el motor les dio (etherN), no por índice leído.
+#              citan por el nombre que el motor les dio (etherN), no por índice leído;
+#              la pata de gestión es la excepción y se renombra a `mgmt` (ADR 0032).
 # LÍMITES:     no sabe si el interior responde; si no responde, el plan no se ejecuta.
 # VER:         docs/diseno.md §2.12-§2.13, §4.4, §6; deployment_engine/tests/test_converge.py
 
@@ -37,8 +38,9 @@ ROS_READS = (
     {"clave": "identity", "ruta": "/rest/system/identity"},
     # Las interfaces por su nombre actual y su `default-name`: es lo que permite
     # renombrar una boca a su nombre real sin perder de vista de qué tarjeta es —el
-    # `default-name` de fábrica sobrevive a la renombrada, medido con el renombrado de
-    # la pata de gestión (ADR 0032)—.
+    # `default-name` de fábrica sobrevive a la renombrada— y encontrar la pata de
+    # gestión por esa misma marca para renombrarla a `mgmt` (ADR 0032). No es un área
+    # que un laboratorio declare: `identity.AREAS["routeros"]` no la admite.
     {"clave": "interfaces", "ruta": "/rest/interface"},
     {"clave": "addresses", "ruta": "/rest/ip/address"},
     {"clave": "routes", "ruta": "/rest/ip/route"},
@@ -96,6 +98,22 @@ def interface_of(node: dict, network: str) -> str | None:
     return None
 
 
+def _pata_de_gestion(node: dict) -> dict | None:
+    """La interfaz que hace de pata de gestión, o `None` si el nodo no la declara.
+
+    La marca `management` la pone quien construye el nodo desde el laboratorio. Un nodo
+    montado a mano puede no traerla: entonces la de gestión es la ÚLTIMA de las que no
+    llevan red de laboratorio y no son una boca libre declarada —una boca sin cable
+    también tiene `network` a None, pero no es la pata de gestión—.
+    """
+    gestión = next((i for i in node["interfaces"] if i.get("management")), None)
+    if gestión is None:
+        libres = [i for i in node["interfaces"]
+                  if i.get("network") is None and not i.get("dummy")]
+        gestión = libres[-1] if libres else None
+    return gestión
+
+
 def management_interface(node: dict) -> str:
     """La pata de gestión es la que no tiene red de laboratorio, y la ÚLTIMA.
 
@@ -104,17 +122,29 @@ def management_interface(node: dict) -> str:
     `network` a None y quedarse con la primera devolvería una boca de laboratorio. Si el
     nodo se construyó a mano sin la marca, la de gestión es la última, como siempre.
     """
-    gestión = next((i for i in node["interfaces"] if i.get("management")), None)
-    if gestión is None:
-        # Un nodo construido a mano sin la marca: la de gestión es la última de las que no
-        # llevan red de laboratorio y no son una boca libre declarada (una boca sin cable
-        # también tiene `network` a None, pero no es la pata de gestión).
-        libres = [i for i in node["interfaces"]
-                  if i.get("network") is None and not i.get("dummy")]
-        gestión = libres[-1] if libres else None
+    gestión = _pata_de_gestion(node)
     if gestión is None:
         raise LabError(f"el nodo {node['role']!r} no tiene pata de gestión declarada")
     return gestión.get("name") or f"ether{gestión['index'] + 1}"
+
+
+def management_interface_name(node: dict) -> str | None:
+    """El nombre de fábrica de la pata de gestión (`ether{N}`), o `None` si no la declara.
+
+    `management_interface` es la versión estricta —la que para el arranque si falta—;
+    ésta es la que usa el diff, que no puede parar por un nodo parcial: un equipo sin
+    pata de gestión declarada no tiene nada que renombrar, y una comprobación estricta
+    ahí solo convertiría un laboratorio a medio declarar en un error de renombrada.
+
+    Se reconoce la pata por la MISMA marca que `management_interface` (y por la misma
+    última sin red si la marca falta): con un aparato de catálogo, la primera boca sin
+    `network` es una boca libre, y renombrarla a `mgmt` sería llevarse la gestión a un
+    puerto caído.
+    """
+    gestión = _pata_de_gestion(node)
+    if gestión is None:
+        return None
+    return gestión.get("default_name") or f"ether{gestión['index'] + 1}"
 
 
 def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
@@ -149,6 +179,48 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     return ops
 
 
+# El nombre con el que la pata de gestión se explica sola (ADR 0032): la que no tiene red
+# de laboratorio, la que lleva la dirección de gestión y por la que entra el motor.
+NOMBRE_GESTION = "mgmt"
+
+
+def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:
+    """La llamada que renombra la pata de gestión a `mgmt`, si aún no se llama así.
+
+    La pata de gestión nace con el nombre de fábrica del CHR —`ether{N}`, la ÚLTIMA de
+    las interfaces que crea el motor—. Renombrarla NO corta el acceso: la dirección de
+    gestión cuelga de la INTERFAZ, no de su nombre, y RouterOS la reapunta sola (medido
+    contra un CHR 7.25 desplegado: tras el cambio, `/rest/ip/address` pasa a decir
+    `interface=mgmt` y el equipo sigue contestando en su dirección de siempre). Por eso
+    la renombrada va en el mismo sitio que la identidad y no toca ninguna llamada más:
+    ninguna referencia a `ether{N}` es la de gestión —las de laboratorio son
+    `ether1..ether{len(networks)}`—.
+
+    Se reconoce por `default-name`, que el equipo CONSERVA aunque la interfaz se haya
+    renombrado: es la única marca que sobrevive a la renombrada y por eso la segunda
+    pasada no vuelve a escribir nada. Una lectura que no exponga ese campo no se
+    adivina: sin `default-name` no hay llamada, en vez de renombrar la interfaz que no es.
+
+    El nombre de fábrica lo da `management_interface_name`, que reconoce la pata por su
+    marca: con un aparato de catálogo, la primera interfaz sin `network` es una boca
+    libre, y renombrarla a `mgmt` se llevaría la gestión a un puerto caído.
+    """
+    fabrica = management_interface_name(node)
+    if fabrica is None:
+        return []
+    # Sólo `default-name` identifica la tarjeta: es la marca de fábrica que sobrevive a
+    # la renombrada (ADR 0032). Caer al nombre actual renombraría cualquier interfaz que
+    # hoy se llame `ether{N}` —una pata de laboratorio, o una tarjeta que alguien
+    # renombró a mano— sin demostrar que sea la de gestión: el nombre pudo cambiar, la
+    # marca no. Una lectura sin `default-name` no se adivina y no escribe nada.
+    actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+    if actual is None or actual.get("name") == NOMBRE_GESTION:
+        return []
+    return [{"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
+             "body": {"name": NOMBRE_GESTION},
+             "effect": f"la pata de gestión {fabrica} pasa a llamarse {NOMBRE_GESTION}"}]
+
+
 # ---------------------------------------------------------------------------
 # Arranque del router: el único script que se escribe por el agente
 # ---------------------------------------------------------------------------
@@ -160,6 +232,11 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
     —si no, más tarde pediría una concesión en una red donde él es el servidor— y
     pone la dirección derivada en la pata de gestión, que es la ÚLTIMA: las de
     laboratorio se configuran después por REST, que es el camino normal.
+
+    El mismo script vuelve a ejecutarse sobre un router que perdió su dirección
+    (`apply.yml` lo rehace cuando el agente no la ve), así que localiza la pata de
+    gestión por su `default-name` —la marca de fábrica que sobrevive a la renombrada
+    a `mgmt` (ADR 0032)— y no por `ether{N}`, que puede haber dejado de ser su nombre.
     """
     if not TYPES[node["type"]]["network_device"]:
         raise LabError(f"el nodo {node['role']!r} no es un equipo de red y no se arranca por el agente")
@@ -172,7 +249,14 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
         "/ip service enable www",
         "/ip dhcp-client remove [find where interface=ether1]",
         f'/ip address remove [find where address="{mgmt}/16"]',
-        f"/ip address add address={mgmt}/16 interface={management_interface(node)}",
+        # La pata de gestión puede llevar ya su nombre nuevo (`mgmt`, tras una renombrada
+        # previa) o conservar el de fábrica: se resuelve por su `default-name`, que el
+        # equipo mantiene tras la renombrada (ADR 0032), y no por `ether{N}`, que ya no
+        # es su nombre. Sin esto, un router que perdió su dirección no la recuperaría
+        # —el arranque escribiría en una `ether{N}` que no existe y el equipo se quedaría
+        # sin red—; con esto, la encuentra con el nombre que tenga.
+        f':local pata [/interface get [find where default-name="{management_interface(node)}"] name]',
+        f"/ip address add address={mgmt}/16 interface=$pata",
         ':if ([:len [/user find where name="%s"]] = 0) do={/user add name="%s" group=full}'
         % (username, username),
         # El agente ejecuta con una política sin `sensitive`: `/user set` falla con
@@ -232,6 +316,13 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
         ops.append({"method": "POST", "path": "/rest/system/identity/set",
                     "body": {"name": node["name"]},
                     "effect": f"identidad del router -> {node['name']}"})
+
+    # La pata de gestión se explica sola: se renombra a `mgmt` (ADR 0032). Va aquí, junto
+    # a la identidad y ANTES del corte de las áreas declaradas, por el mismo motivo: un
+    # switch con `configure: {}` también tiene pata de gestión y también se renombra. No
+    # toca ninguna llamada más —ninguna referencia a `ether{N}` es la de gestión—, así que
+    # el orden no depende de las áreas: renombrar no mueve la dirección.
+    ops += _pata_gestion_ops(node, current.get("interfaces") or [])
 
     # Cada boca con el nombre que su aparato le da de verdad. Va aquí, junto a la
     # identidad y ANTES del corte de las áreas: un switch con `configure: {}` también
