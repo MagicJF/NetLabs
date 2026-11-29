@@ -393,18 +393,26 @@ def _expandir_agente(configure: dict, env: dict) -> None:
         return
     ajustes = _agente_del_entorno(env)
     espacio = env["management"]["address_space"]
-    # El agente acepta como lectora a la red de gestión y a nadie más. `Servers` es su
-    # lista de **sólo lectura** —`ControlServers` daría además ejecutar acciones
-    # preconfiguradas y `MasterServers` reescribir esta misma configuración—, y CPU,
-    # memoria, disco y procesos se leen: no hace falta más. Lo dice el propio paquete, y
-    # el paquete sólo lee `/etc/nxagentd.conf`: no hay directorio de fragmentos donde
-    # dejar esto aparte (medido, paquete 7.0.5-1).
+    # El agente sólo acepta a la red de gestión, y como **maestra**. El agente tiene tres
+    # listas —`Servers` (sólo lectura), `ControlServers` (además acciones) y `MasterServers`
+    # (acceso total)— y **no hay un escalón intermedio** que deje leer su configuración sin
+    # dejar además escribirla: la lectura de la configuración —la que hace el explorador de
+    # agentes de la consola web— la contesta el agente sólo a un servidor **maestro**
+    # (`CommSession::getEffectiveConfig` devuelve «Access denied» si quien pregunta no está
+    # en `MasterServers`, medido). Con sólo `Servers`, la consola web enseña «Cannot load
+    # effective agent configuration: Access denied» al abrir la ficha del nodo. Como no hay
+    # una lista de «lectura que incluya la configuración», la red de gestión se declara
+    # maestra: es el único escalón que hace que la vista lo lea todo, y el precio —que la
+    # vista pueda además reescribir la configuración— se asume porque el agente no ofrece
+    # otro (ADR 0035). Lo dice el propio paquete, y el paquete sólo lee `/etc/nxagentd.conf`:
+    # no hay directorio de fragmentos donde dejar esto aparte (medido, paquete 7.0.5-1).
     contenido = (
         "### netlabs — el agente de la vista en este equipo. Lo escribe el motor desde\n"
         "### la declaración del laboratorio; no lo edites a mano.\n"
         "[CORE]\n"
-        "# La red de gestión lee las métricas y nada más.\n"
-        f"Servers={espacio}\n"
+        "# La red de gestión es maestra del agente: leerlo todo —configuración\n"
+        "# incluida— no tiene escalón propio, y el de sólo lectura la deja fuera.\n"
+        f"MasterServers={espacio}\n"
         "# Los registros al diario del sistema, como los dejaba el paquete.\n"
         "LogFile={systemd}\n"
     )

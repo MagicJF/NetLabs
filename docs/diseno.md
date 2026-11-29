@@ -994,9 +994,10 @@ máquina (ADR 0027).
   estrena una vía de escritura, y el segundo `apply` no escribe.
 - **El agente lee un solo fichero, y el motor escribe el que declara.** El paquete de la imagen no
   trae el agente (por eso se añade su repositorio) y el agente lee **sólo** `/etc/nxagentd.conf`
-  (medido: no hay directorio de fragmentos). El motor lo escribe con `[CORE] Servers=<espacio de
-  gestión>`: la lista de **sólo lectura** —`ControlServers` daría además ejecutar acciones y
-  `MasterServers` reescribir esa misma configuración—, porque CPU, memoria, disco y procesos se leen.
+  (medido: no hay directorio de fragmentos). El motor lo escribe con `[CORE] MasterServers=<espacio de
+  gestión>`: la red de gestión queda como **maestra** del agente, que es el único escalón que deja
+  **leer su configuración** —lo que hace el explorador de agentes de la consola web—, porque el agente
+  no ofrece una lista de «sólo lectura que incluya la configuración» (medido; ADR 0035).
 - **No se fuerza el sondeo: se espera con tope, y agotarlo es un fallo.** El API de esta versión no
   tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}` responde 404: medido, ADR 0019), así que el
   motor no pide una pasada: mira la ficha del nodo hasta que el **poll de configuración** de la
