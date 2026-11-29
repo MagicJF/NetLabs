@@ -116,4 +116,10 @@ verificación por `sha256` y ata el motor a los entresijos de un tercero. Se rec
   consola web, en el `Display` que RWT exige— en vez de una supuesta falta de descripciones de agente.
 - Queda escrito el criterio: **si algún día NetXMS corrige `AgentExplorer` y publica un WAR nuevo, la
   palanca del motor es subir la versión del WAR** (`a_bootstrap`) y su `sha256`; hasta entonces, no hay
-  nada que declarar.
+  nada que declarar. Y subir versión y huella **no basta por sí solo**: la descarga lleva `creates:`
+  apuntando al propio WAR (`/var/lib/tomcat11/webapps/nxmc.war`), y `linux_ops` omite un comando
+  mientras su marca exista —la marca es el fichero—, así que un `apply` con la versión nueva deja la
+  consola vieja en su sitio sin bajar la nueva. Para sustituirla hay que borrar antes el WAR instalado
+  y la copia desempaquetada que Tomcat deja en `webapps/nxmc/`: al desaparecer la marca, el siguiente
+  `apply` descarga el WAR nuevo, comprueba su `sha256` y sólo entonces lo mueve a su sitio. Sin ese
+  borrado, el operador aplica la declaración nueva y sigue mirando la consola defectuosa.
