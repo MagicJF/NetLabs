@@ -24,9 +24,9 @@ from __future__ import annotations
 
 # Las clases de puerto que el catálogo admite. Un tipo fuera de aquí es una errata, no
 # una boca: se rechaza al validar la declaración.
-PORT_TYPES = {"rj45", "sfp", "sfp+", "sfp28", "qsfp+"}
+TIPOS_DE_PUERTO = {"rj45", "sfp", "sfp+", "sfp28", "qsfp+"}
 # Clases de aparato admitidas; tienen que casar con el `type` del nodo que lo declara.
-DEVICE_TYPES = {"router", "switch"}
+TIPOS_DE_APARATO = {"router", "switch"}
 
 
 def _ethernet(cuantas: int) -> list[dict]:

@@ -122,7 +122,7 @@ arranque, no en el tamaño del invitado, que no cambia— y es otra razón para 
 
 ## Consecuencias
 
-- `deployment_engine/tools/modelos.py`: nuevo. El catálogo, `PORT_TYPES`, `EMULACION_MAX_BOCAS`.
+- `deployment_engine/tools/modelos.py`: nuevo. El catálogo, `TIPOS_DE_PUERTO`, `EMULACION_MAX_BOCAS`.
 - `deployment_engine/tools/identity.py`: `bocas_de`, `patas_declaradas` (lee el mapa boca→red),
   `bocas_libres`, `tarjetas_de`, `indice_de_pata`, `nombre_de_routeros`, `_validate_modelo`; el
   puente ciego por equipo en `cables()`; y el informe del aparato en los efectos del plan.

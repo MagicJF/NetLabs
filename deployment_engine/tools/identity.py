@@ -18,7 +18,7 @@ import copy
 import ipaddress
 import re
 
-from modelos import CATALOGO, EMULACION_MAX_BOCAS, PORT_TYPES
+from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO
 
 # Los tipos de nodo son un vocabulario cerrado; cada uno puede hacer una cosa.
 # `network device` (router, switch) nace con la pata de gestión; `end node`

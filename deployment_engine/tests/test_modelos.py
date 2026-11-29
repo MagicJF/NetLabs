@@ -75,7 +75,7 @@ class ElCatalogoDeAparatos(unittest.TestCase):
         self.assertTrue([f for f in routers if len(f["ports"]) >= 12])
 
     def test_cada_ficha_tiene_bocas_ordenadas_sin_repetir(self):
-        tipos = set(identity.PORT_TYPES)
+        tipos = set(identity.TIPOS_DE_PUERTO)
         for nombre, ficha in identity.CATALOGO.items():
             with self.subTest(modelo=nombre):
                 self.assertIn(ficha["type"], ("switch", "router"))
