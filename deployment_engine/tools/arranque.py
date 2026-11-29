@@ -12,6 +12,8 @@
 #              última lectura. Un invitado que de verdad no está en pie sigue siendo un
 #              fallo, y el motivo nombra la tarea y el estado real, nunca un timeout
 #              genérico.
+# LÍMITES:     sólo interpreta las lecturas recibidas; no comprueba que el servicio
+#              dentro del invitado funcione ni consulta su estado por su cuenta.
 # VER:         deployment_engine/tasks/wait_task.yml, tasks/start_guest.yml;
 #              docs/decisiones/0036-el-arranque-lento-no-aborta-el-apply.md
 
