@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import ipaddress
 import json
@@ -217,6 +218,70 @@ def _nombres_tras_renombrar(node: dict, interfaces: list | None) -> dict[str, st
     return cambios
 
 
+def _cambios_de_nombre(node: dict, interfaces: list | None) -> dict[str, str]:
+    """El nombre que tendrá CADA interfaz cuando corra la renombrada de este plan.
+
+    Son dos renombradas y las dos van en este mismo plan: las bocas a su nombre de
+    aparato y la pata de gestión a `mgmt` (ADR 0032). Se adelantan juntas porque lo que
+    se lee del equipo es anterior a las dos, y cualquier comparación que se haga con el
+    nombre viejo programa una escritura sobre algo que ya estará hecho.
+    """
+    cambios = _nombres_tras_renombrar(node, interfaces)
+    fabrica = management_interface_name(node)
+    if fabrica is None:
+        return cambios
+    actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+    if actual and actual.get("name") and actual["name"] != NOMBRE_GESTION:
+        cambios.setdefault(actual["name"], NOMBRE_GESTION)
+    return cambios
+
+
+# Dónde cita una lectura el nombre de una interfaz. Es la lista de lo que la renombrada
+# deja obsoleto: todo lo demás de la lectura (`pools`, `dhcp_networks`, `users`, `snmp`,
+# `dns`) no nombra una tarjeta y no cambia.
+_CITAS_DE_INTERFAZ = (("addresses", "interface"),
+                      ("bridge_ports", "interface"),
+                      ("dhcp_servers", "interface"),
+                      ("nat", "out-interface"))
+
+
+def _lectura_tras_renombrar(node: dict, current: dict) -> dict:
+    """La lectura del equipo con los nombres que tendrán las interfaces al ejecutarse.
+
+    La lectura es anterior a la renombrada del mismo plan, y el `.id` de una tarjeta no
+    cambia al renombrarla: adelantar aquí el nombre que tendrá es lo que permite comparar
+    cada área contra lo que de verdad va a haber. Sin esto, una dirección que ya vive en
+    la tarjeta renombrada se programa otra vez —RouterOS rechaza el alta repetida y el
+    despliegue se para— y un puerto de puente o una regla de traducción se dan de alta
+    con el nombre nuevo antes de borrar el viejo, que era el bueno.
+
+    Devuelve una copia: `current` sigue siendo la lectura cruda, que es la que hace falta
+    para saber de qué tarjeta es cada `.id` (`default-name`).
+    """
+    cambios = _cambios_de_nombre(node, current.get("interfaces") or [])
+    if not cambios:
+        return current
+
+    def nuevo(nombre):
+        return cambios.get(nombre, nombre)
+
+    lectura = copy.deepcopy(current)
+    for iface in lectura.get("interfaces") or []:
+        iface["name"] = nuevo(iface.get("name"))
+    for clave, campo in _CITAS_DE_INTERFAZ:
+        for objeto in lectura.get(clave) or []:
+            if campo in objeto:
+                objeto[campo] = nuevo(objeto.get(campo))
+    # El salto de una ruta puede llevar la pata pegada (`10.99.0.2%ether1`): es una cita
+    # más, y dejarla con el nombre viejo haría comparar una ruta distinta de la misma.
+    for ruta in lectura.get("routes") or []:
+        salto = str(ruta.get("gateway") or "")
+        if "%" in salto:
+            direccion, pata = salto.split("%", 1)
+            ruta["gateway"] = f"{direccion}%{nuevo(pata)}"
+    return lectura
+
+
 # El nombre con el que la pata de gestión se explica sola (ADR 0032): la que no tiene red
 # de laboratorio, la que lleva la dirección de gestión y por la que entra el motor.
 NOMBRE_GESTION = "mgmt"
@@ -375,12 +440,20 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     # hace falta es que vaya antes de escribir esas direcciones, y va.
     ops += _renombrado_de_bocas(node, current.get("interfaces") or [])
 
+    # A partir de aquí se compara lo declarado contra una lectura que YA lleva los
+    # nombres que tendrán las interfaces: la lectura es anterior a las renombradas de
+    # este mismo plan (bocas y gestión), y comparar con el nombre viejo programa de más
+    # sobre algo que estará hecho —una dirección que se da de alta dos veces, un puerto
+    # de puente sano que se borra, una traducción duplicada—. La lectura cruda se queda
+    # para las renombradas, que localizan cada tarjeta por su `default-name`.
+    lectura = _lectura_tras_renombrar(node, current)
+
     # Un switch no enruta: junta sus patas de laboratorio en un solo puente. Va DESPUÉS
     # de renombrar las bocas —el puente se arma con los nombres reales del aparato, que
     # no existen hasta que la renombrada ha corrido— y antes del corte de las áreas,
     # porque un switch suele no declarar ninguna.
     if node.get("type") == "switch":
-        ops += _switch_ops(node, current)
+        ops += _switch_ops(node, lectura)
 
     if not configure:
         return ops
@@ -413,13 +486,13 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
                             "effect": f"servicio {nombre} {'al alta' if activo else 'de baja'}"})
 
     if "addresses" in configure:
-        ops += _address_ops(node, configure["addresses"], current.get("addresses") or [])
+        ops += _address_ops(node, configure["addresses"], lectura.get("addresses") or [])
     if "dhcp_server" in configure:
-        ops += _dhcp_ops(node, configure["dhcp_server"], current)
+        ops += _dhcp_ops(node, configure["dhcp_server"], lectura)
     if "routes" in configure:
-        ops += _route_ops(configure["routes"], current.get("routes") or [])
+        ops += _route_ops(configure["routes"], lectura.get("routes") or [])
     if "nat" in configure:
-        ops += _nat_ops(node, configure["nat"], current.get("nat") or [])
+        ops += _nat_ops(node, configure["nat"], lectura.get("nat") or [])
     if "dns" in configure:
         ops += _dns_ops(configure["dns"], current.get("dns") or {}, dns)
     if "users" in configure:
@@ -711,13 +784,11 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
                     "effect": f"puente {nombre} (sin STP: no hay bucles que romper)"})
 
     puertos = current.get("bridge_ports") or []
-    # El puerto cita la interfaz por el nombre que tenía cuando se leyó; la renombrada de
-    # este mismo plan la deja con el nombre del aparato sin crear otro puerto. Se compara
-    # con el nombre que tendrá: si no, el puerto sano se programa dos veces —una de alta
-    # con el nombre nuevo y otra de baja por su `.id`— y la conexión se corta.
-    renombrados = _nombres_tras_renombrar(node, current.get("interfaces") or [])
-    puestas = {(p.get("bridge"), renombrados.get(p.get("interface"), p.get("interface")))
-               for p in puertos}
+    # Los nombres de esta lectura son los que tendrán las interfaces al ejecutarse: la
+    # renombrada del mismo plan no crea otro puerto, así que el puerto sano —hoy citado
+    # por su nombre de fábrica— se compara por el nombre nuevo y no se da de alta dos
+    # veces ni se borra por su `.id`.
+    puestas = {(p.get("bridge"), p.get("interface")) for p in puertos}
     deseadas = {(nombre, iface.get("name") or f"ether{iface['index'] + 1}")
                 for iface in node["interfaces"] if iface.get("network") is not None}
     for _, interfaz in sorted(deseadas):
@@ -729,9 +800,8 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
     # Dentro del puente, lo que sobra se quita: una pata de gestión metida a mano
     # dejaría el laboratorio colgando de la red OOB.
     for puerto in puertos:
-        efectiva = renombrados.get(puerto.get("interface"), puerto.get("interface"))
         if puerto.get("bridge") == nombre and \
-                (puerto.get("bridge"), efectiva) not in deseadas:
+                (puerto.get("bridge"), puerto.get("interface")) not in deseadas:
             ops.append({"method": "DELETE",
                         "path": f"/rest/interface/bridge/port/{puerto['.id']}",
                         "effect": f"sacar {puerto.get('interface')} del puente {nombre}"})
