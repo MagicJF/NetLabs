@@ -74,6 +74,55 @@ class Interfaces(unittest.TestCase):
         self.assertIsNone(converge.interface_of(router(), "lan3"))
 
 
+class LaPataDeGestionSeRenombra(unittest.TestCase):
+    """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0031).
+
+    Se reconoce por su `default-name` —el nombre de fábrica del CHR, que sobrevive a la
+    renombrada—, no por su nombre actual: así la segunda pasada no vuelve a escribir nada.
+    """
+
+    def test_la_pata_de_gestion_se_renombra_a_mgmt(self):
+        # `router()` con dos redes crea net0, net1 y net2; la de gestión es net2, o sea
+        # ether3. La lectura la trae por su `default-name` aunque ya se llame de otra forma.
+        actual = {"identity": {"name": "rte1"}, "addresses": [],
+                  "interfaces": [{".id": "*1", "name": "lo"},
+                                 {".id": "*2", "name": "ether1", "default-name": "ether1"},
+                                 {".id": "*3", "name": "ether2", "default-name": "ether2"},
+                                 {".id": "*4", "name": "ether3", "default-name": "ether3"}]}
+        ops = converge.ros_ops(nodo_router(), actual, "clave")
+        self.assertEqual([(o["method"], o["path"], o["body"]["name"]) for o in ops],
+                         [("PATCH", "/rest/interface/*4", "mgmt")])
+        self.assertIn("mgmt", ops[0]["effect"])
+
+    def test_ya_renombrada_no_reescribe_nada(self):
+        actual = {"identity": {"name": "rte1"}, "addresses": [],
+                  "interfaces": [{".id": "*4", "name": "mgmt", "default-name": "ether3"}]}
+        self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
+
+    def test_se_renombra_aunque_el_equipo_no_declare_areas(self):
+        # Un switch nace con `configure: {}` y también tiene pata de gestión (la última).
+        nodo = {"role": "swc1", "name": "swc1", "type": "switch",
+                "networks": [{"name": "lan"}],
+                "interfaces": [{"index": 0, "network": "lan"},
+                               {"index": 1, "network": None}],
+                "configure": {}}
+        actual = {"identity": {"name": "swc1"},
+                  "bridges": [{"name": "netlabs-lan"}],
+                  "bridge_ports": [{".id": "*1", "bridge": "netlabs-lan",
+                                    "interface": "ether1"}],
+                  "interfaces": [{".id": "*9", "name": "ether2", "default-name": "ether2"}]}
+        ops = converge.ros_ops(nodo, actual, "clave", {}, None)
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("PATCH", "/rest/interface/*9")])
+        self.assertEqual(ops[0]["body"]["name"], "mgmt")
+
+    def test_una_lectura_sin_default_name_no_adivina(self):
+        # Sin la marca que sobrevive a la renombrada no se renombra nada a ciegas.
+        actual = {"identity": {"name": "rte1"}, "addresses": [],
+                  "interfaces": [{".id": "*2", "name": "ether1"}]}
+        self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
+
+
 def nodo_router(dos_redes=True):
     return router(dos_redes)
 
