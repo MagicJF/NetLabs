@@ -77,5 +77,7 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   reenvío era `-R 8443:localhost:443`, pero la consola escucha en el `8080` y en el
   `443` no hay nada (`ss -ltn` dentro del invitado lo confirma). El `8443` del nodo
   de control escuchaba, pero cada visita moría con `connection reset by peer`.
-  Ahora el reenvío apunta al `8080`, el puerto real de la consola. El porqué, en el
-  [`ADR 0031`](../../docs/decisiones/0031-la-consola-se-publica-en-su-puerto-real.md).
+  Ahora el reenvío apunta al `8080`, el puerto real de la consola; y un invitado que
+  quedó con el guion viejo se corrige al repetir `apply --site`, que lo deja al día
+  por el camino ya abierto. El porqué está junto al guion, en
+  `deployment_engine/tools/site_console.py`, que es donde se lee.

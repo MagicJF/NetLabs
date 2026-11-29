@@ -16,6 +16,7 @@ import converge  # noqa: E402
 import arranque  # noqa: E402
 import fallos  # noqa: E402
 import identity  # noqa: E402
+import site_console  # noqa: E402
 
 
 def netlabs_con_config(mundo: dict, configuraciones: dict) -> dict:
@@ -58,6 +59,17 @@ def netlabs_direcciones_vivas(invitados, espacio: str) -> list:
     return [str(identity.derive_management(int(g["vmid"]), espacio))
             for g in invitados or []
             if g.get("vmid") and identity.cabe_management(int(g["vmid"]), espacio)]
+
+
+def netlabs_tunel_de_la_consola(env: dict, secrets: dict) -> str:
+    """El guion del túnel del invitado de gestión, tal y como se declara dentro.
+
+    Es una sola definición (`site_console.contenido_de_tunel`): la consola lo escribe al
+    abrir el camino la primera vez, y `site.yml` lo declara como fichero del invitado para
+    dejarlo al día por el propio camino cuando ya está abierto. Sin dos plantillas, un
+    cambio de destino no puede quedarse a medias entre las dos puertas.
+    """
+    return site_console.contenido_de_tunel(env, secrets)
 
 
 def _world(resources, networks, pools):
@@ -199,6 +211,10 @@ class FilterModule:
             "netlabs_secreto": lambda secrets, nombre: converge.secreto(secrets, nombre),
             "netlabs_ros_ops": lambda node, current, secret, secrets=None, cidr=None, observabilidad=None, dns=None: converge.ros_ops(node, current, secret, secrets, cidr, observabilidad, dns),
             "netlabs_linux_ops": lambda node, current, credenciales=None: converge.linux_ops(node, current, credenciales),
+            # Las recargas desprendidas de un nodo y el sondeo de su marca: el cliente que
+            # las pidió vuelve antes de que terminen, así que hay que reentrar a esperarlas.
+            "netlabs_recargas_desprendidas": lambda node: converge.recargas_desprendidas(node),
+            "netlabs_espera_recarga_cmd": lambda recarga: converge.espera_recarga_cmd(recarga),
             "netlabs_linux_probe": lambda node: converge.linux_probe(node),
             "netlabs_linux_probe_cmd": lambda node: converge.linux_probe_cmd(node),
             "netlabs_linux_access_cmd": lambda publica, clave: converge.linux_access_cmd(publica, clave),
@@ -207,6 +223,10 @@ class FilterModule:
                 actuales, deseadas, espacios),
             "netlabs_cruce_cmd": lambda cruce: converge.cruce_cmd(cruce),
             "netlabs_tunnel_port": lambda vmid: identity.tunnel_port(int(vmid)),
+            # El guion del túnel del invitado de gestión: la consola lo escribe al abrir
+            # el camino la primera vez, y `site.yml` lo declara como fichero del invitado
+            # para dejarlo al día por el propio camino cuando ya está abierto.
+            "netlabs_tunel_de_la_consola": netlabs_tunel_de_la_consola,
             # La quinta vía: el registro de los equipos en lo que observa el sitio.
             "netlabs_netxms_login_cmd": lambda api: converge.netxms_login_cmd(api),
             "netlabs_netxms_login_cuerpo": lambda usuario, clave: converge.netxms_login_cuerpo(usuario, clave),
