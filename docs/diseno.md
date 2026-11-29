@@ -250,8 +250,8 @@ a mano.
 Hay las comprobaciones que aportan valor real: que la declaración sea coherente, que los
 espacios de direcciones no se pisen, que la documentación no se quede vieja, que sólo las
 vías autorizadas hablen con el hipervisor, que el motor no lleve valores de ningún
-laboratorio, que las referencias resuelvan. Ninguna más por completitud ni heredada sin
-motivo. Cada una tiene que haberse visto **gritar** rompiendo a propósito lo que vigila.
+laboratorio, que las referencias resuelvan, que los números de ADR no se repitan (ADR 0033).
+Ninguna más por completitud ni heredada sin motivo. Cada una tiene que haberse visto **gritar** rompiendo a propósito lo que vigila.
 
 *Evita:* la batería de comprobaciones que se mantiene por sí misma y ya nadie entiende.
 

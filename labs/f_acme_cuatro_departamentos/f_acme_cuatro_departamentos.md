@@ -187,3 +187,24 @@ Address spaces: `10.50.0.0/16`, `10.60.0.0/16`, `198.51.100.0/24`
 Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, `services`, `snmp`, `users`.
 
 <!-- netlabs:end -->
+
+## Lo aprendido ejecutándolo
+
+- **La pata de gestión se llama `mgmt`.** Un equipo de red nace con una pata por red declarada más
+  la de gestión, **siempre la última**; el motor la renombra a `mgmt` para que se explique sola
+  (antes era un `ether{N}` que había que contar). La renombrada es declarativa e idempotente, y **no
+  corta el acceso**: la dirección de gestión cuelga de la interfaz, no de su nombre, y RouterOS la
+  reapunta sola. Medido contra un switch desplegado: tras el `PATCH` de la renombrada, la dirección
+  sigue en su sitio y el equipo sigue contestando (ADR 0032).
+- **El recuadro de cada boca enseña el `ifIndex` del equipo, no el número de la boca.** El cliente
+  de la vista dibuja el número que el servidor pone como *puerto físico* de la interfaz, y para un
+  RouterOS ese número **es el `ifIndex`** —lo fija el driver `MIKROTIK` del servidor, no el motor—.
+  Y el `ifIndex` viene **corrido uno**: RouterOS expone una interfaz interna `lo` (la del VRF
+  `main`) que ocupa el índice 1, así que `ether1`…`ether5` caen en 2…6 y el recuadro enseña `N+1`.
+  Por eso el quinto recuadro no cuadra con el dedo; lo que sí lo explica es que se llame `mgmt`.
+- **La `lo` no se puede quitar, y `port_numbering_scheme` no arregla la numeración.** La `lo` no la
+  crea el motor y RouterOS no la deja apagar (responde 400: no es un recurso escribible), así que su
+  posición en el orden no es cosa que el motor decida. El campo `port_numbering_scheme` por nodo
+  sólo **reparte los recuadros** (arriba-abajo o izquierda-derecha), no cambia el número dibujado.
+  No hay palanca limpia; lo que queda es que el nombre de la pata explique la boca (ADR 0032).
+- **Medido**: primer `apply` escribe la renombrada de la pata de gestión; el segundo, `changed=0`.
