@@ -31,6 +31,9 @@ def script(env: dict, secrets: dict, clave_privada: str) -> str:
     # nodo apuntando a un puerto muerto —el puerto escuchaba pero cada visita moría
     # con «connection reset by peer»—. El destino es el puerto REAL de la consola;
     # `web_port` sigue siendo el puerto que se publica en el nodo de control.
+    # El protocolo de la vista: por aquí conecta el cliente de escritorio mientras el
+    # Agent Explorer de la consola web siga roto (ADR 0029).
+    nxcp_port = tunel["local_nxcp_port"]
     destino = f"{secrets['pve_tunnel_usuario']}@{secrets['pve_tunnel_salida_host']}"
     return f"""mkdir -p /root/.ssh /etc/netlabs
 cat > /root/.ssh/netlabs_tunnel <<'NETLABSKEY'
@@ -50,6 +53,7 @@ exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
   -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
   -o TCPKeepAlive=yes \\
   -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
+  -R {nxcp_port}:localhost:4701 \\
   -p {secrets['pve_tunnel_salida_puerto']} {destino}
 NETLABSSH
 chmod 755 /etc/netlabs/tunnel.sh
