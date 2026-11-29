@@ -1781,7 +1781,11 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             nota = (f"el aparato de {built['name']!r} es un {node['model']}: "
                     f"{len(bocas_de(node))} bocas, {len(patas_declaradas(node))} cableadas")
             if libres:
-                nota += (f", {len(libres)} libres que se emulan caídas "
+                # Una boca libre y seis bocas libres no se dicen igual: el informe lo lee
+                # una persona, y «1 libres» es una errata que se cuela en cada plan.
+                cuantas = len(libres)
+                nota += (f", {cuantas} libre{'s' if cuantas != 1 else ''} "
+                         f"que se emula{'n' if cuantas != 1 else ''} caída{'s' if cuantas != 1 else ''} "
                          f"({', '.join(libres)})")
             elif node.get("bocas") == "cableadas":
                 nota += "; se emulan sólo las cableadas, no el aparato entero"
