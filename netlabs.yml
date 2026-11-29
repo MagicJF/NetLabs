@@ -33,10 +33,19 @@ management:
   disk: 16
   # Puertos del túnel inverso que el invitado persistente abre hacia el nodo de
   # control (por el 443, que es lo único que el cortafuegos de casa deja entrar).
-  # De aquí NO cuelga nada de un laboratorio: el camino base es uno y no cambia.
+  # Son tres, y cada uno publica un servicio de ese mismo invitado: su SSH (22 →
+  # 2210, el camino por el que el motor llega a la red de gestión), su consola web
+  # (8080 → 8443, el puerto REAL de Tomcat, no su 443 muerto; ADR 0031) y el
+  # protocolo de la vista (4701 → 4701), por el que conectan TANTO esa
+  # consola web COMO el cliente de escritorio. El 4701 hace falta porque el Agent
+  # Explorer de la consola web está roto por un defecto de NetXMS (ADR 0029):
+  # mientras siga roto, la vista se mira desde el cliente de escritorio, y sin él
+  # son dos saltos SSH a mano. De aquí NO cuelga nada de un laboratorio: los tres
+  # puertos son del sitio, y ningún laboratorio añade uno suyo.
   tunnel:
     local_ssh_port: 2210
     local_web_port: 8443
+    local_nxcp_port: 4701
     key: ~/.ssh/netlabs_tunnel   # la clave con la que el servicio vuelve a casa
   # El API del servicio de gestión, tal y como se ve **desde dentro de su invitado**:
   # ahí aterriza el túnel y por ahí entra el motor para registrar cada equipo del

@@ -344,6 +344,16 @@ Es **un solo invitado**, y cubre dos necesidades del sistema:
    mismo servicio**, porque ya tiene que ver todas las redes. **No hay un invitado aparte para
    esto, ni un bastión por laboratorio**: es una función del servicio, no una pieza nueva.
 
+**Cómo se abre ese camino.** El invitado de gestión abre un **túnel inverso** hacia el nodo de
+control por el `443` (lo único que su cortafuegos deja entrar) y publica allí **tres** de sus
+servicios, cada uno en su puerto local (`netlabs.yml` → `management.tunnel`): su SSH (`2210`),
+que es el camino por el que Ansible llega a la red de gestión; su consola web (`8443`); y el
+protocolo propio de la vista (`4701`), por el que conectan **tanto esa consola web como el
+cliente de escritorio** —el `4701` lo pide que el Agent Explorer de la web está roto por un
+defecto de NetXMS (ADR 0029), así que mientras siga roto la vista se mira de escritorio—. Los
+tres puertos los abre el invitado de gestión —son del sitio—; ningún laboratorio añade uno suyo
+(`docs/decisiones/0030-el-tunel-publica-tambien-el-4701.md`).
+
 Si el camino no responde, `apply` **para** y dice qué falta; no lo rodea por otra vía.
 
 **Coste aceptado y dicho claro:** es **punto único de fallo** del despliegue y tiene dos
