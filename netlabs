@@ -47,6 +47,15 @@ def log_de(verbo: str, lab: str | None) -> pathlib.Path:
     return carpeta / f"{verbo}-{sello}.log"
 
 
+def _relativa(ruta: pathlib.Path) -> str:
+    # La ruta se enseña corta cuando el registro vive en el repositorio, y entera
+    # cuando no (una prueba puede dársela en un directorio temporal).
+    try:
+        return str(ruta.relative_to(RAIZ))
+    except ValueError:
+        return str(ruta)
+
+
 def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
     binario = shutil.which("ansible-playbook")
     if not binario:
@@ -59,8 +68,12 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
     os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "False"
     os.environ.setdefault("ANSIBLE_LOCALHOST_WARNING", "False")
     os.environ.setdefault("ANSIBLE_INVENTORY_UNPARSED_WARNING", "False")
-    with log.open("w") as salida:
+    # El registro se escribe **al paso** (`buffering=1`), no al cerrar: quien lo mire con
+    # `tail -f` tiene que ver la tarea que corre ahora. Sin esto el fichero se quedaba
+    # veinte minutos por detrás y un `apply` que avanzaba parecía colgado.
+    with log.open("w", buffering=1) as salida:
         salida.write(" ".join(orden) + "\n\n")
+        print(f"registro: {_relativa(log)}", flush=True)
         proceso = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, bufsize=1)
         assert proceso.stdout is not None
