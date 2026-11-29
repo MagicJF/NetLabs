@@ -37,8 +37,10 @@ se declara en vez de suponerse.**
    letra y además miente, porque parece estar en la red que no es.
 5. **La nube dice lo que es.** Una salida a Internet no es una red de la casa y no se dibuja como
    una nube: es el enlace rótulado de su router de borde, con su bloque y su nombre escritos en el
-   enlace —no en una caja, que era lo que se leía como un segmento más— (ADR 0022). La única nube
-   del plano es una red **con equipos dentro**, y ésa sí lleva su bloque.
+   enlace —no en una caja, que era lo que se leía como un segmento más— (ADR 0022). La nube es la
+   red del **proveedor** —una red que no es de la casa—, contenga o no equipos nuestros: el tránsito
+   declarado entre sedes se dibuja como nube aunque no haya nada dentro, y los equipos que se asoman
+   a ella entran por su base. Ésa sí lleva su bloque, que es su tramo.
 6. **El plano reparte con aire.** No hace falta ceñirse al dibujo del SVG: si hace falta más
    anchura para que se entienda, se toma.
 

@@ -43,17 +43,20 @@ el hecho.
 
 - **El tránsito del proveedor se queda con la nube**: una **banda centrada** por encima de la
   empresa, que es por donde pasan las dos sedes —es del centro, y el centro es la empresa entera—.
-  Es la única nube porque es la única red que contiene equipos: que una nube contenga equipos sólo
-  tiene sentido para el proveedor, no para las salidas.
+  Es la única nube porque es la red del **proveedor** —una red que no es de la casa—, contenga o no
+  equipos nuestros: que una nube contenga equipos sólo tiene sentido para el tránsito, no para las
+  salidas; y un tránsito declarado sin nada dentro se dibuja igual como nube, con una pata desde
+  cada router que se asoma.
 - **Cada salida (`exit: true`) deja de ser un área y pasa a ser un enlace rótulado** desde el router
-  de borde que la alcanza hasta esa nube, con **su bloque** («172.30.10.0 - 172.30.10.255 (/24)») y
+  de borde que la alcanza hasta esa nube —o hasta el borde del dibujo cuando el laboratorio no
+  declara tránsito, que es el exterior que le queda—, con **su bloque** («172.30.10.0 - 172.30.10.255 (/24)») y
   **su nombre** («Salida de New York») escritos sobre el enlace. Así se sigue viendo que cada sede
   sale por su cuenta —y por dónde— sin multiplicar el exterior.
 - **El enlace sale del costado del router y entra por el lado del router en la nube.** Por el centro
   del router de borde baja el cable de tránsito hasta el propio equipo: si la pata de salida
   arrancase centrada, las dos líneas caerían sobre la misma vertical y se leerían como una sola. Y
-  dos salidas no comparten punto de entrada en la nube: dos patas que entran por el mismo sitio se
-  leen como una repetida.
+  dos salidas no comparten punto de entrada —ni en la nube ni en el borde del dibujo—: dos patas que
+  entran por el mismo sitio se leen como una repetida.
 
 En el motor: `exit: true` deja de crear una `Region` —dentro de una salida no hay nada que numerar ni
 que contener—; `_enlace_de_salida` dibuja la pata como línea discontinua con su rótulo y su puerto;
