@@ -6,9 +6,11 @@
 #              mano; el SVG se escribe dentro de la página y `./netlabs docs --check`
 #              lo compara con lo que la declaración produce hoy, así que no se queda viejo.
 #              Nada de números derivados: ni vmid, ni MAC, ni dirección de gestión.
-#              Cada salida a internet (`exit: true`) se dibuja junto a su sede —en la
-#              vertical del router de borde que la alcanza—, no centrada con las demás;
-#              el tránsito del proveedor se queda como banda centrada arriba.
+#              Cada salida a internet (`exit: true`) se dibuja como el enlace rótulado de
+#              su router de borde a la nube del exterior —una sola, la del tránsito del
+#              proveedor—, con su nombre y su tramo escritos en el enlace: un router de
+#              borde tiene dos patas (al tránsito y a su salida) y quitarlas o dibujar una
+#              nube por sede convertiría la distinción real en tres internets.
 # LÍMITES:     es puro texto: no enlaza imágenes, no pide fuentes, no ejecuta nada.
 # VER:         deployment_engine/tools/docs.py; docs/diseno.md §4
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
+from collections.abc import Callable
 
 # Todo el plano usa una sola paleta: el color dice qué es cada cosa (red, equipo,
 # cortafuegos, borde), no qué laboratorio es.
@@ -335,11 +338,30 @@ def _direccion_de(nodo: dict, red: str | None = None) -> str:
 M_REG = 20            # aire entre el borde de un área y lo que contiene
 HUECO_REG = 30        # aire entre dos áreas hermanas
 HUECO_NUBE = 34       # aire entre la nube y la caja de la empresa
+ALTO_SALIDA = 64      # sitio bajo la nube para el rótulo de las salidas de cada sede
+ALTO_FILA = 58        # lo que baja una fila de rótulos de salida cuando dos no caben juntos
+LETRA_ROTULO = 6.6    # ancho estimado de una letra del rótulo de una salida
+RELLENO_ROTULO = 24   # el aire de su caja
+ALTO_ROTULO = 50      # el alto de esa caja: el nombre de la salida y su tramo, debajo
+SEPARACION_ENTRADAS = 28   # lo que se apartan dos salidas que entran por el mismo exterior
 HUECO_PASILLO = 108   # hueco entre dos áreas que une un equipo: ahí cabe su símbolo
 BANDA_PASILLO = 150   # pasillo lateral: por ahí bajan los cables, sin pisar cajas
 ALTO_EQUIPO = 84      # la fila de equipos dentro de un área
 PASO_CLIENTES = 84    # aire vertical entre dos clientes de la misma área
 MARGEN_ARRIBA = 16
+
+# La nube se dibuja con la silueta de siempre —bultos redondos—, escalada al área que
+# le toca: una caja redondeada diría «segmento del cliente», y la red del proveedor no
+# lo es. El camino está normalizado a 100x60 y se estira con una transformación. Su base
+# visible —por donde entran las patas— es el tramo que va de un bulto al otro, no el
+# borde de la caja que la contiene: se mide con estas mismas cifras.
+_NUBE = ("M24,58 C10,58 2,50 2,41 C2,33 9,26 17,26 C16,13 26,5 38,6 "
+         "C47,6 54,11 57,18 C61,10 70,7 77,10 C86,13 90,21 88,27 "
+         "C96,28 100,34 100,40 C100,50 92,58 80,58 Z")
+_NUBE_ANCHO = 100.0
+_NUBE_ALTO = 60.0
+_NUBE_BASE = (24.0, 80.0)   # el tramo de la base, de su bulto izquierdo al derecho
+_NUBE_BASE_ALTO = 58.0
 
 
 def _bloque(texto: str) -> str:
@@ -380,19 +402,18 @@ class Region(Caja):
         self.espina = False
         self.cabecera = 40.0
         self.servicios: list[str] = []
-        # La leyenda de un área que no es una red del cliente —la nube de Internet—:
-        # ocupa el renglón del bloque y dice qué es, en vez de un rango que no lo es.
+        # La leyenda de un área que no es una red del cliente: ocupa el renglón del bloque
+        # y dice qué es, en vez de un rango que no lo es. La vista la lee (ADR 0015) y
+        # ninguna área la usa hoy —la salida a internet dejó de ser un área (ADR 0022)—,
+        # pero el rótulo de un área sigue siendo esto: nombre y, debajo, bloque o leyenda.
         self.lema = ""
         # Una nube no es un área del cliente: es la red del proveedor y se dibuja como
         # tal. Y `enchufe` es el equipo que reparte dentro del área —el switch de
         # acceso—, que va en su propia fila arriba para que los cables entren por él.
         self.nube = False
-        # Una salida a internet (`exit: true`) es una nube que pertenece a UNA sede: se
-        # dibuja junto a ella, sobre el router de borde que la alcanza, y no como una
-        # banda más del techo. `ancla_x` la fija en la vertical de su sede cuando el
-        # reparto la colocaría centrada con las demás.
-        self.exit = False
-        self.ancla_x: float | None = None
+        # El aire extra que hay que dejar bajo una banda del techo para que quepa el
+        # rótulo de las salidas a internet que suben de los routers de borde a la nube.
+        self.banda_salidas = 0.0
         self.enchufe: str | None = None
         # A qué lado de esta área corre el pasillo por el que bajan los cables: por
         # ahí se asoman los routers de sus departamentos, así que sus cajas se
@@ -431,20 +452,20 @@ def _arbol(lab: dict) -> Region:
     regiones: list[Region] = []
     por_red: dict[str, Region] = {}
     for net in lab["networks"]:
+        if net.get("exit"):
+            # Una salida a internet no es un área del plano: dentro de ella no hay nada
+            # que numerar ni que contener, sólo la frontera por la que su sede se asoma
+            # al exterior. Se dibuja como el enlace rótulado de su router de borde
+            # (`_enlace_de_salida`), no como una caja: tres nubes —el tránsito del
+            # proveedor y la salida de cada sede— se leerían como tres internets. La
+            # única nube del plano es el tránsito, que sí lleva sus equipos dentro.
+            continue
         region = Region(net["name"], net.get("title") or net["name"],
                         _bloque(net["address"]),
                         ipaddress.ip_network(net["address"], strict=False))
         # `shape: cloud` es una decisión de dibujo: la red se pinta como nube porque no
         # es un segmento del cliente, no porque el despliegue sea distinto.
         region.nube = net.get("shape") == "cloud"
-        if net.get("exit"):
-            # Sólo la salida a la red pública —la red marcada con `exit: true`— lleva esa
-            # leyenda: es la frontera por la que se navega de verdad. Otra nube (el
-            # tránsito del proveedor) no es una salida a internet y no puede decir que lo
-            # sea: conserva su bloque de direcciones, que es su tramo y sí lo identifica.
-            region.lema = "salida a la red pública"
-            region.subred = ""
-            region.exit = True
         # Dos redes con la misma dirección se toman la una a la otra como padre y
         # ninguna queda como raíz: el árbol se construye recurriendo y el plano se cae
         # con un error interno. La validación del laboratorio ya lo rechaza; aquí se
@@ -609,6 +630,21 @@ def _nube_de(punto: tuple[float, float], regiones: list[Region]) -> Region | Non
     return None
 
 
+def _base_de_la_nube(nube: Caja) -> tuple[float, float, float]:
+    """El tramo por el que se puede entrar en la nube, y a qué altura.
+
+    La nube no es un rectángulo: su base visible es el tramo de la silueta —de un bulto
+    al otro—, y una pata que entre por fuera de él acaba en el blanco, dentro de la caja
+    pero fuera del dibujo. Se mide con la misma escala con la que se dibuja la silueta,
+    que se estira lo mismo en los dos ejes y se centra en su caja.
+    """
+    factor = min(nube.ancho / _NUBE_ANCHO, nube.alto / _NUBE_ALTO)
+    dx = nube.x + (nube.ancho - _NUBE_ANCHO * factor) / 2
+    dy = nube.y + (nube.alto - _NUBE_ALTO * factor) / 2
+    return (dx + _NUBE_BASE[0] * factor, dx + _NUBE_BASE[1] * factor,
+            dy + _NUBE_BASE_ALTO * factor)
+
+
 def _marcar_pasillos(raiz: Region, cruces: dict[str, list[Region]]) -> None:
     """Marca las áreas que se dibujan como banda arriba, con lo demás debajo.
 
@@ -749,7 +785,7 @@ def _medir_region(region: Region) -> None:
             # aire, para que se lea que está FUERA. Pegada al borde, la nube parece una
             # sala más de la casa y los routers de borde quedan metidos en la red
             # privada, que es justo lo que no son.
-            alto += caja.alto + (HUECO_NUBE if caja.nube else HUECO_REG)
+            alto += caja.alto + _hueco_espina(region, caja)
     if len(fila) >= 3:
         alto += sum(h.alto for h in fila) + HUECO_REG * (len(fila) - 1)
     else:
@@ -762,6 +798,19 @@ def _fila(region: Region) -> tuple[list[Region], list[Region]]:
     espina = [h for h in region.hijas if h.espina]
     fila = [h for h in region.hijas if not h.espina]
     return fila, espina
+
+
+def _hueco_espina(region: Region, caja: Region) -> float:
+    """El aire que se deja entre una banda del techo y lo que va debajo.
+
+    Una nube deja más aire que un área normal —el exterior se lee separado de la
+    empresa— y, cuando el laboratorio tiene salidas a internet, ese hueco crece: por
+    ahí sube el enlace rótulado de cada router de borde hasta la nube, y su rótulo
+    necesita su sitio. Medir y repartir lo piden igual, así que sale de un solo sitio.
+    """
+    if not caja.nube:
+        return HUECO_REG
+    return HUECO_NUBE + region.banda_salidas
 
 
 def _huecos(region: Region, fila: list[Region]) -> float:
@@ -793,17 +842,12 @@ def _repartir(region: Region, x: float, y: float) -> None:
         for caja in espina:
             if caja.nube:
                 # La nube es el exterior, no una banda del dibujo: se queda pequeña y
-                # centrada. Estirada de lado a lado dejaría de parecer una nube. Una
-                # salida a internet se ancla en cambio sobre la vertical de su sede —la
-                # puso ahí `_asentar_salidas`— para leerse como la de ESA sede y no como
-                # una nube más apilada en el centro.
-                x_caja = (caja.ancla_x if caja.ancla_x is not None
-                          else x + (region.ancho - caja.ancho) / 2)
-                _repartir(caja, x_caja, alto)
+                # centrada. Estirada de lado a lado dejaría de parecer una nube.
+                _repartir(caja, x + (region.ancho - caja.ancho) / 2, alto)
             else:
                 # El pasillo ocupa todo el ancho: es el eje del dibujo, no una caja más.
                 _estirar(caja, x + M_REG, alto, region.ancho - 2 * M_REG)
-            alto += caja.alto + (HUECO_NUBE if caja.nube else HUECO_REG)
+            alto += caja.alto + _hueco_espina(region, caja)
     # La fila se centra en el área: un área más ancha que sus hijas no las deja
     # arrimadas a la izquierda, que se leería como si faltara algo a la derecha.
     if len(fila) >= 3:
@@ -879,21 +923,19 @@ def _repartir_equipos(region: Region) -> None:
 
 def _repartir_asomados(borde: list[tuple[str, Region, Region, float]],
                        casa_de: dict[str, Region]) -> None:
-    """Reparte los routers de borde que comparten techo y nube sobre su frontera común.
+    """Reparte los routers de borde que comparten techo sobre su frontera común.
 
     Con tres sedes hermanas de la misma anchura apiladas bajo la misma compañía, la caja
     que las envuelve no es más ancha que una sola sede y sus centros caen en la misma
     vertical: los tres routers de borde apuntan al mismo punto, se dibujan uno encima de
     otro y sus cables parecen salir de un solo equipo. Se reparten a lo largo del tramo
-    que el techo de la compañía y las nubes tienen en común —la frontera por la que todos
-    salen— sin repetir posiciones, y cada uno sigue asomando bajo su nube.
+    que el techo de la compañía y la nube del exterior tienen en común —la frontera por
+    la que todos salen— sin repetir posiciones.
 
-    Cada entrada del borde es (rol, caja, nube, ancho): el techo que pisa, la nube por la
-    que sale y el ancho de su símbolo, que manda sobre la separación mínima. Los routers
-    se agrupan por el techo, no por la nube: aunque cada uno salga por una salida distinta
-    —tres sedes con tres `exit`—, todos pisan el mismo techo, así que separarlos es la
-    única forma de que sus símbolos no acaben en el mismo punto. Con la nube en la clave,
-    cada grupo tendría un solo router y ninguno separaría a los demás.
+    Cada entrada del borde es (rol, caja, nube, ancho): el techo que pisa, la nube que
+    alcanza y el ancho de su símbolo, que manda sobre la separación mínima. Con sedes
+    distintas, cada router cae en la vertical de la suya y ninguno se mueve: el reparto
+    sólo actúa cuando comparten frontera de verdad.
     """
     if len(borde) < 2:
         return
@@ -907,10 +949,9 @@ def _repartir_asomados(borde: list[tuple[str, Region, Region, float]],
         return
     _, caja, _, _ = borde[0]
     guarda = max(SIMBOLO["internet"][0], 2 * HUECO_NUBE) / 2
-    # El tramo común: lo que el techo de la compañía y TODAS las nubes comparten a la vez
-    # —una por router, porque cada uno puede salir por la suya—. Si no se solapan —alguna
-    # nube cae fuera de la caja—, se reparten sobre el propio techo, que es lo que de
-    # verdad comparten: es la frontera por la que todos se asoman.
+    # El tramo común: lo que el techo de la compañía y la nube del exterior comparten. Si
+    # no se solapan —la nube cae fuera de la caja—, se reparten sobre el propio techo, que
+    # es lo que de verdad comparten: la frontera por la que todos se asoman.
     x0 = max([caja.x] + [n.x + guarda for *_, n, _ in borde])
     x1 = min([caja.x + caja.ancho] + [n.x + n.ancho - guarda for *_, n, _ in borde])
     if x1 <= x0:
@@ -925,38 +966,20 @@ def _repartir_asomados(borde: list[tuple[str, Region, Region, float]],
         xs = [x0 + paso * (i + 1) for i in range(len(borde))]
     for (rol, caja, nube, _), x in zip(borde, xs):
         casa_de[rol].dentro[rol] = (x, caja.y)
-        if nube.exit:
-            # La salida vive sobre la vertical del router que la alcanza —así se lee
-            # como la de ESA sede y no como una nube centrada—, y el router acaba de
-            # moverse: sin reanclarla, la nube se quedaría sobre la sede, donde la dejó
-            # `_asentar_salidas`, y la salida dejaría de estar sobre su propio equipo.
-            # La nube no tiene equipos ni hijas, así que basta con asentarla en su sitio.
-            _repartir(nube, x - nube.ancho / 2, nube.y)
-
-
-def _asentar_salidas(raiz: Region, sede_de_salida: dict[int, Region]) -> None:
-    """Ancla cada salida a internet sobre la vertical de la sede que la usa.
-
-    La salida de una sede no cuelga del centro del dibujo, cuelga de ESA sede: se
-    dibuja encima del router de borde que la alcanza, y ese router vive en la vertical
-    de su sede. Se corre en una segunda vuelta del reparto porque para saber por dónde
-    cae una sede hay que haberla repartido antes; el reparto de las sedes no depende
-    de dónde caigan las nubes, así que no se mueve al repetirlo.
-    """
-    for region in _todas(raiz):
-        sede = sede_de_salida.get(id(region))
-        if sede is None:
-            continue
-        region.ancla_x = sede.x + sede.ancho / 2 - region.ancho / 2
 
 
 def _plano_anidado(lab: dict) -> str:
     """El plano de topología: áreas dentro de áreas, y cada equipo a caballo de las suyas."""
     raiz = _arbol(lab)
     por_red = {r.nombre: r for r in _todas(raiz) if not r.nombre.startswith("espacio:")}
+    # Las redes marcadas `exit: true` (ADR 0018): no son áreas del plano, son la frontera
+    # por la que cada sede se asoma al exterior. Se guardan aquí —fuera del árbol— para
+    # dibujar su enlace rótulado desde el router de borde que las alcanza.
+    salidas_a_internet = {n["name"]: n for n in lab["networks"] if n.get("exit")}
     por_nodo = {n["role"]: n for n in lab["nodes"]}
     _servicios(lab, por_red)
     regiones = _todas(raiz)
+    nube_del_exterior = next((r for r in regiones if r.nube), None)
 
     patas: dict[str, list[Region]] = {}
     casa_de: dict[str, Region] = {}
@@ -978,119 +1001,132 @@ def _plano_anidado(lab: dict) -> str:
         if all(g in casa.hijas for g in grupos[:2]):
             # Dos hermanas en la misma fila: se separan para que quepa el símbolo.
             casa.pasillos.append((grupos[0], grupos[1], nodo["role"]))
+    # Un equipo cuya única pata es una salida no vive en ningún área: la salida no es una
+    # caja. Es válido —un segundo router de la sede que comparte su salida— y sin posición
+    # el plano se caía con un KeyError al ir a dibujar su enlace.
+    huerfanos = sorted(n["role"] for n in lab["nodes"]
+                       if n["role"] not in casa_de
+                       and any(nombre in salidas_a_internet
+                               for nombre in n.get("networks") or []))
     _marcar_pasillos(raiz, cruces)
-    # Qué sede usa cada salida a internet: la red de tierra del router de borde que se
-    # asoma a ella. Es dato del laboratorio —ese router tiene una pata en la salida y
-    # otra en su sede—, no una suposición: la salida es de la sede por la que se sale.
-    sede_de_salida: dict[int, Region] = {}
-    for nodo in lab["nodes"]:
-        suyas = patas.get(nodo["role"]) or []
-        sus_salidas = [r for r in suyas if r.exit]
-        tierra = [r for r in suyas if not r.nube]
-        if sus_salidas and tierra:
-            for salida in sus_salidas:
-                sede_de_salida.setdefault(id(salida), tierra[0])
+    # Las salidas a internet se dibujan como enlaces rótulados que suben de cada router
+    # de borde a la nube del exterior, así que su rótulo necesita sitio entre la caja de
+    # la empresa y la nube. Se reserva esa banda antes de medir, una sola vez: sin ella
+    # el texto caía encima de la empresa o de la propia nube.
+    if salidas_a_internet:
+        raiz.banda_salidas = ALTO_SALIDA
     _medir(raiz)
-    _repartir(raiz, 0.0, 0.0)
-    # Segunda vuelta: con las sedes ya asentadas, cada salida se ancla sobre la vertical
-    # de la suya y el dibujo se reparte otra vez con las nubes en su sitio.
-    _asentar_salidas(raiz, sede_de_salida)
-    _repartir(raiz, 0.0, 0.0)
-    # Dos equipos pueden compartir frontera —los dos routers de borde, sin ir más
-    # lejos—: se reparten a lo largo de ella en vez de dibujarse uno encima del otro.
-    por_frontera: dict[tuple[int, int], list[str]] = {}
-    # Los routers que se asoman desde el mismo techo se reparten juntos, aunque cada uno
-    # salga por una nube distinta: el reparto se hace al final, porque uno solo no sabe
-    # con quién comparte la frontera.
-    asomados: dict[int, list[tuple[str, Region, Region, float]]] = {}
-    for rol, grupos in cruces.items():
-        clave = tuple(sorted((id(grupos[0]), id(grupos[1]))))
-        por_frontera.setdefault(clave, []).append(rol)
-    for rol, grupos in cruces.items():
-        # Un equipo se dibuja a caballo de dos áreas; con tres o más patas se elige la
-        # primera pareja —el símbolo no puede estar en tres bordes a la vez— y las
-        # demás se alcanzan por su cable, que es lo que de verdad las une.
-        una, otra = grupos[0], grupos[1]
-        casa = casa_de[rol]
-        if any(g.nube for g in grupos):
-            # El router de borde vive EN la frontera entre Internet y la empresa: se apoya
-            # en el techo de la caja que contiene a su sede —la empresa— y se asoma bajo la
-            # nube, que es su salida. Metido en la caja parecía un equipo más de la red
-            # privada, que es justo lo que no es; y cada sede tiene la suya, así que los dos
-            # routers de borde no pueden acabar en el mismo punto del borde.
-            #
-            # Un router de borde puede tocar DOS nubes —el tránsito del proveedor y su
-            # propia salida—: se dibuja bajo SU salida (la nube con `exit`), no bajo la
-            # del centro, o las dos sedes acabarían apuntando a la misma nube. Si no hay
-            # salida —el laboratorio que sólo tiene el tránsito—, la nube es la única que
-            # toca.
-            nubes_pata = [g for g in grupos if g.nube]
-            nube = next((g for g in nubes_pata if g.exit), nubes_pata[0])
-            dentro = next((g for g in grupos if not g.nube), nube)
-            suya = [q for q in patas.get(rol) or [] if not q.nube]
-            caja = suya[0] if suya else dentro
-            while caja.padre is not None and not caja.padre.sintetica:
-                caja = caja.padre
-            # El asomo se arrima a la vertical de la nube, sin salirse de ella: un router
-            # justo debajo de su nube se lee como su salida, y uno lejos de ella, no.
-            centro = (suya[0].x + suya[0].ancho / 2) if suya else dentro.x + dentro.ancho / 2
-            guarda = max(SIMBOLO["internet"][0], 2 * HUECO_NUBE) / 2
-            izquierda, derecha = nube.x + guarda, nube.x + nube.ancho - guarda
-            x = min(max(centro, izquierda), derecha) if derecha >= izquierda else centro
-            # Posición provisional: la definitiva la fija el reparto de los que comparten
-            # techo, que sólo puede hacerse cuando se conocen todos.
-            asomados.setdefault(id(caja), []).append(
-                (rol, caja, nube, max(SIMBOLO[por_nodo[rol]["type"]])))
-            casa_de[rol].dentro[rol] = (x, caja.y)
-            continue
-        elif _contiene(una, otra) or _contiene(otra, una):
-            # Una dentro de otra: el router se apoya en el costado de la de dentro que
-            # mira al pasillo de la casa. En el techo chocaría con su cabecera, y ahí
-            # arriba está el switch de núcleo.
-            dentro = otra if _contiene(una, otra) else una
-            lado = casa.corredor
-            x = (dentro.x + dentro.ancho) if lado == "derecha" else dentro.x
-            y = dentro.y + dentro.alto / 2
-            repartible = False
-            repartible = False
-        else:
-            x, y = _entre(una, otra)
-            repartible = True
-        hermanos = por_frontera[tuple(sorted((id(una), id(otra))))]
-        # Sólo se reparten los que se colocaron en mitad del aire entre dos áreas: los
-        # que se apoyan en una frontera ya saben dónde van —cada sede tiene la suya— y
-        # repartirlos los amontonaría en el centro del dibujo.
-        if repartible and len(hermanos) > 1:
-            # El orden es el de la red que hay debajo de cada uno: izquierda y derecha
-            # salen donde uno espera encontrarlas.
-            hermanos = sorted(hermanos, key=lambda r: _centro_de_lo_suyo(r, patas, por_red))
-            # El símbolo más ancho manda: dos centros más cerca que eso se tapan, y el
-            # plano deja de enseñar un equipo por símbolo (§2.10).
-            minimo = max(max(SIMBOLO[por_nodo[r]["type"]]) for r in hermanos) + 2
+    _repartir(raiz, 0.0, _aire_del_exterior(nube_del_exterior, raiz.banda_salidas))
+    def asentar_cruces() -> None:
+        """Coloca los equipos a caballo de dos áreas y reparte los de borde.
 
-            def reparto(inicio: float, fin: float, indice: int) -> float:
-                """Separa los hermanos a lo largo de un tramo, sin que se tapen.
-
-                Si el tramo común de las dos áreas no da para un diámetro por equipo, se
-                usa el mínimo imprescindible y el reparto se centra en ese tramo: los
-                símbolos pueden sobresalir del borde compartido, pero se ven todos. Un
-                símbolo tapado es peor que uno apoyado un poco más allá de la frontera.
-                """
-                paso = (fin - inicio) / (len(hermanos) + 1)
-                if paso < minimo:
-                    centro = (inicio + fin) / 2
-                    return centro + minimo * (indice - (len(hermanos) - 1) / 2)
-                return inicio + paso * (indice + 1)
-
-            comun = (max(una.x, otra.x), min(una.x + una.ancho, otra.x + otra.ancho))
-            if comun[1] > comun[0]:
-                x = reparto(comun[0], comun[1], hermanos.index(rol))
+        Se puede repetir. Medir y repartir otra vez no cambia ningún ancho —la banda de
+        los rótulos es aire vertical—, así que los routers siguen en la misma vertical de
+        su sede; pero sí cambia el techo de la compañía cuando esa banda crece, y con él
+        bajan los routers de borde. Es lo que permite reservar la banda que los rótulos de
+        las salidas necesitan sin saber de antemano dónde van a caer, y por eso los
+        enlaces de salida se vuelven a asentar después de la última llamada.
+        """
+        # Dos equipos pueden compartir frontera —los dos routers de borde, sin ir más
+        # lejos—: se reparten a lo largo de ella en vez de dibujarse uno encima del otro.
+        por_frontera: dict[tuple[int, int], list[str]] = {}
+        # Los routers que se asoman desde el mismo techo se reparten juntos, aunque cada uno
+        # salga por una nube distinta: el reparto se hace al final, porque uno solo no sabe
+        # con quién comparte la frontera.
+        asomados: dict[int, list[tuple[str, Region, Region, float]]] = {}
+        for rol, grupos in cruces.items():
+            clave = tuple(sorted((id(grupos[0]), id(grupos[1]))))
+            por_frontera.setdefault(clave, []).append(rol)
+        for rol, grupos in cruces.items():
+            # Un equipo se dibuja a caballo de dos áreas; con tres o más patas se elige la
+            # primera pareja —el símbolo no puede estar en tres bordes a la vez— y las
+            # demás se alcanzan por su cable, que es lo que de verdad las une.
+            una, otra = grupos[0], grupos[1]
+            casa = casa_de[rol]
+            if any(g.nube for g in grupos):
+                # El router de borde vive EN la frontera entre Internet y la empresa: se apoya
+                # en el techo de la caja que contiene a su sede —la empresa— y se asoma a la
+                # nube, que es su salida. Metido en la caja parecía un equipo más de la red
+                # privada, que es justo lo que no es; y cada uno vive sobre su sede, así que
+                # los dos routers de borde no pueden acabar en el mismo punto del borde.
+                nube = next(g for g in grupos if g.nube)
+                dentro = next((g for g in grupos if not g.nube), nube)
+                suya = [q for q in patas.get(rol) or [] if not q.nube]
+                caja = suya[0] if suya else dentro
+                while caja.padre is not None and not caja.padre.sintetica:
+                    caja = caja.padre
+                # El asomo se arrima a la vertical de SU sede, sin salirse de la empresa: el
+                # router de borde es la puerta de su sede —vive en su techo— y desde ahí sube
+                # su enlace a la nube. Bajo el centro de la nube se apilarían todos los
+                # routers del laboratorio, que es lo que se quiere evitar.
+                centro = (suya[0].x + suya[0].ancho / 2) if suya else dentro.x + dentro.ancho / 2
+                guarda = max(SIMBOLO["internet"][0], 2 * HUECO_NUBE) / 2
+                izquierda, derecha = caja.x + guarda, caja.x + caja.ancho - guarda
+                x = min(max(centro, izquierda), derecha) if derecha >= izquierda else centro
+                # Posición provisional: la definitiva la fija el reparto de los que comparten
+                # techo, que sólo puede hacerse cuando se conocen todos.
+                asomados.setdefault(id(caja), []).append(
+                    (rol, caja, nube, max(SIMBOLO[por_nodo[rol]["type"]])))
+                casa_de[rol].dentro[rol] = (x, caja.y)
+                continue
+            elif _contiene(una, otra) or _contiene(otra, una):
+                # Una dentro de otra: el router se apoya en el costado de la de dentro que
+                # mira al pasillo de la casa. En el techo chocaría con su cabecera, y ahí
+                # arriba está el switch de núcleo.
+                dentro = otra if _contiene(una, otra) else una
+                lado = casa.corredor
+                x = (dentro.x + dentro.ancho) if lado == "derecha" else dentro.x
+                y = dentro.y + dentro.alto / 2
+                repartible = False
             else:
-                comun = (max(una.y, otra.y), min(una.y + una.alto, otra.y + otra.alto))
-                y = reparto(comun[0], comun[1], hermanos.index(rol))
-        casa_de[rol].dentro[rol] = (x, y)
-    for borde in asomados.values():
-        _repartir_asomados(borde, casa_de)
+                x, y = _entre(una, otra)
+                repartible = True
+            hermanos = por_frontera[tuple(sorted((id(una), id(otra))))]
+            # Sólo se reparten los que se colocaron en mitad del aire entre dos áreas: los
+            # que se apoyan en una frontera ya saben dónde van —cada sede tiene la suya— y
+            # repartirlos los amontonaría en el centro del dibujo.
+            if repartible and len(hermanos) > 1:
+                # El orden es el de la red que hay debajo de cada uno: izquierda y derecha
+                # salen donde uno espera encontrarlas.
+                hermanos = sorted(hermanos, key=lambda r: _centro_de_lo_suyo(r, patas, por_red))
+                # El símbolo más ancho manda: dos centros más cerca que eso se tapan, y el
+                # plano deja de enseñar un equipo por símbolo (§2.10).
+                minimo = max(max(SIMBOLO[por_nodo[r]["type"]]) for r in hermanos) + 2
+
+                def reparto(inicio: float, fin: float, indice: int) -> float:
+                    """Separa los hermanos a lo largo de un tramo, sin que se tapen.
+
+                    Si el tramo común de las dos áreas no da para un diámetro por equipo, se
+                    usa el mínimo imprescindible y el reparto se centra en ese tramo: los
+                    símbolos pueden sobresalir del borde compartido, pero se ven todos. Un
+                    símbolo tapado es peor que uno apoyado un poco más allá de la frontera.
+                    """
+                    paso = (fin - inicio) / (len(hermanos) + 1)
+                    if paso < minimo:
+                        centro = (inicio + fin) / 2
+                        return centro + minimo * (indice - (len(hermanos) - 1) / 2)
+                    return inicio + paso * (indice + 1)
+
+                comun = (max(una.x, otra.x), min(una.x + una.ancho, otra.x + otra.ancho))
+                if comun[1] > comun[0]:
+                    x = reparto(comun[0], comun[1], hermanos.index(rol))
+                else:
+                    comun = (max(una.y, otra.y), min(una.y + una.alto, otra.y + otra.alto))
+                    y = reparto(comun[0], comun[1], hermanos.index(rol))
+            casa_de[rol].dentro[rol] = (x, y)
+        for borde in asomados.values():
+            _repartir_asomados(borde, casa_de)
+        # Los que sólo tienen salidas no viven en ningún área, y su enlace necesita un sitio
+        # del que salir: se ponen justo por debajo del techo del dibujo, repartidos a lo
+        # ancho. Dentro y no a caballo —como los routers de borde—: por arriba no hay caja
+        # que los recoja, y su mitad de arriba caía en el lienzo negativo (y sobre la nube
+        # del tránsito, si la hay), así que el mapa los cortaba por la mitad.
+        for indice, rol in enumerate(huerfanos):
+            hueco = raiz.ancho / (len(huerfanos) + 1)
+            alto = SIMBOLO[por_nodo[rol]["type"]][1]
+            raiz.dentro[rol] = (raiz.x + hueco * (indice + 1), raiz.y + alto / 2 + 4)
+
+    asentar_cruces()
 
     def punto_de(rol: str) -> tuple[float, float]:
         for region in regiones:
@@ -1104,29 +1140,41 @@ def _plano_anidado(lab: dict) -> str:
     # y por eso entre las dos sedes no hay una línea, hay dos patas a Internet.
     tipos = {n["role"]: n["type"] for n in lab["nodes"]}
     cables: list[tuple[str, int, str, int]] = []
-    nubes: dict[str, list[tuple[str, int]]] = {}
     for link in lab.get("links") or []:
         a, z = link["a"], link["z"]
         redes = por_nodo[a["node"]].get("networks") or []
         red = por_red.get(redes[a["port"] - 1]) if a["port"] <= len(redes) else None
         if red is not None and red.nube and not _equipos_de(red):
-            # No es un cable: la pata a la nube la dibuja la vuelta de abajo.
+            # No es un cable: la nube sin equipos no tiene a qué atar la línea.
             continue
         cables.append((a["node"], a["port"], z["node"], z["port"]))
 
-    # Cada router se asoma a la nube por su cuenta, y la nube no tiene equipos dentro.
-    # Se recorre cada interfaz —no cada cable—: una salida a la red pública no lleva
-    # cable declarado (tiene una sola punta, ADR 0018) y sólo aparece en las interfaces
-    # del router que sale por ella. Sin esta vuelta la nube de la salida quedaría
-    # suelta, sin decir qué sede sale por dónde.
-    for nodo in lab["nodes"]:
-        for puerto, nombre in enumerate(nodo.get("networks") or [], start=1):
-            red = por_red.get(nombre)
-            if red is None or not red.nube or _equipos_de(red):
-                continue
-            asomos = nubes.setdefault(nombre, [])
-            if (nodo["role"], puerto) not in asomos:
-                asomos.append((nodo["role"], puerto))
+    # --- las salidas a internet -----------------------------------------------
+    # Una salida (`exit: true`) no es un área del plano: es la frontera por la que su
+    # sede se asoma al exterior, y se dibuja como la pata rótulada de su router de
+    # borde hasta la nube del tránsito del proveedor. El rótulo —el nombre de la
+    # salida y su tramo— es mucho más ancho que el símbolo de su router, y el de tres
+    # sedes hermanas apiladas se escribía encima de los otros dos: se reparten en
+    # filas, y la banda que piden se reserva antes de medir, que es lo único que una
+    # fila necesita para saber dónde va a caer.
+    enlaces_de_salida = _salidas_a_internet(lab, raiz, nube_del_exterior, punto_de,
+                                            tipos, salidas_a_internet)
+    filas_de_salida = _filas_de_los_rotulos(enlaces_de_salida)
+    if len(filas_de_salida) > 1:
+        raiz.banda_salidas = ALTO_SALIDA + (len(filas_de_salida) - 1) * ALTO_FILA
+        # La banda es aire vertical —no cambia ningún ancho—, así que volver a medir y a
+        # repartir deja a los routers en la misma vertical y el reparto de filas sigue
+        # valiendo; lo que se mueve es el techo de la compañía, que baja lo justo para que
+        # las filas de rótulos quepan entre la nube y el primer router. Y con el techo
+        # bajan los routers de borde: los enlaces se vuelven a asentar sobre ellos o sus
+        # patas arrancarían en el aire, donde estaban antes de bajar.
+        _medir(raiz)
+        _repartir(raiz, 0.0, _aire_del_exterior(nube_del_exterior, raiz.banda_salidas))
+        asentar_cruces()
+        _asentar_salidas(enlaces_de_salida, punto_de, tipos)
+    for fila, rotulos in enumerate(filas_de_salida):
+        for enlace in rotulos:
+            enlace["fila"] = fila
 
     piezas: list[str] = []
     for region in regiones:
@@ -1447,14 +1495,32 @@ def _plano_anidado(lab: dict) -> str:
             f"{cable_entre(rol_a, puerto_a, rol_z, puerto_z)}</g>"
         )
 
-    # La nube no tiene equipos: cada router se asoma a ella con su pata y su puerto.
-    nubes_de_verdad = [r for r in regiones if r.nube]
-    for nombre, asomos in nubes.items():
-        nube = por_red[nombre]
-        otras = tuple(r for r in nubes_de_verdad if r is not nube)
-        for i, (rol, puerto) in enumerate(asomos):
-            piezas.append(_pata_a_nube(punto_de(rol), nube, SIMBOLO[tipos[rol]], puerto, i,
-                                       otras))
+    # Cada salida a internet es la pata rótulada de su router de borde hasta la nube del
+    # exterior. El router la declara en sus interfaces y NO lleva cable (ADR 0018): sin
+    # esta vuelta no habría dónde dibujarla, y el plano dejaría de decir por dónde sale
+    # cada sede. La única nube del plano es el tránsito del proveedor.
+    ocupado_por_salidas: list[tuple[float, float, float, float]] = []
+    for enlace in enlaces_de_salida:
+        dibujo, ocupada = _enlace_de_salida(enlace, nube_del_exterior, raiz,
+                                           raiz.banda_salidas)
+        piezas.append(dibujo)
+        ocupado_por_salidas.append(ocupada)
+
+    # Una nube sin equipos nuestros no tiene a qué atar la línea: se entra por su base.
+    # Es el caso de un tránsito declarado entre dos sedes —el proveedor no está dentro,
+    # pero las dos se ven por ahí—: sin esta pata el tránsito quedaba suelto y el plano
+    # dejaba de decir que esas dos sedes se hablan.
+    for nodo in lab["nodes"]:
+        for puerto, nombre in enumerate(nodo.get("networks") or [], start=1):
+            nube = por_red.get(nombre)
+            if nube is None or not nube.nube or _equipos_de(nube):
+                continue
+            if nodo["role"] in nube.dentro:
+                continue
+            piezas.append(_pata_a_la_nube(punto_de(nodo["role"]), nube,
+                                          SIMBOLO[tipos[nodo["role"]]], puerto,
+                                          tuple(r for r in regiones
+                                                if r.nube and r is not nube)))
 
     # Una red sin equipos nuestros se alcanza con una pata hasta su borde: dentro no
     # hay a qué atar la línea.
@@ -1471,12 +1537,14 @@ def _plano_anidado(lab: dict) -> str:
 
     textos: list[str] = []
     puntos: list[tuple[float, float]] = [(0.0, 0.0), (raiz.ancho, raiz.alto)]
-    # El lienzo cuenta también las cajas: una salida anclada a la vertical de su sede
-    # puede caer fuera de la raíz —con su nube y su rótulo—, y sin contarla el SVG la
-    # recortaría por el borde. La raíz sola no basta: la nube desplazada vive fuera de ella.
+    # El lienzo cuenta también las cajas: el rótulo de una salida a internet se escribe
+    # bajo la nube —y con dos filas baja hasta el techo de la compañía—, y sin contarlo
+    # el SVG lo recortaría por el borde. La raíz sola no basta.
     for region in regiones:
         puntos += [(region.x, region.y),
                    (region.x + region.ancho, region.y + region.alto)]
+    for x0, y0, x1, y1 in ocupado_por_salidas:
+        puntos += [(x0, y0), (x1, y1)]
     for region in regiones:
         for rol, (cx, cy) in region.dentro.items():
             piezas.append(_simbolo(tipos[rol], cx, cy, rol=rol))
@@ -1620,57 +1688,273 @@ def _puerto(x: float, y: float, numero: int, arriba: bool = True) -> str:
             f'font-size="9" fill="{TENUE}">p{numero}</text>')
 
 
-def _pata_a_nube(inicio: tuple[float, float], region: Region,
-                 tam: tuple[float, float], puerto: int, sitio: int = 0,
-                 otras: tuple[Region, ...] = ()) -> str:
-    """La pata del router a la nube, por el pasillo y entrando por su base.
+def _pata_a_la_nube(inicio: tuple[float, float], nube: Region,
+                    tam: tuple[float, float], puerto: int,
+                    otras: tuple[Region, ...] = ()) -> str:
+    """La pata de un equipo a una nube que no tiene equipos nuestros dentro.
 
-    La nube es pequeña y está centrada, así que los dos routers no caen debajo de
-    ella: si la pata subiera en vertical, acabaría en el aire y el plano diría que la
-    sede no tiene salida. Sube, corre por el pasillo que queda bajo la nube y entra
-    por su base, cada sede por su lado.
+    Una nube sin equipos —el tránsito del proveedor declarado entre dos sedes, sin nada
+    dentro— no tiene a qué atar un cable, pero sí una base por la que entrar: sin esta
+    pata el tránsito se quedaba suelto y el plano dejaba de decir que esas dos sedes se
+    ven. Entra por la base VISIBLE de la nube —el tramo de su contorno, no el borde de
+    su caja—, por el lado del equipo, y su puerto va en el tramo horizontal: pegado al
+    equipo, el número caía bajo su propio nombre y sus direcciones.
 
-    Cuando hay varias nubes apiladas —el tránsito del proveedor y la salida de cada
-    sede—, subir en vertical desde la sede cruzaría por dentro de las que quedan en
-    medio, y el plano diría que una sede sale por la nube de la otra. En ese caso se
-    sale por el costado de la pila —por fuera del ancho de todas las nubes— y se sube
-    por ese pasillo hasta la base de la propia.
+    Si entre el equipo y esa base hay otra nube, sube por fuera de ella: en vertical
+    atravesaría la de en medio y el plano diría que ese equipo se asoma a una red que
+    no es la suya.
     """
     cx, cy = inicio
     arranque = cy - tam[1] / 2 - 2
-    base = region.y + region.alto - 8
-    centro = region.x + region.ancho / 2
-    destino = centro - 34 if sitio % 2 == 0 else centro + 34
-    vertical = ((destino, base), (destino, arranque))
-    if any(_cruza(vertical, (r.x, r.y, r.x + r.ancho, r.y + r.alto)) for r in otras):
-        x0 = min(r.x for r in otras)
-        x1 = max(r.x + r.ancho for r in otras)
-        izquierda = cx <= centro
-        destino = x0 - 18 if izquierda else x1 + 18
-        # Se sube por fuera de la pila y se entra por el borde de la propia nube, a la
-        # altura de su base: el pasillo es ancho, pero la nube no llega hasta él.
-        dentro = region.x + 22 if izquierda else region.x + region.ancho - 22
+    izquierda, derecha, base = _base_de_la_nube(nube)
+    destino = min(max(cx, izquierda), derecha)
+    estorbo = [otra for otra in otras
+               if _cruza(((destino, arranque), (destino, base)),
+                         (otra.x, otra.y, otra.x + otra.ancho, otra.y + otra.alto))]
+    if estorbo:
+        # Por el costado de la pila que queda más cerca del equipo, y se corre a la
+        # altura del aire que queda entre la nube de destino y la que estorba: por ahí
+        # no hay ninguna caja, y la pata entra por el bulto de la base que mira a ese lado.
+        x0 = min(otra.x for otra in estorbo) - 18
+        x1 = max(otra.x + otra.ancho for otra in estorbo) + 18
+        carril = x0 if abs(cx - x0) <= abs(x1 - cx) else x1
+        paso = (min(otra.y for otra in estorbo) + base) / 2
+        dentro = izquierda if carril < cx else derecha
         return "".join([
-            _codo([(cx, arranque), (destino, arranque), (destino, base), (dentro, base)]),
-            (f'<text x="{destino + 4:.1f}" y="{arranque - 5:.1f}" font-family="{FUENTE}" '
-             f'font-size="9" fill="{TENUE}">p{puerto}</text>'),
+            _codo([(cx, arranque), (carril, arranque), (carril, paso),
+                   (dentro, paso), (dentro, base)]),
+            _puerto((cx + carril) / 2, arranque - 4, puerto),
         ])
     carril = base + max(10.0, (arranque - base) / 2)
-    # El puerto se escribe en el tramo horizontal, en el aire que queda entre la sede
-    # y la nube: pegado al router, caía justo bajo su propio nombre y sus direcciones.
-    medio = cx + (destino - cx) * 0.5
     return "".join([
         _codo([(cx, arranque), (cx, carril), (destino, carril), (destino, base)]),
-        (f'<text x="{medio:.1f}" y="{carril - 5:.1f}" font-family="{FUENTE}" '
-         f'font-size="9" fill="{TENUE}">p{puerto}</text>'),
+        _puerto(cx + (destino - cx) * 0.5, carril - 2, puerto),
     ])
 
 
-def _codo(puntos: list[tuple[float, float]]) -> str:
-    """Una línea de varios tramos, en ángulo recto."""
+def _entrada_del_exterior(nube: Region | None, raiz: Region) -> tuple[float, float]:
+    """El tramo por el que se entra en el exterior, de izquierda a derecha.
+
+    Con nube del proveedor se entra por su base visible —el tramo de la silueta, no el
+    borde de su caja: por fuera de él la pata acaba en el blanco—; sin ella el exterior
+    no tiene caja —el laboratorio no declara tránsito— y la salida entra por el mismo
+    sitio por el que saldría la raíz, que es el borde del dibujo.
+    """
+    if nube is None:
+        return raiz.x + 30, raiz.x + raiz.ancho - 30
+    izquierda, derecha, _ = _base_de_la_nube(nube)
+    return izquierda, derecha
+
+
+def _base_del_exterior(nube: Region | None, raiz: Region, banda: float) -> float:
+    """La altura por la que una salida entra en el exterior.
+
+    Sin nube, esa altura es la banda que se reserva sobre la raíz —el aire que le queda al
+    exterior cuando no se dibuja—, así que la banda entra en la cuenta: la salida no puede
+    entrar por debajo de su propio rótulo.
+    """
+    if nube is not None:
+        return _base_de_la_nube(nube)[2]
+    return raiz.y - HUECO_NUBE - banda - 8
+
+
+def _aire_del_exterior(nube: Region | None, banda: float) -> float:
+    """Lo que el dibujo deja por encima de su raíz cuando el exterior no tiene nube.
+
+    Sin tránsito declarado no hay caja a la que subir el enlace: la salida entra por el
+    borde del dibujo, y ese borde tiene que caer DENTRO del lienzo. Con la raíz en cero,
+    el enlace y su rótulo quedaban en coordenadas negativas —el SVG los enseñaba porque
+    se traslada al escribir, pero el mapa lee las mismas coordenadas antes de trasladar
+    y los dibujaba fuera de su lienzo—. Se reserva, pues, la banda del exterior; y sólo
+    cuando hay salidas que la pidan: un laboratorio sin exterior no deja aire de más.
+    """
+    if nube is not None or not banda:
+        return 0.0
+    return HUECO_NUBE + banda + 8
+
+
+def _ancho_del_rotulo_de_salida(titulo: str, subred: str) -> float:
+    """Lo que se estima que ocupa de ancho el rótulo de una salida, con holgura.
+
+    Se mide de sobra a propósito: la vista dibuja sus cajas de texto con su propia regla
+    —`mapa.tamano_de_rotulo`, 6.4 por letra— y, si esta midiera menos, dos rótulos que
+    aquí caben en la misma fila se pisarían en el mapa sin que ninguna prueba lo viera.
+    """
+    return max(len(titulo), len(subred)) * LETRA_ROTULO + RELLENO_ROTULO
+
+
+def _tramo_del_rotulo(salida: dict) -> tuple[float, float]:
+    """De dónde a dónde llega a lo ancho el rótulo de una salida."""
+    return salida["medio"] - salida["ancho"] / 2, salida["medio"] + salida["ancho"] / 2
+
+
+def _filas_de_los_rotulos(salidas: list[dict]) -> list[list[dict]]:
+    """Reparte los rótulos de las salidas en filas, para que ninguno pise a otro.
+
+    El rótulo de una salida —su nombre y su tramo— es mucho más ancho que el símbolo de su
+    router, y los routers de borde de tres sedes hermanas apiladas comparten el techo de
+    la compañía con ochenta píxeles entre ellos: a la misma altura, los tres rótulos se
+    escribían uno encima de otro. El primero que cabe en una fila entra en ella y el que
+    no abre una nueva, de izquierda a derecha. Devuelve las filas, de arriba abajo.
+    """
+    filas: list[list[dict]] = []
+    for salida in sorted(salidas, key=lambda s: s["medio"]):
+        izquierda, derecha = _tramo_del_rotulo(salida)
+        for fila in filas:
+            if all(izquierda >= _tramo_del_rotulo(otra)[1]
+                   or _tramo_del_rotulo(otra)[0] >= derecha for otra in fila):
+                fila.append(salida)
+                break
+        else:
+            filas.append([salida])
+    return filas
+
+
+def _repartir_entradas(enlaces: list[dict]) -> None:
+    """Da a cada salida un punto de entrada distinto de los de las demás.
+
+    Dos routers que comparten techo pueden pedir el mismo punto: si los dos caen a un
+    lado del tramo del exterior, el recorte los manda al mismo borde, sus patas se
+    dibujan sobre la misma vertical y sus rótulos comparten carril —se leen como una
+    salida repetida—. Se separan en el orden en que entran y sin salirse del tramo; si
+    no caben separadas, se reparten a lo ancho de él.
+    """
+    if len(enlaces) < 2:
+        return
+    izquierda, derecha = enlaces[0]["izquierda"], enlaces[0]["derecha"]
+    orden = sorted(range(len(enlaces)), key=lambda i: enlaces[i]["destino"])
+    xs = [enlaces[i]["destino"] for i in orden]
+    paso = min(SEPARACION_ENTRADAS, (derecha - izquierda) / (len(enlaces) + 1))
+    for i in range(1, len(xs)):
+        xs[i] = max(xs[i], xs[i - 1] + paso)
+    if xs[-1] > derecha + 1e-9:
+        hueco = (derecha - izquierda) / (len(enlaces) + 1)
+        xs = [izquierda + hueco * (k + 1) for k in range(len(enlaces))]
+    for i, x in zip(orden, xs):
+        enlaces[i]["destino"] = x
+
+
+def _asentar_salidas(enlaces: list[dict], punto_de: Callable[[str], tuple[float, float]],
+                     tipos: dict[str, str]) -> None:
+    """Recoloca los enlaces sobre sus routers y reparte sus puntos de entrada.
+
+    Se llama dos veces: la segunda, cuando la banda de los rótulos ha crecido y los
+    routers de borde han bajado con el techo de su empresa. Un enlace que se quedara con
+    el arranque de la primera colocación flotaba —su pata empezaba decenas de píxeles por
+    encima del símbolo del que sale—, que es justo lo que la pata no puede hacer.
+    """
+    for enlace in enlaces:
+        cx, cy = punto_de(enlace["rol"])
+        enlace["cx"] = cx
+        enlace["arranque"] = cy - SIMBOLO[tipos[enlace["rol"]]][1] / 2 - 2
+        enlace["destino"] = min(max(cx, enlace["izquierda"]), enlace["derecha"])
+    _repartir_entradas(enlaces)
+    for enlace in enlaces:
+        ancho = SIMBOLO[tipos[enlace["rol"]]][0]
+        # El enlace sale del equipo por su costado, no por su centro: por el centro baja
+        # el cable de tránsito hasta el propio router, y dos líneas sobre la misma
+        # vertical se leen como una sola. Se aparta hacia el lado por el que va a entrar.
+        enlace["salida_x"] = enlace["cx"] + (ancho / 2 + 6) * (
+            1 if enlace["destino"] >= enlace["cx"] else -1)
+        # El rótulo cuelga del carril, centrado en él: el nombre de la salida en cuerpo
+        # de cabecera y su tramo debajo, como el rótulo de un área.
+        enlace["medio"] = (enlace["cx"] + enlace["destino"]) / 2
+
+
+def _salidas_a_internet(lab: dict, raiz: Region, nube: Region | None,
+                        punto_de: Callable[[str], tuple[float, float]],
+                        tipos: dict[str, str], salidas: dict[str, dict]) -> list[dict]:
+    """Los enlaces de las salidas a internet: de qué equipo sale cada una y por dónde entra.
+
+    Una salida (`exit: true`) no es un área del plano —dentro de ella no hay nada que
+    numerar—: es la frontera por la que su sede se asoma al exterior, y su enlace se dibuja
+    desde el equipo que la declara. Aquí se decide lo que no depende de la altura —por
+    dónde sale del equipo, por dónde entra en la nube y cuánto ocupa su rótulo—, que es
+    justo lo que hace falta para saber en cuántas filas caben sus rótulos antes de
+    reservarles la banda que piden.
+    """
+    izquierda, derecha = _entrada_del_exterior(nube, raiz)
+    enlaces = []
+    for nodo in lab["nodes"]:
+        for puerto, nombre in enumerate(nodo.get("networks") or [], start=1):
+            salida = salidas.get(nombre)
+            if salida is None:
+                continue
+            titulo = salida.get("title") or salida["name"]
+            subred = _bloque(salida["address"])
+            enlaces.append({
+                "rol": nodo["role"], "puerto": puerto, "titulo": titulo, "subred": subred,
+                "izquierda": izquierda, "derecha": derecha,
+                "ancho": _ancho_del_rotulo_de_salida(titulo, subred),
+            })
+    _asentar_salidas(enlaces, punto_de, tipos)
+    return enlaces
+
+
+def _enlace_de_salida(enlace: dict, nube: Region | None, raiz: Region,
+                      banda: float) -> tuple[str, tuple]:
+    """El enlace de una salida: la pata discontinua, su rótulo y la caja que ocupa.
+
+    Una salida (`exit: true`) no es un área del plano —dentro de ella no hay nada que
+    numerar—: es la frontera por la que su sede se asoma al exterior. Se dibuja como una
+    pata DISCONTINUA que sube del router de borde al exterior, con su puerto pegado al
+    router y su rótulo colgado del carril. Así se lee que ESA sede sale por ahí sin dibujar
+    una nube por sede: tres nubes se leerían como tres internets, y la única nube del plano
+    es el tránsito del proveedor, que lleva sus equipos dentro.
+
+    La caja del rótulo viaja en los `data-*` del grupo —como la de cada área— para que el
+    mapa de la vista escriba el nombre y el tramo de la salida donde el plano los dibuja.
+    Y se devuelve además la caja que ocupa el enlace entero —el rótulo y la pata—, que es
+    lo que el lienzo tiene que contar para no recortar el dibujo.
+    """
+    titulo, subred, medio = enlace["titulo"], enlace["subred"], enlace["medio"]
+    base = _base_del_exterior(nube, raiz, banda)
+    carril = base + min(ALTO_SALIDA - 22, max(12.0, (enlace["arranque"] - base) / 2))
+    # El rótulo baja una fila por cada rótulo de al lado que no le dejaba sitio: dos
+    # salidas cuyos equipos comparten techo caen a la misma altura y a la misma distancia.
+    y = carril + 4 + enlace["fila"] * ALTO_FILA
+    # El rótulo no se sale del dibujo por el costado: si su carril cae tan a la izquierda
+    # o tan a la derecha que la caja asomaría, se arrima al borde. El SVG lo salvaría con
+    # su margen —se dibuja trasladado—, pero el mapa lee estas mismas coordenadas sin
+    # trasladar y dibujaba el rótulo recortado.
+    hueco = max(0.0, raiz.ancho - enlace["ancho"])
+    izquierda = min(max(medio - enlace["ancho"] / 2, raiz.x), raiz.x + hueco)
+    centro = izquierda + enlace["ancho"] / 2
+    caja = (izquierda, y, enlace["ancho"], ALTO_ROTULO)
+    pata = [(enlace["cx"], enlace["arranque"]), (enlace["salida_x"], enlace["arranque"]),
+            (enlace["salida_x"], carril), (enlace["destino"], carril),
+            (enlace["destino"], base)]
+    dibujo = "".join([
+        (f'<g class="salida" data-salida="{_esc(titulo)}" data-bloque="{_esc(subred)}" '
+         f'data-x="{caja[0]:.1f}" data-y="{caja[1]:.1f}" data-ancho="{caja[2]:.1f}" '
+         f'data-alto="{caja[3]:.1f}">'),
+        _codo(pata, discontinua=True),
+        # El puerto es de quien sale: va sobre el tramo vertical propio, por encima del
+        # carril, para no caer bajo el rótulo de su propia salida.
+        _puerto(enlace["salida_x"], carril - 4, enlace["puerto"]),
+        (f'<text x="{centro:.1f}" y="{y + 11:.1f}" text-anchor="middle" '
+         f'font-family="{FUENTE}" font-size="12.5" font-weight="650" fill="{EQUIPO_TRAZO}" '
+         f'paint-order="stroke" stroke="#ffffff" stroke-width="3.2">{_esc(titulo)}</text>'),
+        (f'<text x="{centro:.1f}" y="{y + 25:.1f}" text-anchor="middle" '
+         f'font-family="{FUENTE}" font-size="10.5" fill="{TENUE}" '
+         f'paint-order="stroke" stroke="#ffffff" stroke-width="3">{_esc(subred)}</text>'),
+        "</g>",
+    ])
+    xs = [caja[0], caja[0] + caja[2]] + [p[0] for p in pata]
+    ys = [caja[1], caja[1] + caja[3]] + [p[1] for p in pata]
+    return dibujo, (min(xs), min(ys), max(xs), max(ys))
+
+
+def _codo(puntos: list[tuple[float, float]], discontinua: bool = False) -> str:
+    """Una línea de varios tramos, en ángulo recto.
+
+    `discontinua` marca lo que no es un cable del laboratorio —la salida a internet—:
+    con el trazo partido se distingue de un vistazo de los cables que sí lo son.
+    """
     trazo = " ".join(f"{x:.1f},{y:.1f}" for x, y in puntos)
+    guion = ' stroke-dasharray="5 4"' if discontinua else ''
     return (f'<polyline points="{trazo}" fill="none" stroke="{LINEA}" '
-            f'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>')
+            f'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"{guion}/>')
 
 
 def _cruza(tramo: tuple[tuple[float, float], tuple[float, float]],
@@ -2171,21 +2455,17 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
 
 # La nube se dibuja con la silueta de siempre —bultos redondos—, escalada al área que
 # le toca: una caja redondeada diría «segmento del cliente», y la red del proveedor no
-# lo es. El camino está normalizado a 100x60 y se estira con una transformación.
-_NUBE = ("M24,58 C10,58 2,50 2,41 C2,33 9,26 17,26 C16,13 26,5 38,6 "
-         "C47,6 54,11 57,18 C61,10 70,7 77,10 C86,13 90,21 88,27 "
-         "C96,28 100,34 100,40 C100,50 92,58 80,58 Z")
-
-
+# lo es. El camino está normalizado a `_NUBE_ANCHO` x `_NUBE_ALTO` y se estira con una
+# transformación; su base visible la mide `_base_de_la_nube`, con las mismas cifras.
 def _silueta_nube(caja: Caja) -> str:
     """La caja del área, dibujada como una nube.
 
     Se escala lo mismo en los dos ejes y se centra: estirar sólo un eje convierte la
     nube en una mancha alargada, y el dibujo deja de decir «esto es Internet».
     """
-    factor = min(caja.ancho / 100, caja.alto / 60)
-    dx = caja.x + (caja.ancho - 100 * factor) / 2
-    dy = caja.y + (caja.alto - 60 * factor) / 2
+    factor = min(caja.ancho / _NUBE_ANCHO, caja.alto / _NUBE_ALTO)
+    dx = caja.x + (caja.ancho - _NUBE_ANCHO * factor) / 2
+    dy = caja.y + (caja.alto - _NUBE_ALTO * factor) / 2
     escala = f"translate({dx:.1f},{dy:.1f}) scale({factor:.4f})"
     return (f'<path d="{_NUBE}" transform="{escala}" fill="{RED_RELLENO}" '
             f'fill-opacity="0.07" stroke="{RED_TRAZO}" stroke-width="{1.2 / factor:.2f}"/>')

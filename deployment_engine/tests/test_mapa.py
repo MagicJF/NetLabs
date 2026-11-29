@@ -409,7 +409,13 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 por_area.append((rect, area["titulo"]))
 
     def test_el_rotulo_cae_dentro_del_area_que_rotula(self):
-        """El rótulo de un área cae siempre dentro de su área: nunca en la de al lado."""
+        """El rótulo de un área cae siempre dentro de su área: nunca en la de al lado.
+
+        El de una salida a internet —que no es un área— cae dentro de la banda que el
+        plano le declara bajo la nube, y se comprueba con la misma medida: si el mapa
+        escribe el nombre de la salida fuera de su banda, acaba encima de la compañía o
+        de la propia nube.
+        """
         for nombre in todos_los_laboratorios():
             lab = laboratorio(nombre)
             svg = plano.plano(lab, "topologia")
@@ -418,7 +424,8 @@ class ElMapaDelLaboratorio(unittest.TestCase):
             contenido = mapa.contenido(lab, svg, objetos)
             etiquetas = [e for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
             esperadas = [(area, texto) for area in areas for texto in mapa.rotulos_de(area)[0]]
-            self.assertEqual(len(etiquetas), len(esperadas), nombre)
+            salidas = contenido["salidas"]
+            self.assertEqual(len(etiquetas), len(esperadas) + 2 * len(salidas), nombre)
             for caja, (area, texto) in zip(etiquetas, esperadas):
                 self.assertEqual(json.loads(mapa.texto_de(caja))["text"], texto, nombre)
                 ancho, alto = mapa.tamano_de_rotulo(texto)
@@ -426,6 +433,131 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 self.assertLessEqual(caja["posX"] + ancho, area["x"] + area["ancho"], nombre)
                 self.assertGreaterEqual(caja["posY"], area["y"], nombre)
                 self.assertLessEqual(caja["posY"] + alto, area["y"] + area["alto"], nombre)
+            # Los rótulos de las salidas van después de los de las áreas, en el mismo
+            # orden en que el plano los declara. La vista redondea la posición —un
+            # decimal no lo lee—, así que se admite el píxel que puede bailar la caja.
+            for i, salida in enumerate(salidas):
+                for caja, texto in zip(etiquetas[len(esperadas) + 2 * i:],
+                                       (salida["titulo"], salida["bloque"])):
+                    self.assertEqual(json.loads(mapa.texto_de(caja))["text"], texto, nombre)
+                    ancho, alto = mapa.tamano_de_rotulo(texto)
+                    self.assertGreaterEqual(caja["posX"] + 1, salida["x"], nombre)
+                    self.assertLessEqual(caja["posX"] + ancho, salida["x"] + salida["ancho"] + 1,
+                                         nombre)
+                    self.assertGreaterEqual(caja["posY"] + 1, salida["y"], nombre)
+                    self.assertLessEqual(caja["posY"] + alto, salida["y"] + salida["alto"] + 1,
+                                         nombre)
+
+    def test_dos_rotulos_de_salida_no_se_escriben_uno_sobre_otro(self):
+        """Con tres sedes hermanas apiladas, los tres rótulos de salida caen al mismo sitio.
+
+        Los tres routers de borde comparten el techo de la compañía con ochenta píxeles
+        entre ellos, y el rótulo de una salida —su nombre y su tramo— mide más de
+        doscientos: a la misma altura se escribían uno encima de otro. El plano los
+        reparte en filas y el mapa los escribe donde el plano los dibuja; lo que se
+        comprueba es que las cajas del mapa no se pisen. Ningún laboratorio del
+        repositorio apila tres sedes hermanas, así que el caso se inventa aquí.
+        """
+        lab = {
+            "lab": "tres_sedes_con_salida",
+            "address_spaces": ["10.0.0.0/8"],
+            "networks": [
+                {"name": "transito", "address": "203.0.113.0/24", "title": "Transito",
+                 "shape": "cloud"},
+                {"name": "ny_salida", "address": "172.30.10.0/24", "title": "Salida NY",
+                 "exit": True},
+                {"name": "tk_salida", "address": "172.30.20.0/24", "title": "Salida TK",
+                 "exit": True},
+                {"name": "bs_salida", "address": "172.30.30.0/24", "title": "Salida BS",
+                 "exit": True},
+                {"name": "ny", "address": "10.20.0.0/16", "title": "Nueva York"},
+                {"name": "tk", "address": "10.40.0.0/16", "title": "Tokio"},
+                {"name": "bs", "address": "10.60.0.0/16", "title": "Buenos Aires"},
+            ],
+            "nodes": [
+                {"role": "swc3", "type": "switch", "networks": ["transito"] * 3},
+                {"role": "rte1", "type": "router",
+                 "networks": ["transito", "ny", "ny_salida"]},
+                {"role": "rte2", "type": "router",
+                 "networks": ["transito", "tk", "tk_salida"]},
+                {"role": "rte3", "type": "router",
+                 "networks": ["transito", "bs", "bs_salida"]},
+                {"role": "pst1", "type": "workstation", "networks": ["ny"]},
+                {"role": "pst2", "type": "workstation", "networks": ["tk"]},
+                {"role": "pst3", "type": "workstation", "networks": ["bs"]},
+            ],
+            "links": [
+                {"a": {"node": "swc3", "port": 1}, "z": {"node": "rte1", "port": 1}},
+                {"a": {"node": "swc3", "port": 2}, "z": {"node": "rte2", "port": 1}},
+                {"a": {"node": "swc3", "port": 3}, "z": {"node": "rte3", "port": 1}},
+                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
+                {"a": {"node": "rte2", "port": 2}, "z": {"node": "pst2", "port": 1}},
+                {"a": {"node": "rte3", "port": 2}, "z": {"node": "pst3", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        contenido = mapa.contenido(lab, svg, con_vista(lab))
+        salidas = contenido["salidas"]
+        self.assertEqual(len(salidas), 3, "faltan salidas en el mapa")
+        # Las cajas que dibujará la vista, no las que el plano declara: lo que se
+        # comprueba es que dos rótulos de salida no acaben escritos en el mismo sitio.
+        areas = mapa.disposicion(svg)["areas"]
+        primeras = sum(len(mapa.rotulos_de(area)[0]) for area in areas)
+        cajas = []
+        for caja in [e for e in contenido["elements"]
+                     if e["type"] == mapa.ELEMENTO_TEXTO][primeras:]:
+            texto = json.loads(mapa.texto_de(caja))["text"]
+            ancho, alto = mapa.tamano_de_rotulo(texto)
+            cajas.append((texto, (caja["posX"], caja["posY"], ancho, alto)))
+        self.assertEqual(len(cajas), 2 * len(salidas), "faltan rótulos de salida")
+        for indice, (texto, rect) in enumerate(cajas):
+            for otro_texto, otro_rect in cajas[indice + 1:]:
+                self.assertFalse(mapa.solapan(rect, otro_rect),
+                                 f"«{texto}» se escribe sobre «{otro_texto}»")
+
+    def test_el_rotulo_de_una_salida_sin_transito_cae_dentro_del_lienzo(self):
+        """El rótulo de una salida sin tránsito se escribe dentro del mapa, no fuera.
+
+        Sin nube declarada, el plano sube el enlace de la salida hasta el borde del dibujo
+        y el mapa lee las coordenadas del plano sin aplicarle la traslación con la que se
+        escribe el SVG: con el rótulo por encima de la raíz, su `y` era negativa y la vista
+        lo dibujaba fuera del lienzo. Se demuestra que toda caja de texto del mapa cabe en
+        el lienzo por los cuatro lados, que es lo que la vista no puede corregir sola.
+        """
+        lab = {
+            "lab": "una_sede_y_su_salida",
+            "address_spaces": ["10.0.0.0/8"],
+            "networks": [
+                {"name": "sede", "address": "10.1.0.0/16", "title": "Sede"},
+                {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
+                 "exit": True},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["sede", "salida"]},
+                {"role": "pst1", "type": "workstation", "networks": ["sede"]},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        self.assertEqual(len(mapa.disposicion(svg)["salidas"]), 1,
+                         "el mapa no ve la salida del plano")
+        contenido = mapa.contenido(lab, svg, con_vista_toda(lab))
+        cajas = [e for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
+        textos = [json.loads(mapa.texto_de(caja))["text"] for caja in cajas]
+        self.assertIn("Salida", textos, "el mapa no escribe el nombre de la salida")
+        self.assertIn("172.30.10.0 - 172.30.10.255 (/24)", textos,
+                      "el mapa no escribe el tramo de la salida")
+        for caja, texto in zip(cajas, textos):
+            ancho, alto = mapa.tamano_de_rotulo(texto)
+            with self.subTest(texto=texto):
+                self.assertGreaterEqual(caja["posX"], 0, f"«{texto}» se sale por la izquierda")
+                self.assertGreaterEqual(caja["posY"], 0, f"«{texto}» se sale por arriba")
+                self.assertLessEqual(caja["posX"] + ancho, contenido["width"],
+                                     f"«{texto}» se sale por la derecha")
+                self.assertLessEqual(caja["posY"] + alto, contenido["height"],
+                                     f"«{texto}» se sale por abajo")
 
     def test_el_rotulo_de_cada_area_va_en_su_esquina(self):
         """La cabecera de un área se lee arriba a la izquierda, como la de la primera.
@@ -455,28 +587,27 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                                      f"{nombre}: «{area['titulo']}» se fue al otro lado")
                 i += len(mapa.rotulos_de(area)[0])
 
-    def test_solo_la_nube_de_salida_lleva_la_leyenda_y_las_demas_su_bloque(self):
-        """La nube que es salida no lleva bloque: lleva lo que es.
+    def test_la_unica_nube_es_el_exterior_y_lleva_su_bloque(self):
+        """La nube que se dibuja es el exterior, y se identifica con su bloque.
 
-        «Internet (/24)» con su rango se leía como un segmento más de la casa, y una
-        salida es justo lo contrario: la salida a la red pública. Pero `shape: cloud` ya
-        no significa que la red dé acceso a internet —el tránsito del proveedor también
-        es una nube y no lo es—, así que sólo la red marcada con `exit: true` se anuncia
-        como la salida. Las demás nubes conservan su bloque, que sí las identifica.
+        La nube del proveedor llevaba un lema —«salida a la red pública»— cuando la salida
+        a internet era una nube más de la vista (ADR 0015). Desde el ADR 0022 una salida no
+        es un área: es el enlace rótulado de su router de borde hasta la nube, así que la
+        única nube que se dibuja es el tránsito del proveedor —con sus equipos dentro— y
+        ésa sí conserva su bloque, que es su tramo y la identifica. Ninguna salida aparece
+        como área, y ninguna área lleva ya leyenda.
         """
         for nombre in todos_los_laboratorios():
             redes = laboratorio(nombre)["networks"]
             titulos_de_salida = {n["title"] for n in redes if n.get("exit")}
-            for area in [a for a in mapa.disposicion(plano.plano(laboratorio(nombre), "topologia"))["areas"]
-                         if a["nube"]]:
-                if area["titulo"] in titulos_de_salida:
-                    self.assertEqual(area["subred"], "", f"{nombre}: {area['titulo']}")
-                    self.assertEqual(area["lema"], "salida a la red pública", f"{nombre}")
-                    self.assertEqual(mapa.rotulos_de(area)[0],
-                                     [area["titulo"], area["lema"]], f"{nombre}")
-                else:
-                    self.assertNotEqual(area["subred"], "", f"{nombre}: {area['titulo']}")
-                    self.assertEqual(area["lema"], "", f"{nombre}: {area['titulo']}")
+            areas = mapa.disposicion(plano.plano(laboratorio(nombre), "topologia"))["areas"]
+            for area in [a for a in areas if a["nube"]]:
+                with self.subTest(laboratorio=nombre, area=area["titulo"]):
+                    self.assertNotIn(area["titulo"], titulos_de_salida,
+                                     f"{nombre}: una salida a internet no es un área")
+                    self.assertNotEqual(area["subred"], "",
+                                        f"{nombre}: «{area['titulo']}» sin bloque")
+                    self.assertEqual(area["lema"], "", f"{nombre}: «{area['titulo']}»")
 
     def test_un_rotulo_mas_ancho_que_su_area_se_parte(self):
         """Si el texto no cabe a lo ancho, se parte y el grupo sigue cabiendo entero."""
