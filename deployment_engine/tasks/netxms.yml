@@ -129,6 +129,57 @@
   no_log: true
   when: netxms_plan.ops | length > 0
 
+# --- las subredes que la vista aprende -------------------------------------
+# El motor no crea las subredes: las crea la vista al aprender la dirección de cada
+# equipo (su topología IP). Por eso no nacen con marca en un cuerpo de alta como los
+# equipos, y por eso se marcan aquí, en cuanto aparecen: sin marca, mañana no se puede
+# demostrar que las dejó este laboratorio y el destroy tendría que adivinar. Se marca
+# sólo lo que cae en los espacios que el laboratorio declara —la red de gestión y la
+# salida del sitio quedan fuera— y nunca lo que ya lleva la marca de otro.
+- name: netxms · leer el censo de subredes de la vista
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el censo de subredes"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+
+- name: netxms · las subredes que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_subredes: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+- name: netxms · qué subredes del laboratorio están sin marcar
+  ansible.builtin.set_fact:
+    netxms_subredes_plan: >-
+      {{ netxms_subredes | netlabs_netxms_subredes_ops(
+            lab.address_spaces | default([]), lab.lab, netxms_api) }}
+
+- name: netxms · una subred del espacio del laboratorio lleva la marca de otro
+  ansible.builtin.debug:
+    msg: >-
+      En el espacio de direcciones de {{ lab.lab }} hay subredes que llevan la marca de
+      otro laboratorio: {{ netxms_subredes_plan.ajenas | map(attribute='name') | list
+      | join(', ') }}. No se tocan: si son un resto ajeno, lo decide una persona.
+  when: netxms_subredes_plan.ajenas | length > 0
+
+- name: netxms · marcar las subredes del laboratorio
+  include_tasks: interior_ssh.yml
+  loop: "{{ netxms_subredes_plan.ops }}"
+  loop_control: {loop_var: netxms_subred_plan, label: "{{ netxms_subred_plan.effect }}"}
+  vars:
+    interior_descripcion: "netxms · {{ netxms_subred_plan.effect }}"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: true
+    # El cuerpo sólo lleva el comentario con la marca; el testigo va por la entrada.
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_subred_plan.cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_subred_plan.cmd }}"
+  when: netxms_subredes_plan.ops | length > 0
+
 # Un equipo que ya está con otras credenciales no se puede corregir por el API: se
 # dice, con su nombre y su dirección, para que se pueda hacer a mano. Un silencio aquí
 # sería la mentira que este fichero evita.

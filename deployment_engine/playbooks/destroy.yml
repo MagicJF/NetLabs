@@ -27,6 +27,8 @@
     clave: "{{ env.management.tunnel.key | expanduser }}"
     puerto: "{{ env.management.tunnel.local_ssh_port }}"
   tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
     - include_tasks: ../tasks/world.yml
 
     # El laboratorio de control no es un laboratorio efímero: su invitado es el
@@ -72,7 +74,7 @@
     # Un invitado por pasada, en su propio fichero: parar, esperar a que pare,
     # borrar con purge y esperar a que el borrado termine. El sondeo va dentro de
     # la puerta porque `until` no es válido sobre un `include_tasks` (medido).
-    - name: "destroy · retirar {{ item.name }}"
+    - name: destroy · retirar el invitado
       include_tasks: ../tasks/destroy_guest.yml
       vars:
         guest: "{{ item }}"
@@ -81,7 +83,7 @@
       when: suyos | length > 0
 
     # --- puentes -----------------------------------------------------------
-    - name: "destroy · borrar el puente {{ item.iface }}"
+    - name: destroy · borrar el puente
       include_tasks: ../tasks/pve.yml
       vars:
         pve_method: DELETE
@@ -138,18 +140,27 @@
           - (world.invitados | selectattr('pool', 'equalto', pool) | list | length) == 0
           - (world.bridges | selectattr('comments', 'search', marca) | list | length) == 0
           - pool not in (world.pools | default([]))
-          - (netxms_quedan | default([]) | length) == 0
-          - (netxms_mapa_queda.id | default(0) | int) == 0
+          # En la vista, la cuenta es ancha y viene de `netxms_retirar.yml`: equipos,
+          # subredes y mapa, con su nombre y su número. Si sobrevive cualquier objeto
+          # del laboratorio, esto se para aquí y lo dice.
+          - (netxms_vestigios | default([]) | length) == 0
         fail_msg: >-
           Después de destruir queda algo del laboratorio {{ lab.lab }}:
           invitados {{ world.invitados | selectattr('pool', 'equalto', pool) | map(attribute='name') | list }},
           puentes {{ world.bridges | selectattr('comments', 'search', marca) | map(attribute='iface') | list }},
-          pool {{ pool }} {{ 'presente' if pool in (world.pools | default([])) else 'ausente' }},
-          equipos en la vista {{ netxms_quedan | default([]) | map(attribute='name') | list }}
-          y su mapa {{ 'todavía presente' if (netxms_mapa_queda.id | default(0) | int) != 0 else 'ausente' }}.
+          pool {{ pool }} {{ 'presente' if pool in (world.pools | default([])) else 'ausente' }}
+          {% if netxms_vestigios | default([]) | length > 0 %}
+          y en la vista:
+          {% for vestigio in netxms_vestigios %}
+          - {{ vestigio.tipo }} `{{ vestigio.nombre }}` (id {{ vestigio.id }}): {{ vestigio.motivo }}.
+          {% endfor %}
+          {% else %}
+          y la vista no guarda nada suyo.
+          {% endif %}
+          No se declara limpio un destroy que no lo está.
 
     - name: destroy · limpio
       ansible.builtin.debug:
         msg: >-
           No queda nada de {{ lab.lab }}: ni invitados, ni puentes, ni pool en Proxmox,
-          ni equipos ni mapa en la vista.
+          ni equipos, ni subredes, ni mapa en la vista.
