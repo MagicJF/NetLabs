@@ -173,6 +173,10 @@ class FilterModule:
             "netlabs_arranque_veredicto": lambda dicho, estado, nombre, vmid, que="arrancar":
                 arranque.veredicto(dicho, estado, nombre, vmid, que),
             "netlabs_saneado": lambda texto, secretos=None: fallos.saneado(texto, secretos),
+            # El rescate de un bucle sabe qué elemento falló —operación, estado y
+            # motivo—, no sólo que «alguno falló».
+            "netlabs_resumen_de_fallos": lambda resultado, secretos=None, por_defecto="escritura":
+                fallos.resumen_de_fallos(resultado, secretos, por_defecto),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
             "netlabs_site": lambda world, env: identity.site(world, env),

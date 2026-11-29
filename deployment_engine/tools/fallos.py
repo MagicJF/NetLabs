@@ -13,7 +13,7 @@
 # LÍMITES:     no adivina secretos que no estén en `secrets.yml`; su contrato es el
 #              fichero de secretos del sitio, que es donde el motor los lee. Tampoco
 #              sanea la salida normal de un paso: sólo el mensaje de error que se
-#              re-lanza.
+#              re-lanza o el resumen de un bucle que falló.
 # VER:         deployment_engine/tasks/interior_ssh.yml, tasks/ros.yml;
 #              docs/decisiones/0036-el-arranque-lento-no-aborta-el-apply.md
 
@@ -68,3 +68,35 @@ def saneado(texto, secretos=None) -> str:
         if valor and valor in salida:
             salida = salida.replace(valor, OCULTO)
     return salida
+
+
+def resumen_de_fallos(resultado, secretos=None, por_defecto: str = "escritura") -> str:
+    """Qué elementos de un bucle fallaron, con su operación, su estado y su motivo.
+
+    El `ansible_failed_result` de una tarea con `loop` es el resultado del BUCLE, no el
+    de una petición: el `status` vive en cada elemento de `results`, y en el nivel de
+    arriba sólo hay un «One or more items failed». Leerlo como si fuera una sola
+    respuesta convertía un 403 en «sin respuesta» y tapaba el motivo. Aquí se recorren
+    los elementos fallidos y se publica cada uno; el motivo pasa por `saneado`, porque
+    el resultado crudo puede traer la credencial aunque la tarea lleve `no_log`.
+
+    Cuando el fallo no vino de un elemento —una plantilla rota, por ejemplo— no hay
+    `results` y se publica el mensaje de arriba, también saneado.
+    """
+    if not isinstance(resultado, dict):
+        return saneado(resultado, secretos)
+    elementos = [elemento for elemento in resultado.get("results") or []
+                 if isinstance(elemento, dict) and elemento.get("failed")]
+    if not elementos:
+        return saneado(resultado.get("msg", "sin detalle"), secretos)
+    trozos = []
+    for elemento in elementos:
+        operacion = elemento.get("ros_op") or elemento.get("item") or {}
+        if not isinstance(operacion, dict):
+            operacion = {}
+        efecto = operacion.get("effect") or operacion.get("path") or por_defecto
+        estado = elemento.get("status")
+        estado = "sin respuesta" if estado is None else estado
+        trozos.append(f"«{efecto}» estado {estado}: "
+                      f"{saneado(elemento.get('msg', 'sin detalle'), secretos)}")
+    return "; ".join(trozos)

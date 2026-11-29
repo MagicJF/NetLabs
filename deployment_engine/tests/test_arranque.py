@@ -135,6 +135,47 @@ class ElSaneadoDeUnError(unittest.TestCase):
         self.assertEqual(fallos.saneado(None, {}), "")
         self.assertEqual(fallos.saneado("algo", {"clave": ""}), "algo")
 
+class ElResumenDeUnBucleQueFalla(unittest.TestCase):
+    """El rescate nombra el elemento que falló, con su estado, no «alguno falló»."""
+
+    SECRETOS = {"routeros_clave": "CLAVE-DEL-ROUTER-LARGA"}
+
+    def test_se_nombra_cada_elemento_fallido_con_su_estado_y_su_motivo(self):
+        resultado = {
+            "failed": True,
+            "msg": "One or more items failed",
+            "results": [
+                {"failed": False, "status": 201, "ros_op": {"effect": "alta de usuario"}},
+                {"failed": True, "status": 403, "ros_op": {"effect": "alta de usuario"},
+                 "msg": "HTTP Error 403: Forbidden"},
+                {"failed": True, "status": 500, "ros_op": {"effect": "comunidad SNMP"},
+                 "msg": "HTTP Error 500: con CLAVE-DEL-ROUTER-LARGA"},
+            ],
+        }
+        resumen = fallos.resumen_de_fallos(resultado, self.SECRETOS)
+        # El estado de cada petición, que es lo que el nivel de arriba no tiene.
+        self.assertIn("403", resumen)
+        self.assertIn("500", resumen)
+        self.assertIn("alta de usuario", resumen)
+        self.assertIn("comunidad SNMP", resumen)
+        self.assertNotIn("sin respuesta", resumen)
+        self.assertNotIn("CLAVE-DEL-ROUTER-LARGA", resumen)
+        self.assertIn(fallos.OCULTO, resumen)
+        # El elemento que fue bien no se anuncia como fallo.
+        self.assertEqual(resumen.count("alta de usuario"), 1)
+
+    def test_un_fallo_sin_bucle_publica_su_mensaje_saneado(self):
+        resultado = {"failed": True, "msg": "no tiene CLAVE-DEL-ROUTER-LARGA"}
+        resumen = fallos.resumen_de_fallos(resultado, self.SECRETOS, "encender SNMP")
+        self.assertIn("no tiene", resumen)
+        self.assertNotIn("CLAVE-DEL-ROUTER-LARGA", resumen)
+
+    def test_un_elemento_sin_estado_lo_dice_en_vez_de_inventarlo(self):
+        resultado = {"results": [{"failed": True, "ros_op": {"effect": "borrado"}}]}
+        resumen = fallos.resumen_de_fallos(resultado)
+        self.assertIn("sin respuesta", resumen)
+
+
 def _servidor(estado: dict):
     """Un hipervisor de mentira: la tarea caduca y el invitado dice lo que `estado` diga."""
 

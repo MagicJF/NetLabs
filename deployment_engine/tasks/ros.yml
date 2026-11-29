@@ -247,13 +247,13 @@
         not (ros_escritura.status | default(0) == -1 and ros_op.method == 'DELETE')
   rescue:
     # Una escritura fallida con `no_log` sólo decía «the output has been hidden». Se
-    # publica qué operación —camino y método, sin cuerpo— y el estado, saneado.
+    # publica qué operación —efecto, sin cuerpo— y su estado, saneado. El resultado de un
+    # bucle es el del bucle: el estado vive en cada elemento fallido, no arriba.
     - name: "RouterOS · una escritura en {{ router.name }} falló"
       ansible.builtin.fail:
         msg: >-
-          {{ router.name }}: «{{ ros_op.effect | default('escritura') }}» falló —
-          estado {{ ansible_failed_result.status | default('sin respuesta', true) }}:
-          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+          {{ router.name }}: {{ ansible_failed_result | netlabs_resumen_de_fallos(secrets) }}.
+          El motor no sigue a ciegas.
 
 # El encendido de SNMP, en su propio paso y sólo después de que el anterior haya
 # terminado entero. No basta con ponerlo el último de la lista: una llamada que falla
@@ -293,9 +293,9 @@
     - name: "RouterOS · el encendido de SNMP en {{ router.name }} falló"
       ansible.builtin.fail:
         msg: >-
-          {{ router.name }}: «{{ ros_op.effect | default('encender SNMP') }}» falló —
-          estado {{ ansible_failed_result.status | default('sin respuesta', true) }}:
-          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+          {{ router.name }}: {{ ansible_failed_result
+             | netlabs_resumen_de_fallos(secrets, 'encender SNMP') }}.
+          El motor no sigue a ciegas.
 
 # Y se lee de vuelta para no dar por bueno lo que no se puede comprobar: si una
 # escritura se perdió —o el borrado no llegó a ocurrir—, la diferencia seguirá ahí y
