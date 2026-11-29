@@ -62,14 +62,26 @@
     comando: "{{ netxms_api | netlabs_netxms_login_cmd }}"
 
 - name: netxms · la respuesta del API
-  ansible.builtin.set_fact:
-    netxms_respuesta: "{{ interior.stdout | default('{}', true) | from_json }}"
-  no_log: true
+  block:
+    - name: netxms · la respuesta del API
+      ansible.builtin.set_fact:
+        netxms_respuesta: "{{ interior.stdout | default('{}', true) | from_json }}"
+      # La respuesta trae el testigo de la sesión: se calla el valor.
+      no_log: true
 
-- name: netxms · el testigo de la sesión
-  ansible.builtin.set_fact:
-    netxms_testigo: "{{ netxms_respuesta.token | default('', true) }}"
-  no_log: true
+    - name: netxms · el testigo de la sesión
+      ansible.builtin.set_fact:
+        netxms_testigo: "{{ netxms_respuesta.token | default('', true) }}"
+      no_log: true
+  rescue:
+    # Un `from_json` roto no puede quedarse en «the output has been hidden»: se dice que
+    # la respuesta no era la esperada, saneada, sin el testigo ni la clave.
+    - name: netxms · la respuesta del API no se pudo leer
+      ansible.builtin.fail:
+        msg: >-
+          El API del servicio de gestión ({{ netxms_api }}) devolvió una respuesta que no
+          se pudo interpretar: {{ ansible_failed_result.msg | default('sin detalle', true)
+          | netlabs_saneado(secrets) }}. Se esperaba el JSON de la sesión.
 
 - name: netxms · el API no dejó entrar
   ansible.builtin.fail:

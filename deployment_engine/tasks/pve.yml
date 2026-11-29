@@ -33,6 +33,15 @@
   until: pve_until | default(true)
   retries: "{{ pve_retries | default(1) }}"
   delay: "{{ pve_delay | default(2) }}"
+  # `until` agotado marca la tarea como fallida, y eso es lo correcto para una espera:
+  # salvo cuando quien llama necesita LEER el estado final para decidir él (el arranque
+  # lento: la tarea del hipervisor caducó y hay que mirar al invitado). Con
+  # `pve_tolera_fallo` el resultado se lee aunque el tope se agote, y el fallo se decide
+  # fuera con el motivo real. Sin él, un estado fuera de lo esperado sigue siendo fallo
+  # con su cuerpo: la puerta no se ablanda por defecto.
+  failed_when: >-
+    (not (pve_tolera_fallo | default(false) | bool))
+    and ((pve_r.status | default(-1) | int) not in (pve_status | default([200, 201])))
   # Una lectura no cambia nada; una escritura sí. Es lo que hace honesto el `changed`
   # del segundo apply.
   changed_when: pve_method != 'GET'

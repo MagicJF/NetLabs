@@ -2094,6 +2094,35 @@ def netxms_censo_cuerpo() -> str:
     return json.dumps({"class": ["Node"]})
 
 
+def netxms_subredes_cmd(api: str) -> list:
+    """El censo de subredes de la vista.
+
+    Es la misma ruta que el censo de equipos —el buscador filtra por clase—, y trae
+    el comentario de cada objeto: la subred se puede marcar y reconocer sin pedir su
+    ficha, que además arrastraría credenciales que una subred no tiene.
+    """
+    return netxms_cmd(api, NETXMS_RUTA_CENSO)
+
+
+def netxms_subredes_cuerpo() -> str:
+    return json.dumps({"class": [NETXMS_CLASE_SUBRED]})
+
+
+def netxms_marca_cmd(api: str, id_objeto) -> list:
+    """Escribir en un objeto la marca de propiedad del laboratorio.
+
+    `PATCH` de fusión: sólo se manda el comentario, y la vista conserva lo demás.
+    Medido contra la instalación: una `Subnet` acepta el `PATCH` de `comments` (200)
+    y devuelve el valor al leerla; el comentario es, por tanto, la marca que mañana
+    demuestra quién la creó.
+    """
+    return netxms_cmd(api, f"/objects/{int(id_objeto)}", metodo="PATCH")
+
+
+def netxms_marca_cuerpo(comentario: str) -> str:
+    return json.dumps({"comments": comentario})
+
+
 def netxms_fichas_cmd(api: str) -> list:
     """Las fichas de los equipos que ya están, de una vez."""
     return netxms_cmd(api, NETXMS_RUTA_FICHAS)
@@ -2943,6 +2972,14 @@ NETXMS_RUTA_RAICES = "/objects"
 NETXMS_CLASE_RAICES_DE_MAPA = "NetworkMapRoot"
 NETXMS_CLASE_MAPA = "NetworkMap"
 NETXMS_CLASE_INTERFAZ = "Interface"
+# La subred no la crea el motor: la crea la propia vista al aprender la dirección de
+# un equipo (topología IP). Por eso no puede nacer marcada en su cuerpo de alta como
+# un equipo; se marca en cuanto aparece, y la retirada la reconoce además por el
+# espacio de direcciones del laboratorio. Medido contra la instalación (7.0.4): el
+# objeto se llama `Subnet` en `/objects/search` y su red viene en `ipAddress` como
+# `{address, prefixLength}` —no en `ipNetMask`, que es nulo—, aunque su `name` ya
+# sea el CIDR. Se aceptan las dos formas.
+NETXMS_CLASE_SUBRED = "Subnet"
 
 
 def netxms_raices_cmd(api: str) -> list:
@@ -3066,6 +3103,196 @@ def _es_del_laboratorio(direccion: str, espacios: list | None) -> bool:
     except ValueError:
         return False
     return _en_mis_espacios(red, espacios)
+
+
+def _red_de_subred(objeto: dict):
+    """La red que representa un objeto `Subnet`, leída de la vista.
+
+    Medido en la instalación: la trae en `ipAddress` como `{address, prefixLength}`
+    (y `ipNetMask` viene nulo); en el nombre va el mismo CIDR. Se aceptan las dos
+    formas porque el nombre es presentación y los campos son el dato, y una subred
+    sin red legible no se toca: no se puede demostrar de quién es.
+    """
+    direccion = objeto.get("ipAddress") or {}
+    if isinstance(direccion, dict) and direccion.get("address"):
+        prefijo = direccion.get("prefixLength")
+        if prefijo is None and direccion.get("mask"):
+            try:
+                prefijo = ipaddress.ip_network(f"0.0.0.0/{direccion['mask']}").prefixlen
+            except ValueError:
+                prefijo = None
+        if prefijo is not None:
+            try:
+                return ipaddress.ip_network(f"{direccion['address']}/{int(prefijo)}",
+                                            strict=False)
+            except (ValueError, TypeError):
+                pass
+    nombre = str(objeto.get("name") or "")
+    if "/" in nombre:
+        try:
+            return ipaddress.ip_network(nombre, strict=False)
+        except ValueError:
+            return None
+    return None
+
+
+def _en_el_espacio(red, espacios: list | None) -> bool:
+    for espacio in espacios or []:
+        try:
+            casa = ipaddress.ip_network(espacio, strict=False)
+        except ValueError:
+            continue
+        if red.version != casa.version:
+            continue
+        if red.subnet_of(casa):
+            return True
+    return False
+
+
+def netxms_subredes_de(objetos: list | None, espacios: list | None,
+                       lab: str = "") -> dict:
+    """Qué subredes de la vista son de este laboratorio, y cuáles lo ocupan sin serlo.
+
+    Una subred no se parece a un equipo: no lleva nombre de rol ni lo crea el motor,
+    la crea la vista al aprender la dirección de un equipo. Por eso su propiedad se
+    demuestra de dos maneras, y se aceptan las dos:
+
+    - **por la marca**, que el `apply` escribe en cuanto la subred aparece;
+    - **por el espacio de direcciones**, para las que nacieron antes de que el motor
+      marcara: si su red cae dentro de `address_spaces`, es de este laboratorio. Los
+      espacios son exclusivos por contrato (`identity.validate`), así que no se pisa
+      el de nadie.
+
+    Una subred dentro de nuestros espacios que lleve la marca **de otro** laboratorio
+    no se toca: sale en `ajenas` para que el destroy la diga y pare, en vez de borrar
+    el rastro de otro. Una subred fuera de nuestros espacios no se mira siquiera: la
+    red de gestión y la salida del sitio viven ahí y no son de ningún laboratorio.
+    """
+    suyos, ajenas = [], []
+    if not objetos:
+        return {"suyos": suyos, "ajenas": ajenas}
+    for objeto in objetos:
+        if not isinstance(objeto, dict):
+            continue
+        if str(objeto.get("class") or "") != NETXMS_CLASE_SUBRED:
+            continue
+        red = _red_de_subred(objeto)
+        comentario = str(objeto.get("comments") or "")
+        marca = netxms_lab_de_marca(comentario)
+        # La marca manda: una subred marcada es del laboratorio aunque su red no se
+        # pueda leer —se retira igual, y contarla es lo honesto—. El espacio sólo
+        # decide cuando no hay marca; una subred sin red legible y sin marca no se
+        # toca, porque no se puede demostrar de quién es.
+        if marca == lab:
+            dentro = True
+        else:
+            dentro = red is not None and _en_el_espacio(red, espacios)
+        if not dentro:
+            continue
+        ficha = {
+            "id": int(objeto["id"]),
+            "name": str(objeto.get("name") or (str(red) if red else f"subred {objeto['id']}")),
+            "network": str(red) if red else "",
+            "comentario": comentario,
+        }
+        if marca and marca != lab:
+            ficha["motivo"] = f"está en el espacio del laboratorio y lleva la marca de {marca}"
+            ajenas.append(ficha)
+        else:
+            ficha["marcada"] = marca == lab
+            suyos.append(ficha)
+    return {"suyos": suyos, "ajenas": ajenas}
+
+
+def netxms_comentario_marcado(actual: str | None, lab: str) -> str:
+    """El comentario que deja la marca sin borrar lo que ya hubiera escrito.
+
+    La subred puede traer una nota de una persona; se conserva y se le añade la
+    marca. Si ya lleva la de este laboratorio, se devuelve igual: el segundo `apply`
+    no escribe.
+    """
+    actual = str(actual or "").strip()
+    if netxms_lab_de_marca(actual) == lab:
+        return actual
+    return f"{actual} {netxms_marca_de(lab)}".strip()
+
+
+def netxms_subredes_ops(objetos: list | None, espacios: list | None, lab: str,
+                        api: str) -> dict:
+    """Lo que hay que escribir para que las subredes del laboratorio lleven su marca.
+
+    Sólo las que están en sus espacios y no llevan marca todavía; las que ya la
+    llevan no producen ninguna llamada, y las de otro laboratorio no se tocan (salen
+    en `ajenas`). El resultado es `{"ops": [...], "ajenas": [...]}`.
+    """
+    vistas = netxms_subredes_de(objetos, espacios, lab)
+    ops = []
+    for subred in vistas["suyos"]:
+        if subred.get("marcada"):
+            continue
+        comentario = netxms_comentario_marcado(subred["comentario"], lab)
+        ops.append({
+            "cmd": netxms_marca_cmd(api, subred["id"]),
+            "cuerpo": netxms_marca_cuerpo(comentario),
+            "effect": f"marcar la subred {subred['name']} (id {subred['id']}) como de {lab}",
+        })
+    return {"ops": ops, "ajenas": vistas["ajenas"]}
+
+
+def netxms_subredes_borrar_ops(objetos: list | None, espacios: list | None, lab: str,
+                               api: str) -> dict:
+    """Las subredes que el destroy retira: las del laboratorio, por marca o por espacio.
+
+    Las que llevan la marca de otro no entran: se dicen en `ajenas` y las decide una
+    persona. El destroy no las borra aunque caigan en un espacio que este laboratorio
+    declaraba —borrar el rastro de otro es justo lo que la marca evita.
+    """
+    vistas = netxms_subredes_de(objetos, espacios, lab)
+    ops = [{
+        "cmd": netxms_borrar_cmd(api, subred["id"]),
+        "cuerpo": "",
+        "effect": (f"retirar la subred {subred['name']} (id {subred['id']})"
+                   + (" por su marca" if subred.get("marcada") else " por su espacio")),
+    } for subred in vistas["suyos"]]
+    return {"ops": ops, "suyos": vistas["suyos"], "ajenas": vistas["ajenas"]}
+
+
+def netxms_vestigios(fichas_nodos: list | dict | None, subredes: list | None,
+                     mapa: dict | None, lab: str, equipos: list | None = None,
+                     espacios: list | None = None) -> list[dict]:
+    """TODO lo que la vista sigue guardando de este laboratorio, con su número.
+
+    Es la cuenta que decide si un destroy está limpio, y por eso es ancha a
+    propósito: equipos con la marca, subredes por marca **o por espacio de
+    direcciones**, y el mapa. Antes sólo miraba equipos y mapa, y declaró limpio un
+    destroy que había dejado dos subredes vivas: un check que dice «limpio» cuando no
+    lo está es peor que no tenerlo.
+
+    Una subred que ocupa el espacio del laboratorio pero lleva la marca de otro no es
+    suya y no se retira; también sale aquí —con su motivo— porque un destroy no puede
+    declararse limpio dejando en el espacio del laboratorio algo que no es del
+    laboratorio. Lo decide una persona.
+    """
+    vestigios: list[dict] = []
+    for nodo in netxms_restos_de(fichas_nodos, lab, equipos, espacios)["suyos"]:
+        vestigios.append({"tipo": "equipo", "id": nodo["id"], "nombre": nodo["name"],
+                          "motivo": "lleva la marca del laboratorio"})
+    vistas = netxms_subredes_de(subredes, espacios, lab)
+    for subred in vistas["suyos"]:
+        vestigios.append({
+            "tipo": "subred", "id": subred["id"], "nombre": subred["name"],
+            "motivo": ("lleva la marca del laboratorio" if subred.get("marcada")
+                       else "está en el espacio de direcciones del laboratorio"),
+        })
+    for subred in vistas["ajenas"]:
+        vestigios.append({"tipo": "subred", "id": subred["id"], "nombre": subred["name"],
+                          "motivo": subred["motivo"]})
+    mapa = mapa or {}
+    if int(mapa.get("id") or 0) != 0:
+        vestigios.append({"tipo": "mapa", "id": int(mapa["id"]),
+                          "nombre": str(mapa.get("nombre") or lab),
+                          "motivo": "se llama como el laboratorio"})
+    return vestigios
 
 
 def netxms_mapa_del_lab(hijos: list | None, lab: str, nombre: str | None = None) -> dict:

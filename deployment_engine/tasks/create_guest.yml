@@ -31,3 +31,6 @@
   vars:
     upid: "{{ pve_r.json.data }}"
     pve_do: "arrancar {{ guest.name }} ({{ guest.vmid }})"
+    # Un invitado recién creado con muchas tarjetas puede caducar la tarea de arranque
+    # estando en pie: se mira su estado real antes de darlo por fallido.
+    pve_arranque: true

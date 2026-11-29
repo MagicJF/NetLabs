@@ -66,6 +66,14 @@
       vars:
         upid: "{{ pve_r.json.data }}"
         pve_do: "arrancar {{ cambio.name }} ({{ cambio.vmid }})"
+        # Un invitado con muchas tarjetas tarda más que la tarea del hipervisor: este
+        # arranque pasa por el mismo veredicto que el del plan, con los datos de este
+        # invitado, o un `got timeout` con el equipo ya en pie volvería a abortar.
+        pve_arranque: true
+        guest:
+          name: "{{ cambio.name }}"
+          vmid: "{{ cambio.vmid }}"
+          guest: "{{ cambio.type }}"
       when: estaba_en_marcha | bool
   rescue:
     # El PUT o el arranque fallaron con el invitado parado: dejarlo así lo apaga hasta
@@ -85,6 +93,13 @@
       vars:
         upid: "{{ pve_r.json.data }}"
         pve_do: "arrancar {{ cambio.name }} ({{ cambio.vmid }}) tras el fallo"
+        # El mismo veredicto que arriba: recuperar la marcha también es un arranque, y
+        # un `got timeout` con el invitado ya en pie no puede tapar el fallo original.
+        pve_arranque: true
+        guest:
+          name: "{{ cambio.name }}"
+          vmid: "{{ cambio.vmid }}"
+          guest: "{{ cambio.type }}"
       when: estaba_en_marcha | bool
 
     - name: "PVE · decir por qué no se pudo reescribir {{ cambio.name }}"

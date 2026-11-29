@@ -13,6 +13,8 @@ _HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "tools"))
 
 import converge  # noqa: E402
+import arranque  # noqa: E402
+import fallos  # noqa: E402
 import identity  # noqa: E402
 
 
@@ -173,8 +175,20 @@ class FilterModule:
         return {
             "netlabs_world": _world,
             "netlabs_con_config": netlabs_con_config,
+            # Un arranque que caduca no es un fallo si el invitado está en pie; y un
+            # error de un paso con `no_log` se dice sin la credencial.
+            "netlabs_arranque_veredicto": lambda dicho, estado, nombre, vmid, que="arrancar":
+                arranque.veredicto(dicho, estado, nombre, vmid, que),
+            "netlabs_saneado": lambda texto, secretos=None: fallos.saneado(texto, secretos),
+            # El rescate de un bucle sabe qué elemento falló —operación, estado y
+            # motivo—, no sólo que «alguno falló».
+            "netlabs_resumen_de_fallos": lambda resultado, secretos=None, por_defecto="escritura":
+                fallos.resumen_de_fallos(resultado, secretos, por_defecto),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
+            # La misma puerta que abre `plan`, para los verbos que escriben o borran sin
+            # pasar por él: `destroy` borra subredes por espacio de direcciones.
+            "netlabs_validar_mundo": lambda world, lab, env: identity.validate_world(world, lab, env) or True,
             "netlabs_site": lambda world, env: identity.site(world, env),
             "netlabs_docs": lambda lab, env: identity.render_docs(lab, env),
             "netlabs_create_body": _create_body,
@@ -198,6 +212,16 @@ class FilterModule:
             "netlabs_netxms_login_cuerpo": lambda usuario, clave: converge.netxms_login_cuerpo(usuario, clave),
             "netlabs_netxms_censo_cmd": lambda api: converge.netxms_censo_cmd(api),
             "netlabs_netxms_censo_cuerpo": lambda api=None: converge.netxms_censo_cuerpo(),
+            # La subred no nace del motor: la crea la vista. Se marca en cuanto aparece
+            # y se retira por su marca o por el espacio de direcciones del laboratorio.
+            "netlabs_netxms_subredes_cmd": lambda api: converge.netxms_subredes_cmd(api),
+            "netlabs_netxms_subredes_cuerpo": lambda api=None: converge.netxms_subredes_cuerpo(),
+            "netlabs_netxms_marca_cmd": lambda api, id_objeto: converge.netxms_marca_cmd(api, id_objeto),
+            "netlabs_netxms_comentario_marcado": lambda actual, lab: converge.netxms_comentario_marcado(actual, lab),
+            "netlabs_netxms_subredes_de": lambda objetos, espacios=None, lab="": converge.netxms_subredes_de(objetos, espacios, lab),
+            "netlabs_netxms_subredes_ops": lambda objetos, espacios, lab, api: converge.netxms_subredes_ops(objetos, espacios, lab, api),
+            "netlabs_netxms_subredes_borrar_ops": lambda objetos, espacios, lab, api: converge.netxms_subredes_borrar_ops(objetos, espacios, lab, api),
+            "netlabs_netxms_vestigios": lambda fichas_nodos, subredes, mapa, lab, equipos=None, espacios=None: converge.netxms_vestigios(fichas_nodos, subredes, mapa, lab, equipos, espacios),
             "netlabs_netxms_fichas_cmd": lambda api: converge.netxms_fichas_cmd(api),
             "netlabs_netxms_fichas_cuerpo": lambda ids=None, api=None: converge.netxms_fichas_cuerpo(ids),
             "netlabs_netxms_ids": lambda nodes, encontrados: converge.netxms_ids(nodes, encontrados),

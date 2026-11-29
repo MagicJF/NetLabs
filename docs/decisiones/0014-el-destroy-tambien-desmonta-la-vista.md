@@ -59,6 +59,38 @@ se habla con su API (la misma: `netxms_entrar.yml` → `interior_ssh.yml`).
 - Los mapas creados antes de esta decisión no llevan marca; se reconocen por su nombre, que es
   único en la raíz de mapas. A partir de aquí nacen marcados.
 
+## Enmienda — las subredes (2026-11-29)
+
+El 2026-11-29 se destruyó `g_bocas_del_aparato` con el motor: `destroy` terminó `ok=705
+changed=13 failed=0`, retiró invitados, puentes, pool, nodo y mapa… y **dejó vivas dos subredes**
+en la vista, `10.71.1.0/24` (id 849) y `10.71.2.0/24` (id 853), sin comentario. Hubo que
+borrarlas a mano por el API. Dos causas:
+
+1. `netxms_retirar.yml` sólo retiraba objetos `Node` y el mapa; no tocaba las subredes que la
+   vista crea al aprender las direcciones del laboratorio.
+2. La aserción final sólo miraba equipos y mapa, así que **declaró limpio un destroy sucio**.
+   Un check que dice «limpio» cuando no lo está es peor que no tenerlo.
+
+La decisión de arriba no cambia —todo lo que el laboratorio deja en la vista se retira—; se
+completa con lo que faltaba:
+
+- **Las subredes también son del laboratorio, y se marcan.** No las crea el motor: las crea la
+  vista. Por eso no pueden nacer marcadas en un cuerpo de alta; el `apply` las marca en cuanto
+  aparecen (`netlabs lab=<lab>` en el comentario, sin borrar una nota que ya tuvieran).
+- **La retirada no depende de la marca para las antiguas.** Las subredes nacidas antes del
+  marcado se reconocen por el **espacio de direcciones** que el laboratorio declara
+  (`address_spaces`), exclusivo por contrato. Es la única excepción a «sin marca no se borra», y
+  es segura porque el espacio es del laboratorio: una subred ahí sólo puede ser suya o de nadie.
+  Si lleva la marca de **otro** laboratorio, no se toca: se dice y el destroy se para.
+- **La comprobación final es ancha y honesta:** ningún equipo con la marca, ninguna subred por
+  marca **ni por espacio**, ningún mapa. Si sobrevive algo, falla y dice qué es y con qué id.
+  Es la prueba que muerde: debilitarla para que no mire subredes pone rojas las pruebas.
+
+Ver: `deployment_engine/tasks/netxms_retirar.yml`,
+`deployment_engine/tasks/netxms.yml` (marcado), `deployment_engine/tools/converge.py`
+(`netxms_subredes_de`, `netxms_subredes_ops`, `netxms_subredes_borrar_ops`, `netxms_vestigios`),
+`deployment_engine/tests/test_destroy_vista.py`.
+
 Ver: `deployment_engine/playbooks/destroy.yml`,
 `deployment_engine/tasks/netxms_retirar.yml`, `deployment_engine/tasks/netxms_entrar.yml`,
 `deployment_engine/tools/converge.py` (`netxms_marca_de`, `netxms_restos_de`,
