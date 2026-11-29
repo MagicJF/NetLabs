@@ -59,6 +59,7 @@ docs/                      # diseño y decisiones (ADR)
 .coderabbit.yaml           # qué revisa CodeRabbit y qué no deja pasar
 greptile.json              # qué revisa Greptile; las reglas del repositorio, en su idioma
 .github/workflows/         # lo que se comprueba solo en cada PR: ./netlabs check
+systemd/                   # el aseo semanal del repositorio (unidades de usuario)
 ```
 
 Reglas de la estructura:

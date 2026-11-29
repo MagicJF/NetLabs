@@ -1,0 +1,15 @@
+[Unit]
+# Una vez por semana, con el repositorio en reposo. `Persistent=true` recupera la
+# pasada si la máquina estaba apagada a esa hora; el retardo reparte la carga y
+# evita que coincida con el vigilante de PRs.
+Description=Aseo semanal de netlabs (worktrees y ramas)
+Documentation=file:%h/repos/netlabs/AGENTS.md
+
+[Timer]
+OnCalendar=Mon 04:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=netlabs-limpia.service
+
+[Install]
+WantedBy=timers.target
