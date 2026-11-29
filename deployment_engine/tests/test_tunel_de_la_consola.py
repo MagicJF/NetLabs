@@ -137,6 +137,39 @@ class ElTunelDelInvitadoSeConvergePorElCamino(unittest.TestCase):
         self.assertTrue(cmd[2].rstrip("'\n").endswith("exit 1"))
 
 
+class LaConsolaDejaElTunelYaReleido(unittest.TestCase):
+    """`site_console.script`: el recibo de que el servicio arrancó con el guion declarado."""
+
+    def test_el_guion_de_la_consola_escribe_la_marca_de_la_recarga(self):
+        """La consola no sólo arranca el servicio: deja la misma marca que el sondeo
+        del interior compara con la huella del fichero. Sin ella, el `apply --site`
+        siguiente daría por pendiente un reinicio que la consola ya hizo."""
+        guion = site_console.script(_entorno(), SECRETOS, CLAVE)
+        al_dia = site_console.contenido_de_tunel(_entorno(), SECRETOS)
+        self.assertIn(converge._marca_recarga(TUNEL), guion)
+        self.assertIn(converge._sha256(al_dia), guion)
+
+    def test_tras_la_consola_el_segundo_apply_no_escribe_nada(self):
+        """El estado que deja la consola —fichero con la huella declarada y su marca de
+        recarga— no produce ninguna operación: la segunda pasada no reinicia el túnel
+        (AGENTS.md §5). Es la prueba de que la marca no es decorativa."""
+        al_dia = site_console.contenido_de_tunel(_entorno(), SECRETOS)
+        huella = converge._sha256(al_dia)
+        actual = {"hostname": "netxms", "files": {TUNEL: huella}, "modes": {TUNEL: "755"},
+                  "reloads": {TUNEL: huella}}
+        self.assertEqual(converge.linux_ops(_nodo(), actual), [])
+
+    def test_la_marca_va_detras_de_confirmar_el_servicio(self):
+        """La marca no se escribe antes de saber que el servicio quedó en pie: un
+        `restart` que falla tiene que salir con error, no dejar un recibo falso ni
+        anunciar el túnel listo."""
+        guion = site_console.script(_entorno(), SECRETOS, CLAVE)
+        comprobacion = guion.index("if ! systemctl is-active --quiet netlabs-tunnel")
+        self.assertLess(comprobacion, guion.index(converge._marca_recarga(TUNEL)))
+        self.assertIn("exit 1", guion)
+        self.assertLess(guion.index("exit 1"), guion.index("NETLABS-TUNEL-LISTO"))
+
+
 def _tarea(playbook: str, nombre: str) -> dict:
     """La tarea con ese nombre, leída del playbook tal y como está escrito.
 
