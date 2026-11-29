@@ -1068,6 +1068,60 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         ops = converge.ros_ops(nodo, actual, "clave")
         self.assertEqual([o["path"] for o in ops if "dhcp" in o["path"]], [])
 
+    def test_una_boca_que_vuelve_al_nombre_de_fabrica_se_renombra(self):
+        """La tarjeta renombrada antes a `ether2` vuelve a `ether1` si ése es su nombre.
+
+        Demuestra el hallazgo de la revisión: el plan omitía la renombrada cuando el
+        nombre deseado coincidía con el de fábrica, así que la tarjeta se quedaba como
+        `ether2` y la dirección se programaba sobre una `ether1` inexistente —RouterOS
+        la rechaza y el despliegue se para—.
+        """
+        nodo = self.nodo({"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]})
+        nodo["interfaces"][0]["name"] = "ether1"
+        actual = self.lectura(addresses=[
+            {".id": "*a", "interface": "ether2", "address": "10.44.1.1/24"}])
+        actual["interfaces"][0]["name"] = "ether2"
+        actual["interfaces"][1]["name"] = "mgmt"
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether1")])
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
+
+    def test_dos_bocas_que_vuelven_a_sus_nombres_de_fabrica_no_se_pisan(self):
+        """La cadena que baja de ordinal deja libre el nombre antes de usarlo.
+
+        El mismo `bocas: cableadas` que sube los nombres (`ether1→ether2, ether2→ether3`)
+        los baja al volver a las bocas de fábrica (`ether2→ether1, ether3→ether2`). Si se
+        aplicaran en el orden equivocado, la segunda renombrada chocaría con la tarjeta
+        que aún se llama `ether2`: se demuestra que la que libera el nombre va primero.
+        """
+        nodo = self.nodo({"addresses": [
+            {"network": "lan1", "address": "10.44.1.1/24"},
+            {"network": "lan2", "address": "10.44.2.1/24"},
+        ]})
+        nodo["interfaces"] = [
+            {"index": 0, "network": "lan1", "name": "ether1", "default_name": "ether1"},
+            {"index": 1, "network": "lan2", "name": "ether2", "default_name": "ether2"},
+            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+             "management": True},
+        ]
+        actual = {
+            "identity": {"name": "rte1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether2"},
+                {".id": "*2", "default-name": "ether2", "name": "ether3"},
+                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+            ],
+            "addresses": [
+                {".id": "*a", "interface": "ether2", "address": "10.44.1.1/24"},
+                {".id": "*b", "interface": "ether3", "address": "10.44.2.1/24"},
+            ],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops),
+                         [("/rest/interface/*1", "ether1"),
+                          ("/rest/interface/*2", "ether2")])
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
+
 
 class LasRutasEstaticasDelRouter(unittest.TestCase):
     """El área `routes` de un RouterOS: lo declarado se pone y lo marcado que sobra se quita.

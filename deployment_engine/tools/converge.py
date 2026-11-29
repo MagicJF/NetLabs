@@ -159,9 +159,11 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     que en el renombrado de la gestión (ADR 0032)— y se renombra a lo que el aparato dice.
 
     Es idempotente: tras la renombrada, `default-name` sigue siendo `ether{N}` y `name` ya
-    es el bueno, así que la segunda pasada no escribe nada. Una tarjeta ya renombrada a
-    otro nombre —o el nodo de un laboratorio sin modelo— no se toca: sin `default-name`
-    que demuestre de qué tarjeta es, no se adivina.
+    es el bueno, así que la segunda pasada no escribe nada. Una tarjeta sin `default-name`
+    que demuestre de qué tarjeta es no se toca: no se adivina. Y el nombre de fábrica es
+    también un destino —una boca que se renombró antes a `ether2` vuelve a `ether1` cuando
+    ésa es la boca que el laboratorio declara—, así que lo que decide es el nombre que la
+    tarjeta tiene HOY, no si el deseado es el de fábrica.
     """
     pendientes: list[tuple[str, dict]] = []
     for iface in node.get("interfaces") or []:
@@ -169,8 +171,7 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
             continue
         fabrica = iface.get("default_name")
         deseado = iface.get("name")
-        # Un nodo sin modelo tiene por nombre el de fábrica: no hay nada que renombrar.
-        if not fabrica or not deseado or deseado == fabrica:
+        if not fabrica or not deseado:
             continue
         actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
         if actual is None or actual.get("name") == deseado:
@@ -189,8 +190,26 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
         coincidencia = re.fullmatch(r"ether(\d+)", pendiente[0])
         return (0, -int(coincidencia.group(1))) if coincidencia else (1, 0)
 
+    # El orden lo decide de quién es el nombre: una renombrada espera a la que libera el
+    # suyo. La cadena puede subir (`ether1→ether2, ether2→ether3`) o bajar al volver a
+    # los nombres de fábrica (`ether2→ether1, ether3→ether2`); en los dos sentidos se
+    # aplica primero la que no le quita el nombre a ninguna otra que también se mueva.
+    orden: list[tuple[str, dict]] = []
+    quedan = list(pendientes)
+    while quedan:
+        for indice, (deseado, actual) in enumerate(quedan):
+            if not any(a is not actual and a.get("name") == deseado for _, a in quedan):
+                orden.append(quedan.pop(indice))
+                break
+        else:
+            # Dos tarjetas intercambiadas a mano: una cadena cerrada no se puede recorrer
+            # sin un nombre temporal, y el motor no inventa nombres que el plano no dice.
+            # Se aplica el orden de siempre y lo que RouterOS rechace lo dirá él.
+            orden.extend(sorted(quedan, key=_orden))
+            break
+
     ops: list[dict] = []
-    for deseado, actual in sorted(pendientes, key=_orden):
+    for deseado, actual in orden:
         ops.append({"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
                     "body": {"name": deseado},
                     "effect": f"la boca {actual.get('name')} pasa a llamarse {deseado}"})
@@ -205,12 +224,16 @@ def _nombres_tras_renombrar(node: dict, interfaces: list | None) -> dict[str, st
     el nombre viejo programa un puerto que ya existe —renombrar no crea otro— y después
     borra por `.id` el que estaba bien, cortando la conexión. La renombrada no toca el
     `.id` de la tarjeta, así que aquí se adelanta el nombre que tendrá.
+
+    Se adelanta también la boca que vuelve a su nombre de fábrica: la lectura puede decir
+    `ether2` para una tarjeta que este plan deja en `ether1`, y comparar con el nombre
+    viejo programaba una dirección sobre una boca que ya no existe.
     """
     cambios: dict[str, str] = {}
     for iface in node.get("interfaces") or []:
         fabrica = iface.get("default_name")
         deseado = iface.get("name")
-        if not fabrica or not deseado or deseado == fabrica:
+        if not fabrica or not deseado:
             continue
         actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
         if actual and actual.get("name") and actual["name"] != deseado:
