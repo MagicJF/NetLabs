@@ -25,7 +25,7 @@
     interior_escribe: false
     interior_falla: false
     interior_imprime: false
-    comando: "{{ netlabs_netxms_huella_cmd }}"
+    comando: "{{ none | netlabs_netxms_huella_cmd }}"
 
 # La huella se guarda por número de objeto y en mayúsculas, que es como la escribe la
 # vista: compararlas sin normalizar dejaría pasar el mismo certificado dos veces.

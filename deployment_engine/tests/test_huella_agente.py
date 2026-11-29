@@ -16,6 +16,7 @@ prueba aquí tal cual, sacado de la declaración: lo que se ejecuta en el invita
 se prueba, no una copia.
 """
 import pathlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -267,6 +268,28 @@ class ElAyudanteDentroDelInvitado(unittest.TestCase):
         self.assertIn("disco lleno", r.stderr)          # el fallo que lo provocó, no otro
         self.assertEqual(self._huella(750), VIEJA)
         self.assertEqual(self._paradas(), ["stop netxms-server", "start netxms-server"])
+
+
+class LasTareasPidenElFiltroPorLaTuberia(unittest.TestCase):
+    """Un `netlabs_*` escrito como variable no existe: el motor sólo los registra como filtros.
+
+    Se recorren las tareas de verdad y no una lista escrita a mano: el fallo que se corrigió
+    —`comando: "{{ netlabs_netxms_huella_cmd }}"`— no lo ve ni el chequeo de YAML ni una prueba
+    que sólo mire el motor, porque el nombre es correcto y lo que falta es la tubería. Se lee
+    como variable, Ansible para el `apply` antes de ejecutar el guion, y el nodo se queda con la
+    huella vieja sin que nada lo diga.
+    """
+
+    def test_ningun_filtro_del_motor_se_escribe_como_variable(self):
+        sueltos = []
+        for fichero in sorted((RAIZ / "deployment_engine" / "tasks").glob("*.yml")):
+            texto = "\n".join(linea for linea in fichero.read_text().splitlines()
+                              if not linea.lstrip().startswith("#"))
+            for expresion in re.findall(r"\{\{(.*?)\}\}", texto, re.S):
+                for nombre in re.finditer(r"netlabs_[a-z0-9_]+", expresion):
+                    if not expresion[:nombre.start()].rstrip().endswith("|"):
+                        sueltos.append(f"{fichero.name}: {expresion.strip()}")
+        self.assertEqual(sueltos, [], "hay filtros del motor escritos como variable")
 
 
 if __name__ == "__main__":
