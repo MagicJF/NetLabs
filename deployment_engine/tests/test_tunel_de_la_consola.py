@@ -17,6 +17,8 @@ import pathlib
 import sys
 import unittest
 
+import yaml
+
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(RAIZ / "deployment_engine" / "tools"))
 
@@ -133,6 +135,68 @@ class ElTunelDelInvitadoSeConvergePorElCamino(unittest.TestCase):
         self.assertIn(converge._marca_recarga(TUNEL), cmd[2])
         self.assertIn(converge._sha256(al_dia), cmd[2])
         self.assertTrue(cmd[2].rstrip("'\n").endswith("exit 1"))
+
+
+def _tarea(playbook: str, nombre: str) -> dict:
+    """La tarea con ese nombre, leída del playbook tal y como está escrito.
+
+    Estas pruebas miran lo que el fichero declara —el argumento de una orden, dónde se
+    espera una marca— porque lo que se demuestra es que el flujo **no** perdió la
+    comprobación, y eso no lo dice una función pura.
+    """
+    raiz = RAIZ / "deployment_engine"
+    for carpeta in ("playbooks", "tasks"):
+        ruta = raiz / carpeta / playbook
+        if ruta.is_file():
+            break
+    else:
+        raise AssertionError(f"no existe {playbook}")
+    documento = yaml.safe_load(ruta.read_text())
+    # Un playbook es una lista de plays y una tarea incluida es ya una lista de tareas.
+    tareas = documento[0]["tasks"] if "tasks" in documento[0] else documento
+    for tarea in tareas:
+        if tarea.get("name") == nombre:
+            return tarea
+    raise AssertionError(f"{playbook}: no hay ninguna tarea llamada {nombre!r}")
+
+
+class ElTunelSeConfirmaAntesDeAnunciarlo(unittest.TestCase):
+    """`site.yml` y `interior_ssh.yml`: la prueba del camino y la espera de la recarga."""
+
+    def test_la_prueba_del_camino_ejecuta_el_comando_true(self):
+        """El último argumento del `ssh` es la cadena `true`, no el booleano que YAML
+        fabrica con `true` a secas: Ansible lo mandaría como `True`, que en el invitado
+        no es un comando, y la prueba rechazaría un túnel sano como si la clave no
+        valiera."""
+        tarea = _tarea("site.yml", "sitio · ¿deja entrar el camino?")
+        final = tarea["ansible.builtin.command"]["argv"][-1]
+        self.assertIsInstance(final, str)
+        self.assertEqual(final, "true")
+
+    def test_la_recarga_desprendida_se_confirma_en_el_flujo_compartido(self):
+        """Todo interior que declare `desprende` espera la marca de su recarga en
+        `linux_interior.yml` —el flujo que comparten `apply --site` y los laboratorios—,
+        así que un `try-restart` fallido no puede pasar por bueno en un `apply` normal.
+        Quien sabe que la recarga corta la misma puerta por la que entra lo desactiva
+        allí y la espera él, reentrando (`site.yml`, sobre el túnel)."""
+        tarea = _tarea("linux_interior.yml", "interior · la recarga desprendida dejó su marca")
+        self.assertIn("netlabs_recargas_desprendidas", tarea["loop"])
+        self.assertIn("netlabs_espera_recarga_cmd", tarea["vars"]["comando"])
+        self.assertIn("default(true)", tarea["when"])
+        camino = _tarea("site.yml", "sitio · el túnel de la consola, al día por el camino abierto")
+        self.assertIs(camino["vars"]["linux_confirma_recargas"], False)
+
+    def test_el_sondeo_del_tunel_reintenta_la_conexion_con_tope(self):
+        """La recarga que se espera reinicia la puerta por la que se entra: el sondeo de
+        `site.yml` repite el intento entero —conexión incluida— un número acotado de
+        veces, en vez de abortar el apply al primer corte, y quien no lo pide sigue con
+        un solo intento."""
+        tarea = _tarea("site.yml", "sitio · la recarga del túnel dejó su marca")
+        self.assertGreater(int(tarea["vars"]["interior_reintentos"]), 1)
+        ssh = _tarea("interior_ssh.yml", "SSH · {{ interior_descripcion | default(objetivo) }}")
+        self.assertIn("interior_reintentos", ssh["retries"])
+        self.assertIn("interior_reintentos", ssh["until"])
+        self.assertIn("default(1)", ssh["until"])
 
 
 if __name__ == "__main__":

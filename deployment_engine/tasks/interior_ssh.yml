@@ -37,6 +37,17 @@
     # operaciones recibe una entrada vacía y no lee nada.
     stdin: "{{ interior_secreto | default('') }}"
   register: interior
+  # Una puerta que se cierra sola mientras se la usa —el túnel que se releva es la
+  # misma conexión por la que se entra— no es un fallo del interior: es el relevo en
+  # curso. Quien sondea lo dice (`interior_reintentos`) y la tarea vuelve a entrar, con
+  # tope: se repite el intento entero, así que un corte de conexión también se recupera
+  # y no sólo una lectura que devolvió otra cosa. Sin ese dato, un solo intento, como
+  # siempre: lo que no se pide no cambia de comportamiento.
+  retries: "{{ interior_reintentos | default(1) | int }}"
+  delay: "{{ interior_reintento_espera | default(2) | int }}"
+  until: >-
+    (interior_reintentos | default(1) | int) <= 1
+    or (interior.rc | default(0) | int) == 0
   # Una tarea que toca una clave no imprime su salida.
   no_log: "{{ (interior_secreto | default('')) | length > 0 }}"
   # Una lectura no cambia nada; una escritura sí, y decirlo es lo que permite

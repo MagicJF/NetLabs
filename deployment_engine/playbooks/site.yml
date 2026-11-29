@@ -127,10 +127,14 @@
         argv: [timeout, "20", ssh, -i, "{{ clave }}", -p, "{{ puerto }}",
                -o, BatchMode=yes, -o, ConnectTimeout=8,
                -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
-               -o, LogLevel=ERROR, root@127.0.0.1, true]
+               -o, LogLevel=ERROR, root@127.0.0.1, "true"]
       register: sitio_camino
       changed_when: false
       failed_when: false
+
+    # El último argumento va entre comillas: `true` a secas lo lee YAML como booleano
+    # y Ansible lo manda como `True`, que en el invitado no es un comando. La prueba
+    # fallaría con un túnel sano y el rojo diría «la clave no vale».
 
     # El camino escucha pero no deja entrar: no es «todavía no hay túnel» —eso lo abre la
     # consola, más abajo—, es un acceso roto (la clave ya no vale, por ejemplo). Se dice y
@@ -172,6 +176,10 @@
         linux_nodo: "{{ tunel_de_la_consola }}"
         objetivo: "{{ sitio.mgmt_address }}"
         linux_descripcion: "túnel de la consola"
+        # La recarga que esta convergencia pide reinicia el túnel por el que se está
+        # entrando: esperarla aquí dentro sería esperar dentro de la puerta que se
+        # cierra. La marca se espera abajo, reentrando.
+        linux_confirma_recargas: false
       # Sin camino todavía no hay a dónde entrar: lo abre la consola, más abajo, cuando
       # es la primera vez.
       when: (sitio_camino.rc | default(1) | int) == 0
@@ -197,6 +205,12 @@
         interior_descripcion: "sitio · esperar la marca de la recarga del túnel"
         interior_salto: false
         objetivo: "{{ sitio.mgmt_address }}"
+        # Se vuelve a entrar por la misma puerta que el reinicio está relevando: el
+        # primer intento puede encontrarse la conexión cortada o el puerto cerrado, y
+        # eso no es «la marca no llegó» sino «aún está volviendo». El intento entero se
+        # repite, con tope; el sondeo de dentro ya lleva el suyo.
+        interior_reintentos: 6
+        interior_reintento_espera: 2
         comando: "{{ recarga | netlabs_espera_recarga_cmd }}"
       loop: "{{ tunel_de_la_consola | netlabs_recargas_desprendidas }}"
       loop_control: {loop_var: recarga, label: "{{ recarga.ruta }}"}
