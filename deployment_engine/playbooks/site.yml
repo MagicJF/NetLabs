@@ -18,6 +18,8 @@
     marca: "netlabs site=management"
     publica: "{{ lookup('file', (env.management.tunnel.key | expanduser) ~ '.pub') }}"
   tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
     - include_tasks: ../tasks/world.yml
 
     - name: sitio · derivar su identidad

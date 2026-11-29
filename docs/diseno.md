@@ -111,8 +111,8 @@ acepta. Lo persistente no se destruye desde la herramienta.
 Las **comprobaciones del repositorio** no son un verbo: son la verificación que corre en CI
 (§11). `apply` termina **demostrando servicio** —no sólo que los recursos existen— y
 `destroy` desmonta lo que el laboratorio dejó en cada sitio donde lo dejó —el hipervisor, el
-invitado de gestión y la vista— y **comprueba que no queda nada**: lo que se retiró se lee de
-vuelta.
+invitado de gestión y la vista— y **comprueba que no queda nada** —equipos, subredes y mapa,
+por marca y por espacio de direcciones—: lo que se retiró se lee de vuelta.
 
 *Evita:* scripts sueltos que hacen «casi lo mismo» y se separan con el tiempo; y la ambigüedad
 de dos verbos que parecen mirar lo mismo.
@@ -412,6 +412,15 @@ así que el mapa de uno no enseña equipos del otro. La terminal de la consola t
 dirección del nodo, no a su nombre: abrir `rta1` desde el mapa del laboratorio `d` conecta con
 el `rta1` de `d`, no con el de `e`. Lo único que puede confundir es el árbol de objetos, donde
 los dos nombres se ven iguales; ahí ayudan la dirección y el comentario de propiedad del nodo.
+
+**Las subredes de la vista también son del laboratorio.** La subred no la crea el motor: la
+crea la vista al aprender la dirección de un equipo (su topología IP). Por eso no nace con la
+marca en un cuerpo de alta como un nodo; el `apply` la marca **en cuanto aparece**, y el
+`destroy` la retira por esa marca y, para las que nacieron antes del marcado, por el **espacio
+de direcciones** que el laboratorio declara —que es suyo por contrato—. Una subred dentro de
+ese espacio que lleve la marca de otro laboratorio no se borra: se dice y el `destroy` se para.
+La comprobación final cuenta equipos por marca, subredes por marca **o por espacio** y el mapa;
+si sobrevive cualquiera, falla y dice cuál y con qué número (0014).
 
 **El mapa a medida: lo que la vista enseña es el plano.** La vista sabe dibujar su propia
 topología —descubre por direcciones y la reparte a su manera—, y ese dibujo **no se parece a

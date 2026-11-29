@@ -1,11 +1,21 @@
 # PROPÓSITO:   la vista también se desmonta: `destroy` retira de NetXMS lo que el
-#              laboratorio dejó —sus equipos registrados y su mapa— para que un
+#              laboratorio dejó —sus equipos, sus subredes y su mapa— para que un
 #              laboratorio destruido no siga apareciendo en la consola. Un destroy que
-#              deja equipos en rojo y un mapa de una red apagada no distingue «destruido»
-#              de «desplegado», y eso es mentir sobre el estado del sitio.
+#              deja equipos en rojo, subredes vivas y un mapa de una red apagada no
+#              distingue «destruido» de «desplegado», y eso es mentir sobre el estado
+#              del sitio.
 # INVARIANTES: se borra por la MARCA que el motor escribe al dar de alta (`netlabs
 #              lab=<lab>`), nunca «lo que sobra» ni «lo que está caído»: eso se llevaría
 #              por delante el histórico de otro laboratorio que hoy no está desplegado.
+#              Las subredes no las crea el motor —las crea la vista al aprender las
+#              direcciones de los equipos—: se retiran las que llevan la marca y,
+#              además, las que nacieron antes del marcado y caen dentro de los espacios
+#              de direcciones que el laboratorio declara (`address_spaces`), que son
+#              suyos por contrato. Una subred que cae ahí pero lleva la marca de otro
+#              NO se toca: se dice y el destroy se para.
+#              La comprobación final es ancha: no «no quedan equipos ni mapa», sino
+#              «no queda NINGÚN objeto de este laboratorio en la vista, ni por marca ni
+#              por espacio de direcciones», y dice qué sobrevive y con qué número.
 #              Un registro que se llama como un equipo del laboratorio pero no lleva su
 #              marca no se toca: se dice —y sólo se señala si su dirección cae además en
 #              una red que el laboratorio declaraba, porque el nombre solo lo comparten
@@ -19,6 +29,9 @@
 #              sus propias capas. No decide qué es un resto: retira lo que lleva la marca de
 #              este laboratorio y lo que lo parece sin serlo lo dice, para que lo decida una
 #              persona. Y no borra la vista entera: sólo lo que este laboratorio dejó.
+#              No retira alarmas: el motor las resuelve, no las crea, y la vista se lleva
+#              las de un equipo al borrarlo. Los elementos del mapa no son objetos aparte:
+#              se van con el mapa.
 # VER:         docs/diseno.md §3.4, §7; docs/decisiones/0014-el-destroy-tambien-desmonta-la-vista.md
 
 - name: netxms · entrar por el API del servicio de gestión
@@ -124,6 +137,38 @@
       si de verdad es un resto.
   when: netxms_mapa.ajeno | default(false) | bool
 
+# --- las subredes del laboratorio ------------------------------------------
+# La subred no la crea el motor: la crea la vista al aprender la dirección de un
+# equipo. Por eso no siempre lleva marca —las de antes del marcado no la llevan— y se
+# reconocen también por el espacio de direcciones del laboratorio, que es suyo por
+# contrato. Las que llevan la marca de otro se dicen y no se tocan.
+- name: netxms · leer el censo de subredes de la vista
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el censo de subredes"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+
+- name: netxms · las subredes del laboratorio, y las ajenas que ocupan su espacio
+  ansible.builtin.set_fact:
+    netxms_subredes_restos: >-
+      {{ interior.stdout | default('[]', true) | from_json
+         | netlabs_netxms_subredes_borrar_ops(
+              lab.address_spaces | default([]), lab.lab, netxms_api) }}
+
+- name: netxms · hay subredes del espacio del laboratorio que llevan la marca de otro
+  ansible.builtin.debug:
+    msg: >-
+      En el espacio de direcciones de {{ lab.lab }} hay subredes con la marca de otro
+      laboratorio: {{ netxms_subredes_restos.ajenas | map(attribute='name') | list
+      | join(', ') }}. No se retiran —no consta que sean de éste— y el destroy se
+      parará hasta que una persona decida qué hacer con ellas.
+  when: netxms_subredes_restos.ajenas | length > 0
+
 # --- decir qué se retira ---------------------------------------------------
 - name: "netxms · qué se retira de la vista"
   ansible.builtin.debug:
@@ -131,6 +176,9 @@
       {{ ['se retiran ' ~ (netxms_restos.suyos | length | string) ~ ' equipos de la vista'
           ~ (' (' ~ (netxms_restos.suyos | map(attribute='name') | list | join(', ')) ~ ')'
              if netxms_restos.suyos | length > 0 else ''),
+          (netxms_subredes_restos.suyos | length | string) ~ ' subredes'
+          ~ (' (' ~ (netxms_subredes_restos.suyos | map(attribute='name') | list | join(', ')) ~ ')'
+             if netxms_subredes_restos.suyos | length > 0 else ''),
           'y su mapa' if netxms_mapa.id | int != 0 else 'y no había mapa que retirar'] }}
 
 # --- retirar ---------------------------------------------------------------
@@ -147,6 +195,20 @@
   loop: "{{ netxms_restos.suyos }}"
   loop_control: {loop_var: netxms_resto, label: "{{ netxms_resto.name }}"}
   when: netxms_restos.suyos | length > 0
+
+- name: netxms · retirar las subredes del laboratorio
+  include_tasks: interior_ssh.yml
+  loop: "{{ netxms_subredes_restos.ops }}"
+  loop_control: {loop_var: netxms_subred, label: "{{ netxms_subred.effect }}"}
+  vars:
+    interior_descripcion: "netxms · {{ netxms_subred.effect }}"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: true
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_subred.cmd }}"
+  when: netxms_subredes_restos.ops | length > 0
 
 - name: netxms · retirar el mapa del laboratorio
   include_tasks: interior_ssh.yml
@@ -202,6 +264,21 @@
   # logs/. Se calla la tarea, como la lectura equivalente de `netlabs apply` (`netxms.yml`).
   no_log: true
 
+- name: netxms · releer el censo de subredes tras la retirada
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · releer el censo de subredes"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+
+- name: netxms · las subredes que la vista sigue teniendo tras la retirada
+  ansible.builtin.set_fact:
+    netxms_subredes_tras: "{{ interior.stdout | default('[]', true) | from_json }}"
+
 - name: netxms · releer los mapas de la raíz tras la retirada
   include_tasks: interior_ssh.yml
   when: netxms_raiz_mapa | int != 0
@@ -214,24 +291,36 @@
     interior_imprime: false
     comando: "{{ netxms_api | netlabs_netxms_hijos_cmd(netxms_raiz_mapa) }}"
 
-- name: netxms · lo que la vista sigue guardando de este laboratorio
+- name: netxms · el mapa que la vista sigue teniendo tras la retirada
   ansible.builtin.set_fact:
-    netxms_quedan: >-
-      {{ (netxms_fichas_tras | netlabs_netxms_restos_de(
-            lab.lab, lab.nodes | map(attribute='role') | list,
-            lab.address_spaces | default([]))).suyos }}
     netxms_mapa_queda: >-
       {{ interior.stdout | default('[]', true) | from_json
          | netlabs_netxms_mapa_del_lab(lab.lab) if netxms_raiz_mapa | int != 0
          else {'id': 0, 'nombre': lab.lab, 'ajeno': false} }}
 
-- name: netxms · no puede quedar nada del laboratorio en la vista
+- name: netxms · lo que la vista sigue guardando de este laboratorio
+  ansible.builtin.set_fact:
+    # La cuenta que decide: equipos por marca, subredes por marca O por espacio de
+    # direcciones, y el mapa. Es ancha a propósito —antes sólo miraba equipos y mapa, y
+    # declaró limpio un destroy que dejó dos subredes vivas—.
+    netxms_vestigios: >-
+      {{ netxms_fichas_tras | netlabs_netxms_vestigios(
+            netxms_subredes_tras, netxms_mapa_queda, lab.lab,
+            lab.nodes | map(attribute='role') | list,
+            lab.address_spaces | default([])) }}
+
+- name: netxms · no puede quedar NINGÚN objeto del laboratorio en la vista
   ansible.builtin.assert:
     that:
-      - netxms_quedan | length == 0
-      - netxms_mapa_queda.id | int == 0
+      - netxms_vestigios | length == 0
     fail_msg: >-
-      Después de retirarlo queda algo del laboratorio {{ lab.lab }} en la vista: equipos
-      {{ netxms_quedan | map(attribute='name') | list }} y el mapa {{ netxms_mapa_queda.nombre }}
-      {{ 'todavía presente' if netxms_mapa_queda.id | int != 0 else 'ya ausente' }}.
-    success_msg: "La vista no guarda nada de {{ lab.lab }}: ni equipos con su marca, ni su mapa."
+      Después de retirarlo sigue habiendo {{ netxms_vestigios | length }} objeto(s) del
+      laboratorio {{ lab.lab }} en la vista:
+      {% for vestigio in netxms_vestigios %}
+      - {{ vestigio.tipo }} `{{ vestigio.nombre }}` (id {{ vestigio.id }}): {{ vestigio.motivo }}.
+      {% endfor %}
+      No se declara limpio un destroy que no lo está. Retira lo que sobre en la consola
+      —o corrige la marca— y vuelve a pasarlo.
+    success_msg: >-
+      La vista no guarda nada de {{ lab.lab }}: ni equipos con su marca, ni subredes —por
+      marca ni por su espacio de direcciones—, ni su mapa.
