@@ -190,6 +190,10 @@ class FilterModule:
             "netlabs_secreto": lambda secrets, nombre: converge.secreto(secrets, nombre),
             "netlabs_ros_ops": lambda node, current, secret, secrets=None, cidr=None, observabilidad=None, dns=None: converge.ros_ops(node, current, secret, secrets, cidr, observabilidad, dns),
             "netlabs_linux_ops": lambda node, current, credenciales=None: converge.linux_ops(node, current, credenciales),
+            # Las recargas desprendidas de un nodo y el sondeo de su marca: el cliente que
+            # las pidió vuelve antes de que terminen, así que hay que reentrar a esperarlas.
+            "netlabs_recargas_desprendidas": lambda node: converge.recargas_desprendidas(node),
+            "netlabs_espera_recarga_cmd": lambda recarga: converge.espera_recarga_cmd(recarga),
             "netlabs_linux_probe": lambda node: converge.linux_probe(node),
             "netlabs_linux_probe_cmd": lambda node: converge.linux_probe_cmd(node),
             "netlabs_linux_access_cmd": lambda publica, clave: converge.linux_access_cmd(publica, clave),

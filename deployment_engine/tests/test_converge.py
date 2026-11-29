@@ -367,6 +367,43 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertIn("try-restart netlabs-tunnel", ops[0]["cmd"][2])
         self.assertIn(converge._marca_recarga("/etc/tunnel.sh"), ops[0]["cmd"][2])
 
+    def test_una_recarga_desprendida_deja_su_marca_para_esperarla(self):
+        """Una recarga desprendida se confirma reentrando: deja su marca y su huella.
+
+        Demuestra que la recarga que el cliente no puede ver —la que systemd ejecuta
+        después de que él vuelva— queda descrita por la marca que hay que esperar y la
+        huella que debe llevar, para que quien la pidió vuelva a entrar a comprobarla.
+        Sin esa señal, un `try-restart` que falló deja el servicio con la configuración
+        vieja y el apply anuncia un sitio listo que no lo está.
+        """
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        recargas = converge.recargas_desprendidas(nodo)
+        self.assertEqual(len(recargas), 1)
+        self.assertEqual(recargas[0]["ruta"], "/etc/tunnel.sh")
+        self.assertEqual(recargas[0]["marca"], converge._marca_recarga("/etc/tunnel.sh"))
+        self.assertEqual(recargas[0]["huella"], converge._sha256("a=1\n"))
+
+    def test_una_recarga_no_desprendida_no_deja_marca_que_esperar(self):
+        # La tarea espera al reinicio en línea y dice si la unidad no existe: no hay marca
+        # que sondear después, así que no se reentra a esperarla.
+        nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n",
+                                 "restart": "x.service"}])
+        self.assertEqual(converge.recargas_desprendidas(nodo), [])
+
+    def test_el_sondeo_de_la_recarga_desprendida_espera_la_marca_con_tope(self):
+        # Con tope —intentos y espera— y con un `exit` que dice si la marca apareció: un
+        # tope agotado es un fallo, no un verde.
+        cmd = converge.espera_recarga_cmd(
+            {"marca": "/var/lib/netlabs/reload/abc.ok", "huella": "deadbeef"},
+            intentos=4, espera=1)
+        self.assertEqual(cmd[:2], ["sh", "-c"])
+        self.assertIn("seq 1 4", cmd[2])
+        self.assertIn("/var/lib/netlabs/reload/abc.ok", cmd[2])
+        self.assertIn("deadbeef", cmd[2])
+        self.assertIn("sleep 1", cmd[2])
+        self.assertTrue(cmd[2].rstrip("'\n").endswith("exit 1"))
+
     def test_una_recarga_ya_hecha_no_escribe(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n",
                                  "restart": "x.service"}])

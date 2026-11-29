@@ -97,17 +97,6 @@
         guest: "{{ sitio }}"
       when: sitio.exists
 
-    - name: guardar la identidad del sitio para el paso de consola
-      ansible.builtin.copy:
-        content: "{{ sitio | to_nice_json }}"
-        dest: "{{ netlabs_plan_out }}"
-        mode: "0600"
-      # Es un artefacto de esta ejecución (un tmpdir nuevo por invocación), no un
-      # cambio en el hipervisor: no debe contar como «changed» ni romper la
-      # idempotencia del segundo apply.
-      changed_when: false
-      when: netlabs_plan_out is defined
-
     # El túnel del invitado se deja al día POR EL CAMINO YA ABIERTO, con la maquinaria de
     # siempre (`interior_ssh.yml` + `linux_interior.yml`), y no con un SSH suelto desde el
     # verbo ni volviendo a la consola —que se usa una sola vez—. Un invitado que quedó
@@ -117,9 +106,26 @@
     # recarga interrumpida se recupera en la pasada siguiente, y la segunda pasada, con
     # todo al día, no escribe nada—. La recarga va `desprendida`: este servicio **es** el
     # túnel por el que se le pide, y reiniciarlo desde el cliente mataría al cliente.
+    - name: "sitio · el túnel que hay que dejar al día"
+      ansible.builtin.set_fact:
+        tunel_de_la_consola:
+          name: "{{ env.management.guest }}"
+          configure:
+            files:
+              - path: /etc/netlabs/tunnel.sh
+                mode: "0755"
+                restart: netlabs-tunnel
+                desprende: true
+                content: "{{ env | netlabs_tunel_de_la_consola(secrets) }}"
+
     - name: "sitio · ¿deja entrar el camino?"
       ansible.builtin.command:
-        argv: [ssh, -i, "{{ clave }}", -p, "{{ puerto }}", -o, BatchMode=yes,
+        # `timeout` acota la orden entera y `ConnectTimeout` el saludo: si el puerto
+        # acepta la conexión pero el invitado no responde al saludo SSH, sin estos topes
+        # la prueba espera sin límite y `apply --site` se queda colgado antes de llegar a
+        # la espera del puerto. Con ellos, la orden termina con un error y se dice.
+        argv: [timeout, "20", ssh, -i, "{{ clave }}", -p, "{{ puerto }}",
+               -o, BatchMode=yes, -o, ConnectTimeout=8,
                -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
                -o, LogLevel=ERROR, root@127.0.0.1, true]
       register: sitio_camino
@@ -139,18 +145,31 @@
         - netlabs_camino_abierto | default(false) | bool
         - (sitio_camino.rc | default(1) | int) != 0
 
+    # El verbo necesita saber si esta pasada entró DE VERDAD por el camino —no sólo si el
+    # puerto escucha— para no volver a la consola cuando el túnel apareció durante la
+    # ejecución: un puerto que escucha con el destino viejo no es un camino usado.
+    - name: "sitio · anotar si el camino se usó"
+      ansible.builtin.set_fact:
+        sitio: "{{ sitio | combine({'camino_usado': (sitio_camino.rc | default(1) | int) == 0}) }}"
+
+    # La identidad se guarda DESPUÉS de anotar si el camino se usó: el verbo lee este
+    # fichero para decidir si vuelve a la consola, y sin la anotación no sabría que esta
+    # pasada ya entró por el camino.
+    - name: guardar la identidad del sitio para el paso de consola
+      ansible.builtin.copy:
+        content: "{{ sitio | to_nice_json }}"
+        dest: "{{ netlabs_plan_out }}"
+        mode: "0600"
+      # Es un artefacto de esta ejecución (un tmpdir nuevo por invocación), no un
+      # cambio en el hipervisor: no debe contar como «changed» ni romper la
+      # idempotencia del segundo apply.
+      changed_when: false
+      when: netlabs_plan_out is defined
+
     - name: "sitio · el túnel de la consola, al día por el camino abierto"
       include_tasks: ../tasks/linux_interior.yml
       vars:
-        linux_nodo:
-          name: "{{ env.management.guest }}"
-          configure:
-            files:
-              - path: /etc/netlabs/tunnel.sh
-                mode: "0755"
-                restart: netlabs-tunnel
-                desprende: true
-                content: "{{ env | netlabs_tunel_de_la_consola(secrets) }}"
+        linux_nodo: "{{ tunel_de_la_consola }}"
         objetivo: "{{ sitio.mgmt_address }}"
         linux_descripcion: "túnel de la consola"
       # Sin camino todavía no hay a dónde entrar: lo abre la consola, más abajo, cuando
@@ -165,6 +184,22 @@
         host: 127.0.0.1
         port: "{{ puerto }}"
         timeout: 30
+      when: (sitio_camino.rc | default(1) | int) == 0
+
+    # El puerto que escucha puede ser el túnel VIEJO, aún vivo con el destino de antes: la
+    # recarga que se desprendió la ejecuta systemd y el cliente volvió antes de que
+    # termine, así que escuchar no prueba que la unidad releyó su configuración. La marca
+    # que escribe quien la cumple sí, y por eso se vuelve a entrar a esperarla —con tope—
+    # antes de anunciar el sitio listo. Un tope agotado es un fallo, no un verde.
+    - name: "sitio · la recarga del túnel dejó su marca"
+      include_tasks: ../tasks/interior_ssh.yml
+      vars:
+        interior_descripcion: "sitio · esperar la marca de la recarga del túnel"
+        interior_salto: false
+        objetivo: "{{ sitio.mgmt_address }}"
+        comando: "{{ recarga | netlabs_espera_recarga_cmd }}"
+      loop: "{{ tunel_de_la_consola | netlabs_recargas_desprendidas }}"
+      loop_control: {loop_var: recarga, label: "{{ recarga.ruta }}"}
       when: (sitio_camino.rc | default(1) | int) == 0
 
     - name: sitio · el invitado está en pie

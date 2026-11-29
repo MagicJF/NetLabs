@@ -115,6 +115,22 @@ class ElTunelDelInvitadoSeConvergePorElCamino(unittest.TestCase):
         ops = converge.linux_ops(_nodo(), actual)
         self.assertTrue(any("try-restart netlabs-tunnel" in op["cmd"][2] for op in ops))
 
+    def test_la_recarga_desprendida_del_tunel_deja_su_marca_para_esperarla(self):
+        # El túnel es el caso real del `desprende`: su recarga la ejecuta systemd y el
+        # cliente vuelve antes de que termine, así que el puerto que escucha puede ser el
+        # túnel VIEJO. La marca que escribe quien cumple la recarga —y la huella que debe
+        # llevar— es lo que el apply vuelve a entrar a esperar antes de darse por listo.
+        al_dia = site_console.contenido_de_tunel(_entorno(), SECRETOS)
+        recargas = converge.recargas_desprendidas(_nodo())
+        self.assertEqual(len(recargas), 1)
+        self.assertEqual(recargas[0]["marca"], converge._marca_recarga(TUNEL))
+        self.assertEqual(recargas[0]["huella"], converge._sha256(al_dia))
+        # Y el sondeo de esa marca lleva tope: un tope agotado es un fallo, no un verde.
+        cmd = converge.espera_recarga_cmd(recargas[0])
+        self.assertIn(converge._marca_recarga(TUNEL), cmd[2])
+        self.assertIn(converge._sha256(al_dia), cmd[2])
+        self.assertTrue(cmd[2].rstrip("'\n").endswith("exit 1"))
+
 
 if __name__ == "__main__":
     unittest.main()

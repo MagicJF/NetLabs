@@ -348,7 +348,11 @@ def verbo_apply_site() -> int:
         return codigo
 
     sitio = json.loads(destino.read_text())
-    if not camino_abierto:
+    # El dato de antes de site.yml distingue «no hay túnel» de «el camino está roto»; el
+    # que devuelve el playbook dice si esta pasada entró de verdad por él. Si lo usó —el
+    # invitado estaba arrancando y su túnel apareció durante la ejecución—, no se vuelve a
+    # la consola: cortaría un camino que ya funcionaba.
+    if not camino_abierto and not sitio.get("camino_usado", False):
         # La consola es la única puerta que existe antes de que haya red: se usa una sola
         # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
