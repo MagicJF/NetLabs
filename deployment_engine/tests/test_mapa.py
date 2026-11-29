@@ -515,6 +515,50 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 self.assertFalse(mapa.solapan(rect, otro_rect),
                                  f"«{texto}» se escribe sobre «{otro_texto}»")
 
+    def test_el_rotulo_de_una_salida_sin_transito_cae_dentro_del_lienzo(self):
+        """El rótulo de una salida sin tránsito se escribe dentro del mapa, no fuera.
+
+        Sin nube declarada, el plano sube el enlace de la salida hasta el borde del dibujo
+        y el mapa lee las coordenadas del plano sin aplicarle la traslación con la que se
+        escribe el SVG: con el rótulo por encima de la raíz, su `y` era negativa y la vista
+        lo dibujaba fuera del lienzo. Se demuestra que toda caja de texto del mapa cabe en
+        el lienzo por los cuatro lados, que es lo que la vista no puede corregir sola.
+        """
+        lab = {
+            "lab": "una_sede_y_su_salida",
+            "address_spaces": ["10.0.0.0/8"],
+            "networks": [
+                {"name": "sede", "address": "10.1.0.0/16", "title": "Sede"},
+                {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
+                 "exit": True},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["sede", "salida"]},
+                {"role": "pst1", "type": "workstation", "networks": ["sede"]},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        self.assertEqual(len(mapa.disposicion(svg)["salidas"]), 1,
+                         "el mapa no ve la salida del plano")
+        contenido = mapa.contenido(lab, svg, con_vista_toda(lab))
+        cajas = [e for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
+        textos = [json.loads(mapa.texto_de(caja))["text"] for caja in cajas]
+        self.assertIn("Salida", textos, "el mapa no escribe el nombre de la salida")
+        self.assertIn("172.30.10.0 - 172.30.10.255 (/24)", textos,
+                      "el mapa no escribe el tramo de la salida")
+        for caja, texto in zip(cajas, textos):
+            ancho, alto = mapa.tamano_de_rotulo(texto)
+            with self.subTest(texto=texto):
+                self.assertGreaterEqual(caja["posX"], 0, f"«{texto}» se sale por la izquierda")
+                self.assertGreaterEqual(caja["posY"], 0, f"«{texto}» se sale por arriba")
+                self.assertLessEqual(caja["posX"] + ancho, contenido["width"],
+                                     f"«{texto}» se sale por la derecha")
+                self.assertLessEqual(caja["posY"] + alto, contenido["height"],
+                                     f"«{texto}» se sale por abajo")
+
     def test_el_rotulo_de_cada_area_va_en_su_esquina(self):
         """La cabecera de un área se lee arriba a la izquierda, como la de la primera.
 
