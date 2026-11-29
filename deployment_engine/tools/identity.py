@@ -1404,6 +1404,23 @@ def _misma_mascara(declarada: str | None, puesta: str | None) -> bool:
     return ancho(declarada) == ancho(puesta)
 
 
+def validate_world(world: dict, lab: dict, env: dict) -> None:
+    """La declaración, comprobada contra el entorno Y contra lo que ya hay vivo.
+
+    Es la puerta que abre cualquier verbo que escriba o borre, no sólo el que calcula
+    el plan: `destroy` también actúa sobre `address_spaces` —retira las subredes de la
+    vista que caen en ellos—, así que si sólo validara el plan, una declaración copiada
+    y ampliada a mano borraría el rastro de otro laboratorio sin que nadie la hubiera
+    mirado. Validar en el plan y no en el destroy es validar el camino que menos riesgo
+    tiene.
+    """
+    validate(lab, env)
+    # El laboratorio de control no se despliega ni se destruye por espacios: su pool es
+    # el del servicio persistente y no declara redes que repartir.
+    if lab.get("kind", "topology") != "control":
+        _check_foreign_spaces(world, lab, env)
+
+
 def plan(world: dict, lab: dict, env: dict) -> dict:
     """Calcula qué hay que hacer, sin tocar el mundo.
 
@@ -1411,7 +1428,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     resultado lleva dos mitades: `effects` (lo que un humano lee) y `steps` (lo
     que Ansible ejecuta), y las dos salen del mismo cálculo.
     """
-    validate(lab, env)
+    validate_world(world, lab, env)
     name = lab["lab"]
     control = lab.get("kind", "topology") == "control"
     # El pool se llama como el laboratorio: un nombre, no dos. La letra por la que

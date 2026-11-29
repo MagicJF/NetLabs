@@ -187,9 +187,22 @@ def _tarea(playbook: str, nombre: str) -> dict:
     documento = yaml.safe_load(ruta.read_text())
     # Un playbook es una lista de plays y una tarea incluida es ya una lista de tareas.
     tareas = documento[0]["tasks"] if "tasks" in documento[0] else documento
-    for tarea in tareas:
+    # Una tarea puede vivir dentro de un `block` (el que captura el fallo para decirlo
+    # sin la credencial): buscar sólo en el primer nivel dejaría las suyas fuera.
+    pendientes = list(tareas)
+    encontradas = []
+    while pendientes:
+        tarea = pendientes.pop(0)
         if tarea.get("name") == nombre:
+            encontradas.append(tarea)
+        pendientes.extend(tarea.get("block") or [])
+    # El `block` que envuelve una tarea repite su nombre para que el informe lo enseñe;
+    # lo que se comprueba es la tarea de dentro, que es la que lleva las claves.
+    for tarea in encontradas:
+        if "block" not in tarea:
             return tarea
+    if encontradas:
+        return encontradas[0]
     raise AssertionError(f"{playbook}: no hay ninguna tarea llamada {nombre!r}")
 
 

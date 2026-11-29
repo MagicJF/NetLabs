@@ -13,6 +13,8 @@
     secrets: "{{ lookup('file', raiz ~ '/secrets.yml') | from_yaml }}"
     lab: "{{ lookup('file', raiz ~ '/labs/' ~ netlabs_lab ~ '/' ~ netlabs_lab ~ '.yml') | from_yaml }}"
   tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
     - include_tasks: ../tasks/world.yml
 
     - name: netlabs · calcular la diferencia

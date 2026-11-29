@@ -26,9 +26,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      # El motor sólo necesita PyYAML; yamllint se usa si está, y aquí está.
+      # El motor sólo necesita PyYAML; yamllint se usa si está, y aquí está. `ansible-core`
+      # se instala para que las pruebas del MOTOR (arranque lento, `no_log`) se ejecuten de
+      # verdad en vez de saltarse: sin él, `./netlabs check` seguiría en verde sin haber
+      # ejercitado las tareas.
       - name: Preparar el intérprete
-        run: python -m pip install --quiet --disable-pip-version-check pyyaml yamllint
+        run: python -m pip install --quiet --disable-pip-version-check pyyaml yamllint ansible-core
 
       - name: Comprobar el repositorio
         run: ./netlabs check

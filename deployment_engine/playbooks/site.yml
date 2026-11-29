@@ -20,6 +20,8 @@
     clave: "{{ env.management.tunnel.key | expanduser }}"
     puerto: "{{ env.management.tunnel.local_ssh_port }}"
   tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
     - include_tasks: ../tasks/world.yml
 
     - name: sitio · derivar su identidad

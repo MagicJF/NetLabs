@@ -1,8 +1,13 @@
 # PROPÓSITO:   esperar a una tarea del hipervisor sin dormir a ciegas: se sondea su
-#              estado con un tope y, si el tope se agota, es un fallo.
+#              estado con un tope y, si la tarea no dijo «OK», se decide con el estado
+#              REAL del invitado —no con la tarea muerta— si el motor sigue.
 # INVARIANTES: el sondeo pasa por la puerta (`pve.yml`), no por un `uri` suelto.
-#              El tope se declara siempre; no hay `sleep` fijo.
-# VER:         AGENTS.md §2, §3.5
+#              El tope se declara siempre; no hay `sleep` fijo ni reintentos infinitos.
+#              Cuando quien llama marca la tarea como arranque (`pve_arranque`), un
+#              `got timeout` con el invitado en pie es un AVISO y se sigue; si el
+#              invitado no está en pie, se falla con el motivo real. La decisión vive
+#              en `tools/arranque.py` (pura y probada), no en Jinja.
+# VER:         AGENTS.md §2, §3.5; docs/decisiones/0036-el-arranque-lento-no-aborta-el-apply.md
 
 - name: "PVE · esperar a la tarea {{ pve_do | default('') }}"
   include_tasks: pve.yml
@@ -14,12 +19,77 @@
     pve_retries: "{{ pve_tarea_intentos | default(60) }}"
     pve_delay: 2
 
+# El estado de la tarea se guarda ANTES de cualquier otra lectura: `pve_r` es una sola
+# variable compartida por todas las llamadas de la puerta, y la lectura del invitado la
+# pisaría. Sin esto, la decisión se tomaría sobre la última lectura y no sobre la tarea.
+- name: "PVE · lo que dijo la tarea de {{ pve_do | default('') }}"
+  ansible.builtin.set_fact:
+    pve_tarea_exit: "{{ pve_r.json.data.exitstatus | default('') }}"
+    pve_estado_invitado: ""
+    # Un veredicto vacío por defecto: las condiciones de abajo pueden nombrarlo aunque
+    # esta no sea una tarea de arranque, y una variable indefinida sería otro error
+    # tapado por el camino.
+    pve_veredicto: "{{ {'sigue': true, 'aviso': '', 'fallo': ''} }}"
+
+# Un `qmstart` con once tarjetas devuelve `got timeout` a los ~96 s aunque el invitado
+# acabe arrancando (medido). La tarea caducada no prueba que el arranque fallara: se le
+# pregunta al invitado, que es el hecho, y se le da un margen acotado —no un bucle— para
+# que un arranque que termina justo después de la tarea no se lea como caído.
+- name: "PVE · mirar el estado real de {{ guest.name }} tras una tarea que no dijo OK"
+  include_tasks: pve.yml
+  vars:
+    pve_method: GET
+    pve_path: "/nodes/{{ env.proxmox.node }}/{{ 'lxc' if guest.guest == 'lxc' else 'qemu' }}/{{ guest.vmid }}/status/current"
+    pve_do: "leer el estado real de {{ guest.name }}"
+    pve_status: [200, 500]
+    pve_until: "{{ (pve_r.json | default({}, true)).get('data', {}).get('status', '') == 'running' }}"
+    pve_retries: "{{ pve_arranque_intentos | default(15) }}"
+    pve_delay: 2
+    # Se lee el estado aunque el tope se agote: la decisión —y el motivo— la pone el
+    # veredicto de abajo, no un «Retries exceeded» que no dice nada del invitado.
+    pve_tolera_fallo: true
+  when:
+    - pve_tarea_exit != 'OK'
+    - pve_arranque | default(false) | bool
+
+- name: "PVE · el estado real con el que se quedó {{ guest.name }}"
+  ansible.builtin.set_fact:
+    pve_estado_invitado: "{{ (pve_r.json | default({}, true)).get('data', {}).get('status', '') }}"
+  when:
+    - pve_tarea_exit != 'OK'
+    - pve_arranque | default(false) | bool
+
+- name: "PVE · el veredicto del arranque de {{ guest.name }}"
+  ansible.builtin.set_fact:
+    pve_veredicto: >-
+      {{ pve_tarea_exit | netlabs_arranque_veredicto(
+           pve_estado_invitado | default(''), guest.name, guest.vmid, 'arrancar') }}
+  when: pve_arranque | default(false) | bool
+
+# El aviso va con nombre propio y en mayúsculas: un `apply` que sigue tras una tarea
+# caducada tiene que poder verse en el informe sin leer la traza entera.
+- name: "AVISO · el arranque de {{ guest.name }} tardó más de lo que la tarea espera"
+  ansible.builtin.debug:
+    msg: "{{ pve_veredicto.aviso }}"
+  when:
+    - pve_arranque | default(false) | bool
+    - pve_veredicto.aviso | default('') | length > 0
+
+- name: "el arranque de {{ guest.name }} no llegó a estar en pie"
+  ansible.builtin.fail:
+    msg: "{{ pve_veredicto.fallo }}"
+  when:
+    - pve_arranque | default(false) | bool
+    - not (pve_veredicto.sigue | default(false) | bool)
+
+# Cualquier otra tarea (crear, cambiar redes, retirar) conserva la regla de siempre: si
+# el hipervisor no dijo OK, el motor no sigue a ciegas.
 - name: la tarea del hipervisor terminó mal
   ansible.builtin.assert:
     that:
-      - pve_r.json.data.exitstatus is defined
-      - pve_r.json.data.exitstatus == 'OK'
+      - pve_tarea_exit == 'OK'
     fail_msg: >-
-      La API dijo {{ pve_r.json.data.exitstatus | default('sin estado') }} al
+      La API dijo «{{ pve_tarea_exit | default('sin estado') }}» al
       {{ pve_do | default('ejecutar la tarea') }}. La salida de la tarea está en el
       informe del hipervisor; el motor no sigue a ciegas.
+  when: not (pve_arranque | default(false) | bool)

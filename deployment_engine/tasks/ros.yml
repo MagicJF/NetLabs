@@ -10,13 +10,26 @@
 # El laboratorio nombra la credencial; el valor vive en secrets.yml. Se resuelve una
 # vez por router: si el nombre no apunta a ninguna clave, se para aquí con el nombre
 # delante, en vez de fallar más tarde en el login sin decir de dónde salía.
+#
+# El paso lleva `no_log` porque el valor que resuelve ES la credencial, y un fallo suyo
+# sin rescate sólo diría «the output has been hidden». El bloque lo captura y vuelve a
+# parar con el mensaje saneado: se ve qué nombre no estaba y no se ve la clave. Es el
+# mismo criterio que ya usan las lecturas de más abajo para no perder la ruta.
 - name: "RouterOS · resolver la clave declarada para {{ router.name }}"
-  ansible.builtin.set_fact:
-    ros_clave: "{{ router | netlabs_ros_clave(secrets) }}"
-  # El valor es una credencial: sin `no_log` sale en la salida detallada de Ansible
-  # —y `netlabs` la guarda en logs/— cada vez que se resuelve. Se calla la tarea
-  # entera, como ya se hace con la clave del servicio de gestión.
-  no_log: true
+  block:
+    - name: "RouterOS · resolver la clave declarada para {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_clave: "{{ router | netlabs_ros_clave(secrets) }}"
+      # El valor es una credencial: sin `no_log` sale en la salida detallada de Ansible
+      # —y `netlabs` la guarda en logs/— cada vez que se resuelve. Se calla la tarea
+      # entera, como ya se hace con la clave del servicio de gestión.
+      no_log: true
+  rescue:
+    - name: "RouterOS · la clave declarada para {{ router.name }} no se pudo resolver"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
 
 # La clave del router no puede ponerla el script de arranque: el agente ejecuta con
 # una política sin `sensitive` y `/user set` falla con "not enough permissions (9)"
@@ -144,29 +157,47 @@
         msg: "{{ router.name }}: lectura del interior fallida; la ruta y el estado están arriba."
 
 - name: "RouterOS · ordenar lo leído"
-  # Lo leído se ordena por la clave que trae cada lectura, no por el orden en que
-  # salieron: un diccionario montado sobre dos listas paralelas miente en cuanto una se
-  # descuadra, y entonces el motor ve un equipo vacío y le propone escribir lo que ya
-  # tiene (y RouterOS le contesta «already have»).
-  ansible.builtin.set_fact:
-    ros_current: >-
-      {{ dict(ros_lecturas.results | map(attribute='ros_lectura') | map(attribute='clave')
-              | zip(ros_lecturas.results | map(attribute='json') | list)) }}
-  # `ros_current` es lo leído, con las claves de `/rest/snmp/community` dentro: un `set_fact`
-  # sin `no_log` imprime el hecho entero con `-v` y el lanzador lo guarda en logs/.
-  no_log: true
+  block:
+    - name: "RouterOS · ordenar lo leído"
+      # Lo leído se ordena por la clave que trae cada lectura, no por el orden en que
+      # salieron: un diccionario montado sobre dos listas paralelas miente en cuanto una se
+      # descuadra, y entonces el motor ve un equipo vacío y le propone escribir lo que ya
+      # tiene (y RouterOS le contesta «already have»).
+      ansible.builtin.set_fact:
+        ros_current: >-
+          {{ dict(ros_lecturas.results | map(attribute='ros_lectura') | map(attribute='clave')
+                  | zip(ros_lecturas.results | map(attribute='json') | list)) }}
+      # `ros_current` es lo leído, con las claves de `/rest/snmp/community` dentro: un `set_fact`
+      # sin `no_log` imprime el hecho entero con `-v` y el lanzador lo guarda en logs/.
+      no_log: true
+  rescue:
+    - name: "RouterOS · lo leído de {{ router.name }} no se pudo ordenar"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
 
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
-  ansible.builtin.set_fact:
-    ros_ops: >-
-      {{ router | netlabs_ros_ops(ros_current, ros_clave, secrets,
-         env.management.address_space, env.observabilidad | default({}),
-         env.dns | default({})) }}
-  # `ros_ops` lleva el cuerpo de cada escritura, y una escritura —el alta de usuario, o la
-  # identidad SNMP v3— contiene la clave: sin `no_log` el hecho entero se imprime con `-v` y
-  # el lanzador lo guarda en logs/. El diagnóstico no se pierde: la tarea de abajo enseña la
-  # diferencia por su `effect`, que nunca nombra una clave.
-  no_log: true
+  block:
+    - name: "RouterOS · calcular la diferencia de {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_ops: >-
+          {{ router | netlabs_ros_ops(ros_current, ros_clave, secrets,
+             env.management.address_space, env.observabilidad | default({}),
+             env.dns | default({})) }}
+      # `ros_ops` lleva el cuerpo de cada escritura, y una escritura —el alta de usuario, o la
+      # identidad SNMP v3— contiene la clave: sin `no_log` el hecho entero se imprime con `-v` y
+      # el lanzador lo guarda en logs/. El diagnóstico no se pierde: la tarea de abajo enseña la
+      # diferencia por su `effect`, que nunca nombra una clave.
+      no_log: true
+  rescue:
+    # El cálculo lleva la clave dentro; el MOTIVO de que falle no. Se vuelve a parar con él
+    # saneado, en vez de dejar «the output has been hidden» como única pista.
+    - name: "RouterOS · la diferencia de {{ router.name }} no se pudo calcular"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
 
 - name: "RouterOS · enseñar la diferencia de {{ router.name }}"
   ansible.builtin.debug:
@@ -174,44 +205,55 @@
   when: ros_ops | length > 0
 
 - name: "RouterOS · escribir en {{ router.name }}"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_op.path }}"
-    method: "{{ ros_op.method }}"
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    # Con `body_format: json` y sin cuerpo, el módulo manda el literal `null` como
-    # cuerpo del DELETE —comprobado leyendo la petición—, y RouterOS no contesta a un
-    # DELETE con cuerpo: la conexión se queda colgada hasta el tope y el apply se para
-    # con un «Connection failure: timed out» que no dice nada del laboratorio. El
-    # formato se pide sólo cuando hay cuerpo que mandar.
-    body_format: "{{ 'json' if ros_op.body is defined else omit }}"
-    body: "{{ ros_op.body | default(omit) }}"
-    status_code: [200, 201, 204]
-    timeout: 30
-  # Las que esperan a que las demás hayan terminado no van aquí: van en el paso de
-  # abajo. Ver el porqué en el comentario de ese paso.
-  loop: "{{ ros_ops | rejectattr('tras_restricciones', 'defined') | list }}"
-  loop_control:
-    loop_var: ros_op
-    label: "{{ ros_op.effect }}"
-  # El cuerpo de una escritura lleva la clave del router (alta de usuario), y el
-  # informe del apply acaba en logs/: sin `no_log` esa clave queda escrita en disco.
-  # El diagnóstico no se pierde —qué recurso y qué operación—: lo imprime la tarea de
-  # arriba, que enseña la diferencia; lo único que se calla es el cuerpo.
-  no_log: true
-  # Sólo se emite una llamada cuando hay diferencia, así que cada una es un cambio
-  # de verdad. El módulo `uri` no lo marca por su cuenta y el `changed` del apply
-  # tiene que decir la verdad: si escribió, cambió.
-  changed_when: ros_op.method != 'GET'
-  # Un DELETE a RouterOS se aplica pero su respuesta no siempre vuelve: la petición
-  # muere en el tope y el `uri` devuelve -1. El borrado sí ocurrió —se comprueba
-  # abajo, releyendo—, así que no se da por fallo aquí; lo que no quede aplicado lo
-  # canta la comprobación de después.
-  register: ros_escritura
-  failed_when: >-
-    (ros_escritura.status | default(0)) not in [200, 201, 204] and
-    not (ros_escritura.status | default(0) == -1 and ros_op.method == 'DELETE')
+  block:
+    - name: "RouterOS · escribir en {{ router.name }}"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_op.path }}"
+        method: "{{ ros_op.method }}"
+        url_username: "{{ ros_user }}"
+        url_password: "{{ ros_clave }}"
+        force_basic_auth: true
+        # Con `body_format: json` y sin cuerpo, el módulo manda el literal `null` como
+        # cuerpo del DELETE —comprobado leyendo la petición—, y RouterOS no contesta a un
+        # DELETE con cuerpo: la conexión se queda colgada hasta el tope y el apply se para
+        # con un «Connection failure: timed out» que no dice nada del laboratorio. El
+        # formato se pide sólo cuando hay cuerpo que mandar.
+        body_format: "{{ 'json' if ros_op.body is defined else omit }}"
+        body: "{{ ros_op.body | default(omit) }}"
+        status_code: [200, 201, 204]
+        timeout: 30
+      # Las que esperan a que las demás hayan terminado no van aquí: van en el paso de
+      # abajo. Ver el porqué en el comentario de ese paso.
+      loop: "{{ ros_ops | rejectattr('tras_restricciones', 'defined') | list }}"
+      loop_control:
+        loop_var: ros_op
+        label: "{{ ros_op.effect }}"
+      # El cuerpo de una escritura lleva la clave del router (alta de usuario), y el
+      # informe del apply acaba en logs/: sin `no_log` esa clave queda escrita en disco.
+      # El diagnóstico no se pierde —qué recurso y qué operación—: lo imprime la tarea de
+      # arriba, que enseña la diferencia; lo único que se calla es el cuerpo.
+      no_log: true
+      # Sólo se emite una llamada cuando hay diferencia, así que cada una es un cambio
+      # de verdad. El módulo `uri` no lo marca por su cuenta y el `changed` del apply
+      # tiene que decir la verdad: si escribió, cambió.
+      changed_when: ros_op.method != 'GET'
+      # Un DELETE a RouterOS se aplica pero su respuesta no siempre vuelve: la petición
+      # muere en el tope y el `uri` devuelve -1. El borrado sí ocurrió —se comprueba
+      # abajo, releyendo—, así que no se da por fallo aquí; lo que no quede aplicado lo
+      # canta la comprobación de después.
+      register: ros_escritura
+      failed_when: >-
+        (ros_escritura.status | default(0)) not in [200, 201, 204] and
+        not (ros_escritura.status | default(0) == -1 and ros_op.method == 'DELETE')
+  rescue:
+    # Una escritura fallida con `no_log` sólo decía «the output has been hidden». Se
+    # publica qué operación —efecto, sin cuerpo— y su estado, saneado. El resultado de un
+    # bucle es el del bucle: el estado vive en cada elemento fallido, no arriba.
+    - name: "RouterOS · una escritura en {{ router.name }} falló"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result | netlabs_resumen_de_fallos(secrets) }}.
+          El motor no sigue a ciegas.
 
 # El encendido de SNMP, en su propio paso y sólo después de que el anterior haya
 # terminado entero. No basta con ponerlo el último de la lista: una llamada que falla
@@ -220,31 +262,40 @@
 # restricción falla, el play se para antes de encender y el servicio queda apagado,
 # que es el fallo inocuo; encendido y abierto es el que no se admite.
 - name: "RouterOS · encender SNMP en {{ router.name }} con la comunidad ya acotada"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_op.path }}"
-    method: "{{ ros_op.method }}"
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    # Con `body_format: json` y sin cuerpo, el módulo manda el literal `null` como
-    # cuerpo del DELETE —comprobado leyendo la petición—, y RouterOS no contesta a un
-    # DELETE con cuerpo: la conexión se queda colgada hasta el tope y el apply se para
-    # con un «Connection failure: timed out» que no dice nada del laboratorio. El
-    # formato se pide sólo cuando hay cuerpo que mandar.
-    body_format: "{{ 'json' if ros_op.body is defined else omit }}"
-    body: "{{ ros_op.body | default(omit) }}"
-    status_code: [200, 201, 204]
-    timeout: 30
-  loop: "{{ ros_ops | selectattr('tras_restricciones', 'defined') | list }}"
-  loop_control:
-    loop_var: ros_op
-    label: "{{ ros_op.effect }}"
-  no_log: true
-  changed_when: ros_op.method != 'GET'
-  register: ros_escritura_tardia
-  failed_when: >-
-    (ros_escritura_tardia.status | default(0)) not in [200, 201, 204] and
-    not (ros_escritura_tardia.status | default(0) == -1 and ros_op.method == 'DELETE')
+  block:
+    - name: "RouterOS · encender SNMP en {{ router.name }} con la comunidad ya acotada"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_op.path }}"
+        method: "{{ ros_op.method }}"
+        url_username: "{{ ros_user }}"
+        url_password: "{{ ros_clave }}"
+        force_basic_auth: true
+        # Con `body_format: json` y sin cuerpo, el módulo manda el literal `null` como
+        # cuerpo del DELETE —comprobado leyendo la petición—, y RouterOS no contesta a un
+        # DELETE con cuerpo: la conexión se queda colgada hasta el tope y el apply se para
+        # con un «Connection failure: timed out» que no dice nada del laboratorio. El
+        # formato se pide sólo cuando hay cuerpo que mandar.
+        body_format: "{{ 'json' if ros_op.body is defined else omit }}"
+        body: "{{ ros_op.body | default(omit) }}"
+        status_code: [200, 201, 204]
+        timeout: 30
+      loop: "{{ ros_ops | selectattr('tras_restricciones', 'defined') | list }}"
+      loop_control:
+        loop_var: ros_op
+        label: "{{ ros_op.effect }}"
+      no_log: true
+      changed_when: ros_op.method != 'GET'
+      register: ros_escritura_tardia
+      failed_when: >-
+        (ros_escritura_tardia.status | default(0)) not in [200, 201, 204] and
+        not (ros_escritura_tardia.status | default(0) == -1 and ros_op.method == 'DELETE')
+  rescue:
+    - name: "RouterOS · el encendido de SNMP en {{ router.name }} falló"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result
+             | netlabs_resumen_de_fallos(secrets, 'encender SNMP') }}.
+          El motor no sigue a ciegas.
 
 # Y se lee de vuelta para no dar por bueno lo que no se puede comprobar: si una
 # escritura se perdió —o el borrado no llegó a ocurrir—, la diferencia seguirá ahí y
@@ -287,15 +338,23 @@
         msg: "{{ router.name }}: relectura del interior fallida; la ruta y el estado están arriba."
 
 - name: "RouterOS · lo que se dijo y no quedó en {{ router.name }}"
-  ansible.builtin.set_fact:
-    ros_resto: >-
-      {{ router | netlabs_ros_ops(dict(ros_relecturas.results
-           | map(attribute='ros_lectura') | map(attribute='clave') | zip(ros_relecturas.results | map(attribute='json')
-           | list)), ros_clave, secrets, env.management.address_space,
-           env.observabilidad | default({}), env.dns | default({})) }}
-  # `ros_resto` es otra diferencia calculada: lleva los mismos cuerpos con clave que `ros_ops`.
-  # Se calla el hecho; lo que se dice en voz alta —si queda algo— es su `effect`, más abajo.
-  no_log: true
+  block:
+    - name: "RouterOS · lo que se dijo y no quedó en {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_resto: >-
+          {{ router | netlabs_ros_ops(dict(ros_relecturas.results
+               | map(attribute='ros_lectura') | map(attribute='clave') | zip(ros_relecturas.results | map(attribute='json')
+               | list)), ros_clave, secrets, env.management.address_space,
+               env.observabilidad | default({}), env.dns | default({})) }}
+      # `ros_resto` es otra diferencia calculada: lleva los mismos cuerpos con clave que `ros_ops`.
+      # Se calla el hecho; lo que se dice en voz alta —si queda algo— es su `effect`, más abajo.
+      no_log: true
+  rescue:
+    - name: "RouterOS · la comprobación final de {{ router.name }} no se pudo calcular"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
 
 - name: "RouterOS · dar el cambio por bueno sólo si de verdad está en {{ router.name }}"
   ansible.builtin.assert:
