@@ -68,3 +68,14 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   `10.30.0.103:8080` (el invitado de gestión) con copia de seguridad del
   `Caddyfile`; el cambio vive fuera del repositorio, en el contenedor de Caddy.
   La consola responde en `https://netxms.matadepera.eu/nxmc/`.
+- **La consola la publica un Caddy de dentro del VPS, no el túnel.** La ruta que
+  usa el dueño es `netxms.matadepera.eu` → por DNS a la IP del VPS (`54.36.168.83`)
+  → el Caddy del invitado `caddy` del VPS en su `443` → `reverse_proxy
+  http://10.30.0.103:8080` (el Tomcat del invitado de gestión) → la consola. El
+  nombre **no** resuelve a casa, así que el túnel inverso no participa en esa ruta.
+- **El `443` del invitado no escucha: el túnel publicaba un puerto muerto.** El
+  reenvío era `-R 8443:localhost:443`, pero la consola escucha en el `8080` y en el
+  `443` no hay nada (`ss -ltn` dentro del invitado lo confirma). El `8443` del nodo
+  de control escuchaba, pero cada visita moría con `connection reset by peer`.
+  Ahora el reenvío apunta al `8080`, el puerto real de la consola. El porqué, en el
+  [`ADR 0031`](../../docs/decisiones/0031-la-consola-se-publica-en-su-puerto-real.md).
