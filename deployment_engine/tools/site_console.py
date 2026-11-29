@@ -1,7 +1,8 @@
 # PROPÓSITO:   abrir el camino la primera vez: entrar por la consola de la API al
 #              invitado de gestión y dejarlo con un túnel inverso hacia el nodo de
-#              control, como servicio que se levanta solo. Después de esto, la consola
-#              no se vuelve a usar.
+#              control, como servicio que se levanta solo. Aquí vive también el guion
+#              del túnel —función pura del entorno— para que `apply --site` pueda
+#              dejar al día un túnel que YA estaba abierto sin volver a la consola.
 # INVARIANTES: la clave privada del túnel va en el script y no se imprime nunca.
 #              El script se ejecuta en UNA línea (base64) para que la consola no tenga
 #              que interpretar heredocs línea a línea.
@@ -22,16 +23,53 @@ import console  # noqa: E402
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 
 
-def script(env: dict, secrets: dict, clave_privada: str) -> str:
+def contenido_de_tunel(env: dict, secrets: dict) -> str:
+    """El `/etc/netlabs/tunnel.sh` declarado: los dos reenvíos del invitado de gestión.
+
+    La consola web (el WAR) la sirve el conector HTTP de Tomcat, en el `8080` del
+    invitado: en su `443` NO escucha nadie. Publicar el `443` dejaba el reenvío del
+    nodo apuntando a un puerto muerto —el puerto escuchaba pero cada visita moría
+    con «connection reset by peer»—. El destino es el puerto REAL de la consola;
+    `local_web_port` sigue siendo el puerto que se publica en el nodo de control.
+
+    Es función pura del entorno: la usa la consola al abrir el camino la primera vez
+    y `apply --site` para dejar al día un túnel que ya estaba abierto.
+    """
     tunel = env["management"]["tunnel"]
     ssh_port = tunel["local_ssh_port"]
     web_port = tunel["local_web_port"]
-    # La consola web (el WAR) la sirve el conector HTTP de Tomcat, en el 8080 del
-    # invitado: en su 443 NO escucha nadie. Publicar el 443 dejaba el reenvío del
-    # nodo apuntando a un puerto muerto —el puerto escuchaba pero cada visita moría
-    # con «connection reset by peer»—. El destino es el puerto REAL de la consola;
-    # `web_port` sigue siendo el puerto que se publica en el nodo de control.
     destino = f"{secrets['pve_tunnel_usuario']}@{secrets['pve_tunnel_salida_host']}"
+    return f"""#!/bin/sh
+exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \\
+  -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
+  -o TCPKeepAlive=yes \\
+  -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
+  -p {secrets['pve_tunnel_salida_puerto']} {destino}
+"""
+
+
+def cambios_del_tunel(actual: str | None, env: dict, secrets: dict) -> tuple[bool, str]:
+    """¿Hay que reescribir el guion del túnel de un invitado que ya existe?
+
+    Devuelve si cambia y el contenido declarado. Un túnel abierto ANTES de este cambio
+    publicaba el `443` muerto del invitado: repetir `apply --site` tenía que corregirlo,
+    no conservarlo. Con el camino ya abierto no se vuelve a la consola —se usa una sola
+    vez—, así que quien converge lee lo que el invitado tiene, lo compara con lo
+    declarado y sólo escribe si difieren: un túnel ya al día no se toca (`docs/diseno.md`
+    §2.7). Sin guion en el invitado (`actual` nulo) hay que escribirlo.
+    """
+    deseado = contenido_de_tunel(env, secrets)
+    return (actual or "").rstrip("\n") != deseado.rstrip("\n"), deseado
+
+
+def script(env: dict, secrets: dict, clave_privada: str) -> str:
+    """El guion que la consola escribe en el invitado la PRIMERA vez.
+
+    Deja la clave del túnel, la autoriza para su propio `sshd`, escribe su guion como
+    servicio y lo levanta. Se ejecuta cuando el camino aún no está abierto; después no
+    se vuelve a la consola: el guion se deja al día por el propio camino.
+    """
     return f"""mkdir -p /root/.ssh /etc/netlabs
 cat > /root/.ssh/netlabs_tunnel <<'NETLABSKEY'
 {clave_privada.rstrip()}
@@ -44,14 +82,7 @@ if ! grep -q '^netlabs-tunnel' /root/.ssh/authorized_keys 2>/dev/null; then
   cat /root/.ssh/netlabs_tunnel.pub | sed 's/^/netlabs-tunnel /' >> /root/.ssh/authorized_keys || true
 fi
 cat > /etc/netlabs/tunnel.sh <<'NETLABSSH'
-#!/bin/sh
-exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
-  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \\
-  -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
-  -o TCPKeepAlive=yes \\
-  -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
-  -p {secrets['pve_tunnel_salida_puerto']} {destino}
-NETLABSSH
+{contenido_de_tunel(env, secrets)}NETLABSSH
 chmod 755 /etc/netlabs/tunnel.sh
 cat > /etc/systemd/system/netlabs-tunnel.service <<'NETLABSUNIT'
 [Unit]
