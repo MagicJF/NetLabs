@@ -2,8 +2,11 @@
 # El aseo del repositorio: retira los worktrees que dejaron los agentes y borra
 # las ramas que ya están dentro de main. Es una tarea que termina; no vigila nada.
 # Se versiona aquí y NO se instala solo: `systemctl --user link` lo pone en su sitio.
-Description=Aseo semanal del repositorio netlabs (worktrees y ramas ya mezclados)
+# Lo lanza el temporizador a diario y, sobre todo, el vigilante de PRs tras cada
+# mezcla (`systemctl --user cat puerta-netlabs.service`); ver systemd/README.md.
+Description=Aseo diario del repositorio netlabs (worktrees y ramas ya mezclados)
 Documentation=file:%h/repos/netlabs/AGENTS.md
+Documentation=file:%h/repos/netlabs/systemd/README.md
 After=network-online.target
 # Sin red también se puede asear lo local: no se espera al remoto para arrancar.
 Wants=network-online.target
@@ -15,6 +18,7 @@ ExecStart=%h/repos/netlabs/netlabs limpia
 Environment=HOME=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Un aseo no debe competir con el trabajo que está mirando: baja prioridad y nada
-# de reinicios. Si falla, el próximo lunes vuelve a intentarlo.
+# de reinicios. Si falla, la próxima pasada (la mezcla siguiente o el día
+# siguiente) vuelve a intentarlo: no borra nada a medias ni deja el árbol peor.
 Nice=10
 IOSchedulingClass=idle
