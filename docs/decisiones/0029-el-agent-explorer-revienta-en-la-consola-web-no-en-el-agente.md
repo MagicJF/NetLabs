@@ -123,3 +123,11 @@ verificación por `sha256` y ata el motor a los entresijos de un tercero. Se rec
   y la copia desempaquetada que Tomcat deja en `webapps/nxmc/`: al desaparecer la marca, el siguiente
   `apply` descarga el WAR nuevo, comprueba su `sha256` y sólo entonces lo mueve a su sitio. Sin ese
   borrado, el operador aplica la declaración nueva y sigue mirando la consola defectuosa.
+
+## No confundir con «Access denied»
+
+Hay **otro** aviso que también sale en el Agent Explorer y que **no** es éste: «Cannot load effective
+agent configuration: Access denied». Aquél es un **acceso denegado del propio agente** —sólo contesta
+la lectura de su configuración a un servidor maestro— y se arregla en el motor, no en la consola. Está
+medido y decidido en el **ADR 0035**. Si el aviso dice «display must not be null», es este ADR; si dice
+«Access denied», es el 0035. No son el mismo fallo ni se arreglan en el mismo sitio.

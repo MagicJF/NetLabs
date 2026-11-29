@@ -6,6 +6,7 @@
 #              Cada rechazo probado comprueba el MOTIVO, no sólo que falle.
 # VER:         deployment_engine/tools/identity.py
 
+import configparser
 import copy
 import pathlib
 import re
@@ -1474,9 +1475,22 @@ class ElAgenteDeLaVista(unittest.TestCase):
         fichero = next(f for f in config["files"] if f["path"] == identity.NXAGENTE_CONF)
         # La vista y nadie más, como MAESTRA: leer la configuración del agente —lo que hace
         # la consola web al abrir su ficha— sólo lo concede la lista maestra, y no hay un
-        # escalón de sólo lectura que la incluya (medido; ADR 0035).
-        self.assertIn("MasterServers=10.30.0.0/16", fichero["content"])
-        self.assertNotIn("ControlServers", fichero["content"])
+        # escalón de sólo lectura que la incluya (medido; ADR 0035). Se lee el fichero como
+        # lo leería el agente —INI, no una cadena suelta— para comprobar el PERMISO por su
+        # valor y no por cómo esté redactado el comentario de al lado: cambiar el espacio de
+        # gestión o colar una lista más débil tiene que doler aquí.
+        core = configparser.ConfigParser(interpolation=None)
+        core.read_string(fichero["content"])
+        self.assertIn("CORE", core)
+        claves = {k.lower() for k in core["CORE"]}
+        self.assertIn("masterservers", claves)
+        maestras = [d.strip() for d in core["CORE"]["MasterServers"].split(",")]
+        self.assertIn(env["management"]["address_space"], maestras)
+        # `Servers` y `ControlServers` son escalones por debajo de la maestra: no dan la
+        # lectura de la configuración, así que el motor no declara dos listas para el mismo
+        # espacio. Si apareciera una, sería una segunda verdad y esta prueba la caza.
+        self.assertNotIn("servers", claves)
+        self.assertNotIn("controlservers", claves)
         # Escribir la configuración no es haberla releído: el fichero reinicia el servicio.
         self.assertEqual(fichero["restart"], "netxms-agent")
         # Y el área declarada sigue viéndose en la ficha: no se sustituye por las cuatro
