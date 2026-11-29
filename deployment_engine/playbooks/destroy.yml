@@ -44,6 +44,14 @@
           servicio persistente: no es un laboratorio efímero y no se retira desde la
           herramienta. Lo persistente sobrevive a los destroy de los demás.
 
+    - name: destroy · la declaración se comprueba contra el entorno y contra el mundo
+      ansible.builtin.set_fact:
+        # La misma puerta que abre `plan`. Sin ella, este verbo borraría las subredes que
+        # caen en `address_spaces` sin haber mirado antes si ese espacio pisa la red de
+        # gestión o el de otro laboratorio vivo: un rango copiado y ampliado a mano se
+        # llevaría por delante el rastro de otro, y el destroy se declara limpio.
+        declaracion_comprobada: "{{ world | netlabs_validar_mundo(lab, env) }}"
+
     - name: destroy · calcular qué es de este laboratorio
       ansible.builtin.set_fact:
         pool: "{{ lab.lab }}"

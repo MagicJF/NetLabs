@@ -603,6 +603,48 @@ class Rechazos(unittest.TestCase):
         self.assertEqual(rehacer[0]["built"]["vmid"], 200)
 
 
+class LaPuertaDeLosVerbosQueBorran(unittest.TestCase):
+    """`destroy` comprueba lo declarado como `plan`: también borra por espacio de direcciones.
+
+    El destroy retira de la vista las subredes que caen en `address_spaces` y las rutas
+    hacia esas redes. Si la única puerta fuera la del plan, una declaración copiada y
+    ampliada a mano —sin plan de por medio— se llevaría por delante el rastro de otro
+    laboratorio o rutas de la red de gestión.
+    """
+
+    PUENTE_AJENO = {"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1p1_wsp1p1"}
+
+    def test_un_espacio_que_pisa_el_de_otro_laboratorio_vivo_se_rechaza_sin_pasar_por_el_plan(self):
+        with self.assertRaisesRegex(identity.LabError, "se pisa con el de 'otro'"):
+            identity.validate_world(mundo(bridges=[self.PUENTE_AJENO]),
+                                    laboratorio(), entorno())
+
+    def test_un_espacio_que_pisa_la_red_de_gestion_se_rechaza_sin_pasar_por_el_plan(self):
+        lab = copy.deepcopy(laboratorio())
+        lab["address_spaces"] = ["10.30.1.0/24"]
+        with self.assertRaisesRegex(identity.LabError, "red de gestión"):
+            identity.validate_world(mundo(), lab, entorno())
+
+    def test_un_mundo_limpio_pasa_la_puerta(self):
+        """Sin esto, la puerta podría rechazarlo todo y pasar por «estricta»."""
+        self.assertIsNone(identity.validate_world(mundo(), laboratorio(), entorno()))
+
+    def test_el_destroy_abre_la_puerta_antes_de_tocar_la_vista(self):
+        """Medido en el código: la comprobación va antes de `netxms_retirar.yml`.
+
+        El orden es el requisito —«comprobar antes de tocar nada»—: si la puerta se
+        incluyera después, las subredes ya estarían borradas cuando dijera que no.
+        """
+        lineas = (RAIZ / "deployment_engine" / "playbooks" / "destroy.yml").read_text(
+            encoding="utf-8").splitlines()
+        puerta = next(n for n, linea in enumerate(lineas, 1)
+                      if "netlabs_validar_mundo" in linea)
+        vista = next(n for n, linea in enumerate(lineas, 1)
+                     if "tasks/netxms_retirar.yml" in linea)
+        self.assertLess(puerta, vista)
+
+
 class ElPlanDeControl(unittest.TestCase):
     """Un laboratorio de control adopta un invitado que ya existía; no lo crea."""
 

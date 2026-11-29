@@ -168,6 +168,9 @@ class FilterModule:
             "netlabs_con_config": netlabs_con_config,
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
+            # La misma puerta que abre `plan`, para los verbos que escriben o borran sin
+            # pasar por él: `destroy` borra subredes por espacio de direcciones.
+            "netlabs_validar_mundo": lambda world, lab, env: identity.validate_world(world, lab, env) or True,
             "netlabs_site": lambda world, env: identity.site(world, env),
             "netlabs_docs": lambda lab, env: identity.render_docs(lab, env),
             "netlabs_create_body": _create_body,
