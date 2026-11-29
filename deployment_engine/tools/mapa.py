@@ -352,28 +352,29 @@ def hueco_de(donde: dict, rol: str) -> tuple:
     return max(ancho, HUECO_MINIMO), max(alto, HUECO_MINIMO)
 
 
-def _interfaz(interfaces: dict, rol: str, puerto: int) -> int:
-    """El número con el que la vista conoce la interfaz de ese puerto, o 0 si no la tiene.
+def _interfaz(interfaces: dict, rol: str, nombre: str) -> int:
+    """El número con el que la vista conoce la interfaz de esa boca, o 0 si no la tiene.
 
-    La vista llama a las interfaces de un equipo como las llama el equipo —`ether1`,
-    `ether2`…— y el puerto `p3` del plano es su `ether3`: es la misma convención con la que
-    el motor conecta cada tarjeta, así que no hay nada que adivinar. Una interfaz que la
+    La vista llama a las interfaces de un equipo como las llama el equipo, tras la
+    renombrada del motor: `ether1`, `ether2`… en un equipo sin modelo, y el nombre real
+    de la boca (`sfp-sfpplus1`) en un aparato de catálogo. Por eso se busca por **ese**
+    nombre, no por un `ether{N}` de fábrica que ya no es su nombre. Una interfaz que la
     vista no haya descubierto —el equipo acaba de registrarse— llega como 0 y el cable se
     dibuja igual, sin atar.
     """
-    return int((interfaces.get(rol) or {}).get(f"ether{puerto}") or 0)
+    return int((interfaces.get(rol) or {}).get(nombre) or 0)
 
 
-def _puerto(puerto: int) -> str:
-    """Cómo se rotula una punta del cable: su puerto, y nada más.
+def _puerto(puerto) -> str:
+    """Cómo se rotula una punta del cable: el nombre de su boca, y nada más.
 
-    La interfaz —`ether3`— sigue viajando con el cable: va en el número de interfaz del
-    enlace, que es lo que la vista necesita para atar la punta al equipo. En el rótulo no:
-    cuatro cables que entran por un switch escribían «p1 ether1», «p2 ether2»… tan juntos que
-    se pisaban unos a otros y no se leía ninguno. El puerto sí se lee, y es lo que ata el
-    cable con el plano.
+    En un aparato de catálogo es el nombre real (`sfp-sfpplus1`); en un equipo sin modelo
+    es su número (`p1`). La interfaz de la vista sigue viajando con el cable —va en el
+    número de interfaz del enlace—, pero en el rótulo no: cuatro cables que entran por un
+    switch escribían «p1 ether1», «p2 ether2»… tan juntos que se pisaban. Lo que se lee
+    es la boca, y es lo que ata el cable con el plano.
     """
-    return f"p{puerto}"
+    return puerto if isinstance(puerto, str) else f"p{puerto}"
 
 
 def tamano_del_grupo(textos: list) -> tuple:
@@ -485,26 +486,35 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
         })
 
     enlaces, trazos = [], []
+    import identity  # noqa: PLC0415  (los módulos viven en tools/)
+    nodo_de = {n["role"]: n for n in lab["nodes"]}
     for cable in lab.get("links") or []:
-        una, punta_a = cable["a"]["node"], int(cable["a"]["port"])
-        otra, punta_z = cable["z"]["node"], int(cable["z"]["port"])
+        una, punta_a = cable["a"]["node"], cable["a"]["port"]
+        otra, punta_z = cable["z"]["node"], cable["z"]["port"]
         if una not in elemento_de or otra not in elemento_de:
             continue
         trazos.append((en_donde[una], en_donde[otra]))
+        # La boca con su nombre: el del aparato (`sfp-sfpplus1`) si el equipo declara
+        # modelo, o `p{N}` si no. La interfaz que la vista conoce se busca por el nombre
+        # de RouterOS de esa boca, que también es el real tras la renombrada del motor.
+        boca_a = identity.etiqueta_de_pata(nodo_de[una], punta_a)
+        boca_z = identity.etiqueta_de_pata(nodo_de[otra], punta_z)
         # El nombre del cable —`e_swc1p1_rta1p1`, el de su puente— no se dibuja en el mapa:
         # la vista lo pone en el centro del enlace y tapa el cable. Va en la configuración
         # del enlace, que es donde la vista lo guarda sin enseñarlo. Cada punta dice su
-        # puerto —`p1`, `p2`—: la interfaz viaja atada al enlace, sin rótulo, porque en la
-        # punta se pisaba con las de al lado.
+        # boca —`sfp-sfpplus1`, `p2`—: la interfaz viaja atada al enlace, sin rótulo, porque
+        # en la punta se pisaba con las de al lado.
         nombre_cable = str(nombres.get(una, {}).get(punta_a) or "")
         enlaces.append({
             "element1": elemento_de[una], "element2": elemento_de[otra],
-            "interface1": _interfaz(interfaces, una, punta_a),
-            "interface2": _interfaz(interfaces, otra, punta_z),
+            "interface1": _interfaz(interfaces, una,
+                                    identity.nombre_de_routeros(nodo_de[una], punta_a)),
+            "interface2": _interfaz(interfaces, otra,
+                                    identity.nombre_de_routeros(nodo_de[otra], punta_z)),
             "type": 0, "flags": 0,
             "name": "",
-            "connectorName1": _puerto(punta_a),
-            "connectorName2": _puerto(punta_z),
+            "connectorName1": _puerto(boca_a),
+            "connectorName2": _puerto(boca_z),
             "colorSource": 0, "color": 0, "colorProvider": "",
             "config": json.dumps({"dciList": [], "cableName": nombre_cable}, ensure_ascii=False),
         })

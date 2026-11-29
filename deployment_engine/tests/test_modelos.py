@@ -1,0 +1,458 @@
+# PROPÓSITO:   las pruebas del aparato que un equipo declara (`model`): que el catálogo
+#              cubra el rango de aparatos de verdad —pequeños, medianos y grandes, routers
+#              y switches— con SUS bocas en orden, que un cable a una boca que el aparato
+#              no tiene sea un error, que un aparato que no cabe entero en un invitado lo
+#              diga, y que el motor nombre cada tarjeta como su aparato la llama y emule el
+#              aparato COMPLETO —las bocas sin cable caídas—.
+# INVARIANTES: ninguna prueba habla con la API ni escribe en el repositorio; corren con la
+#              biblioteca estándar (unittest), sin instalar nada.
+#              Cada rechazo probado comprueba el MOTIVO, no sólo que falle.
+# VER:         deployment_engine/tools/modelos.py, identity.py, converge.py
+
+import copy
+import pathlib
+import sys
+import unittest
+
+import yaml
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(RAIZ / "deployment_engine" / "tools"))
+
+import converge  # noqa: E402
+import identity  # noqa: E402
+import plano  # noqa: E402
+
+DEMO = "f_acme_cuatro_departamentos"
+
+
+def entorno():
+    return yaml.safe_load((RAIZ / "netlabs.yml").read_text())
+
+
+def laboratorio(nombre=DEMO):
+    return yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text())
+
+
+def mundo(invitados=None, bridges=None, pools=None, used=None):
+    return {
+        "node": "Proxmox",
+        "used_vmids": used if used is not None else [g["vmid"] for g in (invitados or [])],
+        "invitados": invitados or [],
+        "bridges": bridges or [],
+        "pools": pools or [],
+    }
+
+
+def nodo(lab, rol):
+    return next(n for n in lab["nodes"] if n["role"] == rol)
+
+
+def construido(lab, rol):
+    plan = identity.plan(mundo(), lab, entorno())
+    return next(n for n in plan["nodes"] if n["role"] == rol), plan
+
+
+def bocas(ficha):
+    return [b["name"] for b in ficha["ports"]]
+
+
+class ElCatalogoDeAparatos(unittest.TestCase):
+    """El vocabulario cerrado: qué aparatos se pueden emular y con qué bocas."""
+
+    def test_barre_el_rango_pequenos_medianos_y_grandes(self):
+        # No hay un aparato único: el catálogo existe para ELEGIR el del tamaño que el
+        # equipo necesita, así que tiene que haber de dónde elegir en todo el rango.
+        switches = [f for f in identity.CATALOGO.values() if f["type"] == "switch"]
+        routers = [f for f in identity.CATALOGO.values() if f["type"] == "router"]
+        self.assertGreaterEqual(len(switches), 4)
+        self.assertGreaterEqual(len(routers), 4)
+        # Un switch de bolsillo (cuatro jaulas y una boca de cobre) y uno de armario grande.
+        self.assertTrue([f for f in switches if len(f["ports"]) <= 6])
+        self.assertTrue([f for f in switches if len(f["ports"]) >= 40])
+        # Un router de puesto (sólo cobre) y uno de operador (fibra de sobra).
+        self.assertTrue([f for f in routers if len(f["ports"]) <= 6])
+        self.assertTrue([f for f in routers if len(f["ports"]) >= 12])
+
+    def test_cada_ficha_tiene_bocas_ordenadas_sin_repetir(self):
+        tipos = set(identity.TIPOS_DE_PUERTO)
+        for nombre, ficha in identity.CATALOGO.items():
+            with self.subTest(modelo=nombre):
+                self.assertIn(ficha["type"], ("switch", "router"))
+                self.assertTrue(ficha["ports"], f"{nombre} sin bocas")
+                vistas = bocas(ficha)
+                self.assertEqual(len(vistas), len(set(vistas)), f"{nombre} repite boca")
+                for b in ficha["ports"]:
+                    self.assertTrue(b["name"])
+                    self.assertIn(b["type"], tipos,
+                                  f"{nombre}: tipo de boca desconocido {b['type']!r}")
+
+    def test_las_fichas_son_las_de_los_aparatos_de_verdad(self):
+        # El reparto de bocas fijado a mano desde la ficha del fabricante: si alguien
+        # «arregla» el catálogo de memoria, esto lo caza. Los nombres son los de RouterOS.
+        esperado = {
+            "hEX": (["ether1", "ether2", "ether3", "ether4", "ether5"], "router"),
+            "hEX S": (["ether1", "ether2", "ether3", "ether4", "ether5", "sfp1"], "router"),
+            "RB4011iGS+RM": (["ether1", "ether2", "ether3", "ether4", "ether5", "ether6",
+                              "ether7", "ether8", "ether9", "ether10", "sfp-sfpplus1"],
+                             "router"),
+            "CRS305-1G-4S+IN": (["ether1", "sfp-sfpplus1", "sfp-sfpplus2",
+                                 "sfp-sfpplus3", "sfp-sfpplus4"], "switch"),
+            "CRS310-8G+2S+IN": (["ether1", "ether2", "ether3", "ether4", "ether5",
+                                 "ether6", "ether7", "ether8", "sfp-sfpplus1",
+                                 "sfp-sfpplus2"], "switch"),
+            "CRS326-24G-2S+RM": ([f"ether{i}" for i in range(1, 25)]
+                                 + ["sfp-sfpplus1", "sfp-sfpplus2"], "switch"),
+            "CRS354-48G-4S+2Q+RM": ([f"ether{i}" for i in range(1, 49)]
+                                    + ["sfp-sfpplus1", "sfp-sfpplus2", "sfp-sfpplus3",
+                                       "sfp-sfpplus4"]
+                                    + [f"qsfpplus{i}-{canal}" for i in (1, 2)
+                                       for canal in range(1, 5)], "switch"),
+        }
+        for nombre, (puertos, tipo) in esperado.items():
+            with self.subTest(modelo=nombre):
+                ficha = identity.CATALOGO[nombre]
+                self.assertEqual(bocas(ficha), puertos)
+                self.assertEqual(ficha["type"], tipo)
+
+
+class ElAparatoSeValida(unittest.TestCase):
+    """Un aparato inventado, mal emparentado o que no cabe: errores con motivo."""
+
+    def test_un_modelo_que_no_esta_en_el_catalogo_es_un_error(self):
+        lab = copy.deepcopy(laboratorio())
+        nodo(lab, "swc3")["model"] = "CRS9999-48G"
+        with self.assertRaisesRegex(identity.LabError, "no está en el catálogo"):
+            identity.validate(lab, entorno())
+
+    def test_un_switch_no_puede_declarar_el_aparato_de_un_router(self):
+        lab = copy.deepcopy(laboratorio())
+        nodo(lab, "swc1")["model"] = "hEX"
+        with self.assertRaisesRegex(identity.LabError, "es un 'router'"):
+            identity.validate(lab, entorno())
+
+    def test_un_cable_a_una_boca_que_el_aparato_no_tiene_es_un_error(self):
+        lab = copy.deepcopy(laboratorio())
+        lab["links"][0]["a"]["port"] = "ether99"
+        with self.assertRaisesRegex(identity.LabError, "no\\s+existe en su aparato"):
+            identity.validate(lab, entorno())
+
+    def test_un_cable_a_una_boca_del_aparato_sin_declarar_es_un_error(self):
+        # `ether5` existe en el hEX de rta1, pero el equipo sólo declara cables en ether1 y
+        # ether2: cablear por una boca que el equipo no declaró sería un cable que el motor
+        # no sabe de dónde sale.
+        lab = copy.deepcopy(laboratorio())
+        lab["links"][0]["a"]["port"] = "ether5"        # swc3 no tiene ether5
+        with self.assertRaisesRegex(identity.LabError, "no\\s+existe en su aparato"):
+            identity.validate(lab, entorno())
+        lab = copy.deepcopy(laboratorio())
+        lab["links"][0]["a"]["port"] = "sfp-sfpplus3"  # swc3 sí la tiene, sin declarar
+        with self.assertRaisesRegex(identity.LabError, "sólo las bocas declaradas llevan cable"):
+            identity.validate(lab, entorno())
+
+    def test_un_modelo_de_26_bocas_cabe_entero(self):
+        # El switch arquetípico —24 bocas de cobre y 2 de fibra (26)— cabe ENTERO: es lo
+        # que cubre el tope. Se emula con sus 26 bocas, y las libres quedan caídas.
+        lab = copy.deepcopy(laboratorio())
+        swa1 = nodo(lab, "swa1")
+        swa1["model"] = "CRS326-24G-2S+RM"
+        identity.validate(lab, entorno())    # 26 <= EMULACION_MAX_BOCAS: pasa
+        self.assertEqual(len(identity.tarjetas_de(swa1)), 26)
+        nombres = [t["name"] for t in identity.tarjetas_de(swa1)]
+        self.assertEqual(nombres[:3], ["ether1", "ether2", "ether3"])
+        self.assertIn("ether24", nombres)
+        self.assertIn("sfp-sfpplus2", nombres)
+
+    def test_un_aparato_que_no_cabe_entero_lo_dice_y_admite_solo_las_cableadas(self):
+        # Un armario de 48 bocas de cobre, 4 jaulas SFP+ y 2 QSFP+ (que RouterOS desdobla
+        # en 8 canales: 60 bocas) no cabe entero en un invitado: no se cuela en silencio,
+        # y el equipo puede declarar `bocas: cableadas`.
+        lab = copy.deepcopy(laboratorio())
+        swa1 = nodo(lab, "swa1")
+        swa1["model"] = "CRS354-48G-4S+2Q+RM"
+        with self.assertRaisesRegex(identity.LabError, "no cabe entero"):
+            identity.validate(lab, entorno())
+        self.assertEqual(len(identity.tarjetas_de(swa1)), 60)
+        swa1["bocas"] = "cableadas"
+        identity.validate(lab, entorno())    # ya pasa
+        emuladas = [t["name"] for t in identity.tarjetas_de(swa1)]
+        self.assertEqual(emuladas, ["ether1", "ether2", "ether3", "sfp-sfpplus1"])
+
+    def test_bocas_solo_admite_completas_o_cableadas(self):
+        lab = copy.deepcopy(laboratorio())
+        nodo(lab, "swa1")["bocas"] = "un poco de cada"
+        with self.assertRaisesRegex(identity.LabError, "tiene que ser uno de"):
+            identity.validate(lab, entorno())
+
+
+class ElAparatoSeEmulaEntero(unittest.TestCase):
+    """El equipo emulado tiene las bocas del aparato, con su nombre, y las libres caídas."""
+
+    def test_el_aparato_entero_se_emula_con_sus_bocas_libres_caidas(self):
+        lab = laboratorio()
+        swa1 = nodo(lab, "swa1")                      # CRS310-8G+2S+IN: 10 bocas, 4 cableadas
+        self.assertEqual(len(identity.bocas_de(swa1)), 10)
+        self.assertEqual([b for b, _ in identity.patas_declaradas(swa1)],
+                         ["ether1", "ether2", "ether3", "sfp-sfpplus1"])
+        self.assertEqual(identity.bocas_libres(swa1),
+                         ["ether4", "ether5", "ether6", "ether7", "ether8", "sfp-sfpplus2"])
+        built, plan = construido(lab, "swa1")
+        # Diez bocas de aparato más la pata de gestión, que sigue siendo la última.
+        self.assertEqual(len(built["interfaces"]), 11)
+        self.assertTrue(built["interfaces"][-1]["management"])
+        caidas = [i["name"] for i in built["interfaces"] if i["dummy"]]
+        self.assertEqual(caidas, ["ether4", "ether5", "ether6", "ether7", "ether8",
+                                  "sfp-sfpplus2"])
+        # Y se dice en el informe: una boca libre no puede ser invisible.
+        notas = [e for e in plan["effects"]
+                 if e.startswith("el aparato de 'swa1'")]
+        self.assertEqual(len(notas), 1, plan["effects"])
+        self.assertIn("10 bocas, 4 cableadas, 6 libres que se emulan caídas", notas[0])
+
+    def test_las_bocas_libres_de_un_aparato_cuelgan_de_su_propio_puente_aislado(self):
+        # Dos aparatos no pueden quedar unidos por sus bocas libres: eso sería un cable
+        # que nadie declaró. Cada equipo cuelga sus bocas sin cable de SU puente ciego.
+        cables = identity.cables(laboratorio())
+        self.assertIn("swa1", cables["ciegos"])
+        self.assertIn("swa2", cables["ciegos"])
+        self.assertNotEqual(cables["ciegos"]["swa1"], cables["ciegos"]["swa2"])
+        built, _ = construido(laboratorio(), "swa1")
+        for iface in built["interfaces"]:
+            if iface["dummy"]:
+                self.assertEqual(iface["bridge"], cables["ciegos"]["swa1"])
+
+    def test_cada_tarjeta_sabe_su_nombre_de_fabrica_y_su_nombre_de_aparato(self):
+        lab = laboratorio()
+        built, _ = construido(lab, "swa1")
+        rte1_built, _ = construido(lab, "rte1")
+        por_boca = {i["name"]: i for i in built["interfaces"]}
+        # La tarjeta 9 nace `ether9` en RouterOS y su aparato la llama `sfp-sfpplus1`
+        # (las ocho de cobre van antes en el CRS310).
+        self.assertEqual(por_boca["sfp-sfpplus1"]["default_name"], "ether9")
+        self.assertEqual(identity.nombre_de_routeros(nodo(laboratorio(), "swa1"),
+                                                    "sfp-sfpplus1"), "sfp-sfpplus1")
+        self.assertEqual(converge.interface_of(rte1_built, "transito"), "sfp1")
+        self.assertEqual([i["name"] for i in built["interfaces"]],
+                         [f"ether{i}" for i in range(1, 9)]
+                         + ["sfp-sfpplus1", "sfp-sfpplus2", "ether11"])
+        self.assertEqual(converge.management_interface(built), "ether11")
+
+    def test_el_motor_renombra_la_tarjeta_al_nombre_de_su_boca(self):
+        # RouterOS auto-nombra `ether1..etherN`; el motor mapea cada tarjeta a su boca por
+        # el `default-name` —que sobrevive al renombrado— y le pone el nombre del aparato.
+        built, _ = construido(laboratorio(), "swa1")
+        de_fabrica = [{".id": f"*{n + 1}", "default-name": boca["default_name"],
+                       "name": boca["default_name"]}
+                      for n, boca in enumerate(built["interfaces"])
+                      if not boca.get("management")]
+        ops = converge._renombrado_de_bocas(built, de_fabrica)
+        cambios = {op["path"]: op["body"]["name"] for op in ops}
+        self.assertEqual(cambios.get("/rest/interface/*9"), "sfp-sfpplus1")
+        self.assertEqual(cambios.get("/rest/interface/*10"), "sfp-sfpplus2")
+        efectos = " ".join(op["effect"] for op in ops)
+        self.assertIn("ether9 pasa a llamarse sfp-sfpplus1", efectos)
+        # Es idempotente: ya renombradas, la segunda pasada no escribe nada.
+        ya = [{".id": f"*{n + 1}", "default-name": boca["default_name"],
+               "name": boca["name"]} for n, boca in enumerate(built["interfaces"])
+              if not boca.get("management")]
+        self.assertEqual(converge._renombrado_de_bocas(built, ya), [])
+
+    def test_un_equipo_sin_aparato_no_se_renombra_nunca(self):
+        # Un laboratorio sin `model` se comporta exactamente como hoy: sus tarjetas son
+        # `ether{N}` y no hay nada que renombrar.
+        built, plan = construido(laboratorio("b_router_dos_puestos"), "rte1")
+        self.assertFalse(any(i["dummy"] for i in built["interfaces"]))
+        self.assertEqual([i["name"] for i in built["interfaces"]][:-1],
+                         [i["default_name"] for i in built["interfaces"]][:-1])
+        self.assertEqual(converge._renombrado_de_bocas(built, []), [])
+        self.assertFalse([e for e in plan["effects"] if "aparato de" in e])
+
+
+class ElPlanoYElMapaDibujanLaBoca(unittest.TestCase):
+    """El rótulo de la boca es el nombre real del aparato, no un `p{N}` de posición."""
+
+    def test_el_plano_rotula_la_boca_con_el_nombre_del_aparato(self):
+        svg = plano.plano(laboratorio(), "topologia")
+        # La jaula del switch de acceso sale rotulada como la llama el aparato, abreviada
+        # para que quepa: `sfp-sfpplus1` -> `sfp+1`.
+        self.assertIn(">sfp+1</text>", svg)
+        self.assertIn('data-pa=', svg)
+        self.assertNotIn(">p4</text>", svg)   # ya no se rotula por posición
+
+    def test_el_plano_no_monta_ningun_rotulo_de_boca(self):
+        # Con nombres de boca de verdad los rótulos son más anchos: el plano los coloca
+        # apartándose de lo ya escrito. Se comprueba la caja de cada rótulo contra los
+        # nombres de equipo y las direcciones —el mismo fallo que se vio en `f_acme`: un
+        # `ether1` de boca escribiéndose encima del `10.50.0.11/28` de al lado—.
+        import re
+        svg = plano.plano(laboratorio(), "topologia")
+        grupo = re.search(r'<g transform="translate\(([\d.-]+),([\d.-]+)\)">', svg)
+        dx, dy = (float(grupo.group(1)), float(grupo.group(2))) if grupo else (0, 0)
+        cabe = grupo.start() if grupo else len(svg)
+        cajas = []
+        for m in re.finditer(r'<text x="([\d.-]+)" y="([\d.-]+)"([^>]*)>([^<]*)</text>', svg):
+            x, y, attrs, texto = (float(m.group(1)), float(m.group(2)),
+                                  m.group(3), m.group(4))
+            if m.start() > cabe:
+                x, y = x + dx, y + dy
+            if not texto.strip():
+                continue
+            tam = float(re.search(r'font-size="([\d.]+)"', attrs).group(1)) \
+                if "font-size" in attrs else 11.0
+            ancho = len(texto) * tam * 0.52
+            if 'text-anchor="middle"' in attrs:
+                x0 = x - ancho / 2
+            elif 'text-anchor="end"' in attrs:
+                x0 = x - ancho
+            else:
+                x0 = x
+            cajas.append((x0, y - tam * 0.8, x0 + ancho, y + tam * 0.25, texto))
+        choques = []
+        for n, uno in enumerate(cajas):
+            for otro in cajas[n + 1:]:
+                if uno[0] < otro[2] and otro[0] < uno[2] and uno[1] < otro[3] and otro[1] < uno[3]:
+                    choques.append((uno[4], otro[4]))
+        self.assertEqual(choques, [], f"rótulos montados: {choques}")
+        self.assertGreater(len(cajas), 60)   # y no por dibujar de menos
+
+
+def laboratorio_cableadas(boca):
+    """Un laboratorio mínimo para las bocas cableadas: un router de aparato y su puesto.
+
+    El aparato es un `hEX S` (cinco bocas de cobre y una jaula SFP) y sólo una de sus
+    bocas lleva cable: es el caso en que la tarjeta de laboratorio y la de gestión nacen
+    con nombres que se pisan. Se declara en un YAML de verdad para que `plan` lo valide.
+    """
+    return {
+        "lab": "z_bocas",
+        "kind": "topology",
+        "address_spaces": ["10.99.0.0/24"],
+        "networks": [{"name": "lan1", "address": "10.99.0.0/24"}],
+        "nodes": [
+            {"role": "rta1", "type": "router", "stage": 1, "model": "hEX S",
+             "bocas": "cableadas", "networks": {boca: "lan1"}, "configure": {}},
+            {"role": "wsp1", "type": "workstation", "stage": 2, "networks": ["lan1"],
+             "address": "10.99.0.50/24", "configure": {}},
+        ],
+        "links": [{"a": {"node": "rta1", "port": boca}, "z": {"node": "wsp1", "port": 1}}],
+    }
+
+
+class LasBocasCableadasNoSePisan(unittest.TestCase):
+    """`bocas: cableadas` renombra sin chocar con la gestión ni consigo mismo."""
+
+    def test_la_gestion_libera_su_nombre_antes_de_que_una_boca_lo_tome(self):
+        """La renombrada de gestión va primero, para que la boca herede un nombre libre.
+
+        Demuestra que un `hEX S` con sólo `ether2` cableada termina de configurarse: su
+        única tarjeta nace `ether1` y quiere llamarse `ether2`, y `ether2` es el nombre de
+        fábrica de la pata de gestión. Si se renombrara la boca primero, chocaría con una
+        tarjeta que aún se llama así y el equipo se quedaría a medias.
+        """
+        built, _ = construido(laboratorio_cableadas("ether2"), "rta1")
+        self.assertEqual([(i["name"], i["default_name"], i["management"])
+                          for i in built["interfaces"]],
+                         [("ether2", "ether1", False), ("ether2", "ether2", True)])
+        actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
+                     "name": i["default_name"]}
+                    for n, i in enumerate(built["interfaces"])]
+        ops = converge.ros_ops(built, {"identity": {"name": built["name"]},
+                                       "interfaces": actuales}, "clave")
+        renombres = [o for o in ops if o["method"] == "PATCH"]
+        self.assertEqual([o["body"]["name"] for o in renombres], ["mgmt", "ether2"])
+        # Aplicadas en ese orden, ninguna pisa un nombre que ya esté puesto.
+        nombres = {a[".id"]: a["name"] for a in actuales}
+        for op in renombres:
+            self.assertNotIn(op["body"]["name"], nombres.values(),
+                             f"{op['body']['name']} ya estaba ocupado")
+            nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
+
+    def test_una_cadena_de_renombradas_se_recorre_desde_el_final(self):
+        """Dos bocas cableadas se renombran sin pisarse: la de más atrás, primero.
+
+        Demuestra que la cadena `ether1->ether2, ether2->ether3` se recorre al revés: la
+        tarjeta que aún ocupa `ether2` se va a `ether3` antes de que la primera tome
+        `ether2`. Al revés, RouterOS rechaza la renombrada por nombre repetido.
+        """
+        nodo = {"role": "rta1", "name": "rta1", "type": "router",
+                "interfaces": [
+                    {"index": 0, "name": "ether2", "default_name": "ether1"},
+                    {"index": 1, "name": "ether3", "default_name": "ether2"},
+                    {"index": 2, "name": "ether3", "default_name": "ether3",
+                     "management": True},
+                ]}
+        actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
+                     "name": i["default_name"]}
+                    for n, i in enumerate(nodo["interfaces"])]
+        ops = (converge._pata_gestion_ops(nodo, actuales)
+               + converge._renombrado_de_bocas(nodo, actuales))
+        self.assertEqual([o["body"]["name"] for o in ops], ["mgmt", "ether3", "ether2"])
+        nombres = {a[".id"]: a["name"] for a in actuales}
+        for op in ops:
+            self.assertNotIn(op["body"]["name"], nombres.values())
+            nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
+
+
+class ElAparatoNoSeInventaBocas(unittest.TestCase):
+    """El plano y el aviso dicen lo que el aparato emula de verdad."""
+
+    def test_el_sfp_de_un_aparato_sigue_siendo_sfp(self):
+        """La abreviatura conserva el `+` sólo donde el aparato lo tiene.
+
+        Demuestra que el SFP de un `hEX S` se rotula `sfp1` y no `sfp+1`: son jaulas
+        distintas y el catálogo las separa; escribir el `+` de más inventaría en el plano
+        una boca que el aparato no lleva.
+        """
+        self.assertEqual(identity.nombre_abreviado_de_boca("sfp1"), "sfp1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("sfp-sfpplus1"), "sfp+1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("qsfpplus1"), "qsfp+1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("ether7"), "ether7")
+
+    def test_el_aviso_no_promete_bocas_que_no_se_emulan(self):
+        """Con `bocas: cableadas` no hay bocas libres y el aviso dice el recorte.
+
+        Demuestra que el plan no anuncia «libres que se emulan caídas» cuando el
+        invitado no lleva tarjeta para ellas: esas bocas no existen en el hipervisor y
+        prometerlas era justo lo que impedía que se dijera el recorte de verdad.
+        """
+        lab = laboratorio_cableadas("ether2")
+        _, plan = construido(lab, "rta1")
+        self.assertEqual(identity.bocas_libres(nodo(lab, "rta1")), [])
+        nota = next(e for e in plan["effects"] if e.startswith("el aparato de 'rta1'"))
+        self.assertIn("se emulan sólo las cableadas", nota)
+        self.assertNotIn("libres que se emulan caídas", nota)
+
+
+class ElCatalogoNoCambiaElInvitado(unittest.TestCase):
+    """El aparato elige la FORMA de la máquina, no su tamaño ni su silicio."""
+
+    def test_los_recursos_siguen_siendo_los_declarados(self):
+        lab = laboratorio()
+        for n in lab["nodes"]:
+            with self.subTest(nodo=n["role"]):
+                self.assertIn("resources", n)
+        plan = identity.plan(mundo(), lab, entorno())
+        for built in plan["nodes"]:
+            original = next(n for n in lab["nodes"] if n["role"] == built["role"])
+            self.assertEqual(int(built["cores"]), original["resources"]["cores"])
+            self.assertEqual(int(built["memory"]), original["resources"]["memory"])
+
+    def test_declarar_un_aparato_no_inventa_ni_quita_cables(self):
+        # El cableado es el que es: declarar un aparato no inventa ni quita cables.
+        lab = laboratorio()
+        cables = identity.cables(lab)
+        self.assertEqual(len(cables["links"]), len(lab["links"]))
+        # Cada boca declarada —salvo las salidas, que tienen una sola punta— cae en un
+        # cable y en uno solo: el aparato de catálogo no añade ni pierde patas.
+        cableadas = []
+        for nodo_lab in lab["nodes"]:
+            for boca, red in identity.patas_declaradas(nodo_lab):
+                if red in ("ny_salida", "tk_salida"):
+                    continue
+                cableadas.append((nodo_lab["role"], boca))
+        puntas = [x for l in cables["links"] for x in (l["a"], l["z"])]
+        self.assertEqual(len(cableadas), len(puntas))
+
+
+if __name__ == "__main__":
+    unittest.main()

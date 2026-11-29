@@ -18,6 +18,7 @@ import yaml
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(RAIZ / "deployment_engine" / "tools"))
 
+import identity  # noqa: E402
 import plano  # noqa: E402
 
 LAB = "d_acme_dos_sedes"
@@ -45,7 +46,7 @@ def montar(lab):
     plano._servicios(lab, por_red)
     casa_de, cruces, patas = {}, {}, {}
     for nodo in lab["nodes"]:
-        patas[nodo["role"]] = [por_red[n] for n in nodo.get("networks") or [] if n in por_red]
+        patas[nodo["role"]] = [por_red[n] for n in plano._redes_de(nodo) if n in por_red]
         casa, grupos = plano._casa(nodo, por_red)
         if casa is None:
             continue
@@ -905,11 +906,13 @@ class LasSalidasDeCadaSede(unittest.TestCase):
         areas, equipos = cajas_y_equipos(svg)
         xy = {e["rol"]: (e["x"], e["y"]) for e in equipos}
         # Qué router se asoma a cada salida: el que declara la red de la salida entre sus
-        # interfaces. Es dato del laboratorio, no una suposición.
+        # bocas. Se lee por `patas_declaradas`, que es la única lectura de `networks` que
+        # vale para las dos formas: la lista de siempre y el mapa boca->red de un equipo
+        # con `model` (iterar ese mapa daría nombres de boca, no redes).
         salidas = {n["name"]: n for n in lab["networks"] if n.get("exit")}
         router_de_salida: dict[str, str] = {}
         for nodo in lab["nodes"]:
-            for nombre in nodo.get("networks") or []:
+            for _boca, nombre in identity.patas_declaradas(nodo):
                 if nombre in salidas:
                     router_de_salida[nombre] = nodo["role"]
         self.assertEqual(len(salidas), 2, "el laboratorio no tiene dos salidas")
@@ -1102,6 +1105,48 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 any(abs(pata[0][0][0] - xy[rol][0]) < 0.5 for pata in patas),
                 f"la pata de {rol} no sale de su símbolo")
 
+    def test_un_aparato_que_solo_tiene_salida_se_dibuja_en_el_techo(self):
+        """Un aparato de catálogo cuya única pata es una salida también tiene posición.
+
+        Demuestra el hallazgo de la revisión: la búsqueda de equipos sin área recorría
+        las CLAVES de `networks`, que en un aparato es el mapa boca->red, así que buscaba
+        `ether1` entre las salidas y no colocaba el router. El plano se caía con un
+        `KeyError` al ir a dibujar su enlace, y con él sus documentos y el mapa de NetXMS.
+        """
+        lab = {
+            "lab": "aparato_que_solo_sale",
+            "address_spaces": ["10.44.0.0/16"],
+            "networks": [
+                {"name": "lan", "address": "10.44.1.0/24", "title": "LAN"},
+                {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
+                 "exit": True},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "model": "hEX",
+                 "networks": {"ether1": "lan", "ether2": "salida"}},
+                {"role": "wsp1", "type": "workstation", "networks": ["lan"]},
+                {"role": "rte2", "type": "router", "model": "hEX",
+                 "networks": {"ether1": "salida"}},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": "ether1"}, "z": {"node": "wsp1", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        areas, equipos = cajas_y_equipos(svg)
+        xy = {e["rol"]: (e["x"], e["y"]) for e in equipos}
+        self.assertIn("rte2", xy, "el aparato que sólo sale no se dibuja")
+        lan = next(a for a in areas if a["titulo"] == "LAN")
+        self.assertLess(xy["rte2"][1], lan["y"],
+                        "el aparato que sólo sale no se asoma al techo del dibujo")
+        # Y su salida se dibuja desde él: una pata por router, la suya incluida.
+        patas = patas_de_salida(svg)
+        self.assertEqual(len(patas), 2, f"no hay una pata por router: {patas}")
+        for rol in ("rte1", "rte2"):
+            self.assertTrue(
+                any(abs(pata[0][0][0] - xy[rol][0]) < 0.5 for pata in patas),
+                f"la pata de {rol} no sale de su símbolo")
+
     def test_dos_salidas_que_piden_el_mismo_punto_entran_por_puntos_distintos(self):
         """Dos salidas que comparten exterior no pueden entrar por el mismo punto.
 
@@ -1160,3 +1205,25 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                                msg="la pata no acaba en la base de su nube")
         self.assertTrue(izquierda <= puntos[-1][0] <= derecha,
                         "la pata entra por fuera de la base visible de su nube")
+
+
+class CadaCableRotulaSusDosBocas(unittest.TestCase):
+    """Cada punta de cable escribe su boca una vez, aunque el primer trazado se descarte."""
+
+    def test_no_quedan_rotulos_de_un_recorrido_descartado(self):
+        """El plano no dibuja rótulos de boca de un trazado que luego se cambió.
+
+        Demuestra que se piden los rótulos DESPUÉS de elegir el recorrido: cuando el
+        pasillo lateral no estaba libre y se rehacía el cable por otro carril, los del
+        trazado perdido se quedaban aparcados y el plano los escribía junto a los buenos,
+        como una boca duplicada de un cable que no se dibuja. Cada cable rotula sus dos
+        puntas, así que el número de rótulos es exactamente el doble de cables.
+        """
+        lab = yaml.safe_load((RAIZ / "labs" / "f_acme_cuatro_departamentos" /
+                              "f_acme_cuatro_departamentos.yml").read_text())
+        svg = plano.plano(lab, "topologia")
+        rotulos = re.findall(r'font-size="9" fill="%s"' % re.escape(plano.TENUE), svg)
+        # Cada cable rotula sus dos puntas; cada salida a internet, su pata única.
+        salidas = [red for red in lab["networks"] if red.get("exit")]
+        self.assertEqual(len(rotulos), 2 * len(lab["links"]) + len(salidas),
+                         "el plano rotula bocas que no son las de un cable dibujado")

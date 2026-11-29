@@ -47,8 +47,17 @@ class Identidad(unittest.TestCase):
         self.assertNotEqual(identity.derive_mac(100), identity.derive_mac(101))
 
     def test_mac_no_colisiona_en_un_rango_amplio(self):
-        vistas = {identity.derive_mac(vmid, i) for vmid in range(100, 600) for i in range(16)}
-        self.assertEqual(len(vistas), 500 * 16)
+        # El campo de la tarjeta son dos dígitos hexadecimales (0..255), no uno: por eso
+        # aquí entran 256 tarjetas por vmid. Con 16 (el campo de un dígito de antes) esta
+        # prueba no compila siquiera: `derive_mac` rechazaría la interfaz 16.
+        vistas = {identity.derive_mac(vmid, i) for vmid in range(100, 600) for i in range(256)}
+        self.assertEqual(len(vistas), 500 * 256)
+
+    def test_mac_rechaza_un_vmid_que_no_cabe_en_dos_bytes(self):
+        # El vmid ocupa dos bytes y la tarjeta otro: un vmid por encima de 65535 no cabe
+        # y se dice, en vez de escribir una MAC recortada que chocaría con otra.
+        with self.assertRaises(identity.LabError):
+            identity.derive_mac(0x10000, 0)
 
     def test_mac_invalida_se_rechaza(self):
         for malo in (0, -1, "100", 1.5, True):
@@ -79,6 +88,46 @@ class Identidad(unittest.TestCase):
     def test_un_plano_mal_declarado_se_sigue_diciendo(self):
         with self.assertRaisesRegex(identity.LabError, "/16"):
             identity.cabe_management(100, "10.30.0.0/24")
+
+
+class ElNombreCabeConDosCifras(unittest.TestCase):
+    """El nombre del puente cabe en 15 aunque un puerto tenga dos cifras (ADR 0034 / §3.9).
+
+    El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función, el ordinal), así
+    que lo que sigue es el puerto y se lee sin ambigüedad: `rte110` es `rte1` y el puerto
+    10. La `p` de separador se cae sólo cuando el puerto ocupa dos cifras (`rte1p9` con
+    una, `rte110` con dos), que es lo que mantiene la punta en seis caracteres y el nombre
+    en 15 —y deja el puerto de una cifra como estaba, para que nada migre—.
+    """
+
+    def _lab(self):
+        # Dos equipos con diez patas cada uno, cableadas una a una: los ordinales llegan
+        # al 10 y, por tanto, a dos cifras.
+        patas = [f"r{i}" for i in range(1, 11)]
+        return {
+            "lab": "x_diez_patas",
+            "kind": "topology",
+            "address_spaces": {},
+            "networks": [{"name": f"r{i}", "address": f"10.44.{i}.0/24"} for i in range(1, 11)],
+            "nodes": [
+                {"role": "rte1", "type": "router", "stage": 1, "networks": patas,
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+                {"role": "swa1", "type": "switch", "stage": 1, "networks": patas,
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+            ],
+            "links": [{"a": {"node": "rte1", "port": i}, "z": {"node": "swa1", "port": i}}
+                      for i in range(1, 11)],
+        }
+
+    def test_un_puerto_de_dos_cifras_no_rompe_el_nombre(self):
+        nombres = [c["name"] for c in identity.cables(self._lab())["links"]]
+        self.assertEqual(len(nombres), 10)
+        for nombre in nombres:
+            self.assertLessEqual(len(nombre), 15)
+        # La punta de la décima pata es de dos cifras y se lee sin `p`: `rte110`. La de
+        # una cifra conserva la `p` (`rte1p1`): el cambio no toca lo desplegado.
+        self.assertIn("x_rte110_swa110", nombres)
+        self.assertIn("x_rte1p1_swa1p1", nombres)
 
 
 class ElPlan(unittest.TestCase):
@@ -478,8 +527,8 @@ class Rechazos(unittest.TestCase):
         # Dos áreas con el mismo bloque se anidan la una en la otra y el plano se queda
         # sin raíz: se rechaza antes de dibujar nada.
         (lambda l: l["networks"][1].update(address=l["networks"][0]["address"]), "repite el CIDR"),
-        # Un puerto de dos cifras no cabe en los 15 caracteres del nombre del cable.
-        (lambda l: l["links"][0]["a"].update(port=10), "un entero de 1 a 9"),
+        # Un puerto de más de dos cifras no cabe en los 15 caracteres del nombre del cable.
+        (lambda l: l["links"][0]["a"].update(port=100), "un entero de 1 a 99"),
     ]
 
     def test_rechaza_lo_que_no_entiende(self):
@@ -570,7 +619,9 @@ class Rechazos(unittest.TestCase):
         Demuestra que la diferencia mira las tarjetas del config: un router que ya
         existía con la gestión en otra pata conserva el acceso REST y se queda sin la
         salida nueva si el plan no lo dice. Con las tarjetas iguales no hay paso; con
-        una cambiada, se rehace sólo ese invitado.
+        una cambiada, se rehace sólo ese invitado. Y con la MAC cambiada también: es lo
+        que ata una reserva DHCP a su tarjeta, así que una tarjeta que conserva el puente
+        y pierde su MAC deja la reserva apuntando a una tarjeta que ya no existe.
         """
         primero = identity.plan(mundo(), laboratorio(), entorno())
         built = next(n for n in primero["nodes"] if n["role"] == "rte1")
@@ -579,7 +630,7 @@ class Rechazos(unittest.TestCase):
             "pool": "b_router_dos_puestos", "status": "running",
             "config_cores": built["cores"], "config_memory": built["memory"],
             "config_interfaces": {
-                f"net{i['index']}": f"virtio=BC:24:00:00:00:00,bridge={i['bridge']}"
+                f"net{i['index']}": f"virtio={i['mac']},bridge={i['bridge']}"
                 for i in built["interfaces"]
             },
         }]
@@ -590,6 +641,44 @@ class Rechazos(unittest.TestCase):
         rehacer = [s for s in plan["steps"] if s["op"] == "guest_recreate"]
         self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
         self.assertIn("tarjetas", rehacer[0]["motivo"])
+
+    def test_una_mac_distinta_rehace_el_invitado_y_su_reserva_juntos(self):
+        """Una MAC que no es la derivada rehace el invitado, para que la reserva case.
+
+        Demuestra que la diferencia mira la MAC escrita en la tarjeta y no sólo su
+        puente: si la reserva DHCP se re-deriva y la tarjeta se queda con la vieja, el
+        puesto pierde la dirección reservada en cuanto renueve. Rehacer el invitado pone
+        la MAC derivada en la tarjeta y la reserva, que viaja en la configuración del
+        router, se escribe en el mismo plan.
+        """
+        lab = laboratorio()
+        for n in lab["nodes"]:
+            if n["role"] == "wsp1":
+                n["address"] = "dhcp"
+                n["reserve"] = "10.44.1.150"
+        primero = identity.plan(mundo(), lab, entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "wsp1")
+        viejos = [{
+            "vmid": built["vmid"], "name": "wsp1", "type": "lxc",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                # La primera tarjeta con la MAC de antes de la derivación nueva; el resto,
+                # como las deja el motor.
+                f"net{i['index']}": (f"name=eth{i['index']},bridge={i['bridge']},"
+                                     f"hwaddr={'BC:24:00:00:00:00' if i['index'] == 0 else i['mac']}")
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), lab, entorno())
+        rehacer = [s for s in plan["steps"] if s["op"] == "guest_recreate"]
+        self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
+        self.assertIn("tarjetas", rehacer[0]["motivo"])
+        # Y la reserva DHCP lleva la MAC nueva, la misma que la tarjeta que se rehace.
+        rte1 = next(n for n in plan["nodes"] if n["role"] == "rte1")
+        concesiones = [c for s in rte1["configure"]["dhcp_server"]
+                       for c in s.get("leases") or [] if c["role"] == "wsp1"]
+        self.assertEqual([c["mac"] for c in concesiones], [built["interfaces"][0]["mac"]])
 
     def test_cambiar_de_contenedor_a_maquina_rehace_solo_ese_invitado(self):
         # Lo que no se cambia en caliente se rehace, pero rehacer no es destruir el
