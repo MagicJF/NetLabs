@@ -2698,8 +2698,8 @@ def _fichas_por_id(detalles: list | None) -> dict:
             if isinstance(d, dict) and d.get("id") is not None}
 
 
-def netxms_huella_ops(nodes: list[dict], encontrados: list | None,
-                      detalles: list | None) -> list[dict]:
+def netxms_huella_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
+                      recien_hechos: list | tuple = ()) -> list[dict]:
     """Los nodos a los que hay que **soltarles** la huella del agente en la vista.
 
     La vista fija (TOFU) la huella del certificado del agente en su primer contacto. Si el
@@ -2710,14 +2710,25 @@ def netxms_huella_ops(nodes: list[dict], encontrados: list | None,
     29-nov-2026: dos invitados se rehicieron y sus equipos se quedaron ciegos en la vista
     sin que ninguna pasada lo dijera.
 
-    Aquí sólo se decide **a quién mirar**: los nodos finales con agente cuya ficha la vista
-    da por mala (`MAJOR` o `CRITICAL`). El que decide si de verdad hay una huella que soltar
+    Aquí sólo se decide **a quién mirar**, y son dos los casos, porque con uno solo se
+    escapan la mitad de los afectados:
+
+    - la ficha la da la vista por mala (`MAJOR` o `CRITICAL`), que es lo que se vio primero;
+    - **el invitado se ha rehecho en esta misma pasada** (`recien_hechos`, las máquinas que
+      el plan retiró y volvió a crear): su agente es nuevo por construcción, así que
+      cualquier huella fijada antes es de un certificado que ya no existe. Este caso no se
+      veía por el estado —cuatro puestos del laboratorio estaban en NORMAL con el canal
+      rechazado desde el mediodía, con las MAC de la vista todavía las de la máquina
+      anterior, que es de donde salió un «MAC duplicada» que no existía en ningún cable—.
+
+    El que decide si de verdad hay una huella que soltar
     —y no un agente parado, que no ha fallado en la huella— es el ayudante del invitado de
     gestión, que es quien ve el registro de eventos y quien puede parar el servidor. Un
     nodo sano no produce ninguna operación: el segundo `apply` no escribe.
     """
     direccion_de = _objetos_por_direccion(encontrados)
     leidos = _fichas_por_id(detalles)
+    recien = {int(v) for v in recien_hechos or () if str(v).strip().isdigit()}
     ids: list[int] = []
     nombres: list[str] = []
     for node in nodes or []:
@@ -2731,7 +2742,8 @@ def netxms_huella_ops(nodes: list[dict], encontrados: list | None,
         ficha = leidos.get(int(id_objeto)) or {}
         if not (ficha.get("capabilities") or {}).get("isNativeAgent"):
             continue
-        if int(ficha.get("status") or 0) not in NETXMS_ESTADOS_MALOS:
+        rehecho = node.get("vmid") is not None and int(node["vmid"]) in recien
+        if not rehecho and int(ficha.get("status") or 0) not in NETXMS_ESTADOS_MALOS:
             continue
         ids.append(int(id_objeto))
         nombres.append(nombre)

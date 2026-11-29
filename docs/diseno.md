@@ -1103,7 +1103,8 @@ máquina (ADR 0027).
 - **La ficha no basta: la huella del agente se suelta cuando se queda vieja.** `isNativeAgent` se
   queda encendida para siempre, así que un invitado rehecho —agente con certificado nuevo— pasaba
   por bueno y el equipo se quedaba ciego y en MAJOR sin que el `apply` dijera nada. Cuando la vista
-  da el equipo por malo, el motor suelta la huella fijada y la vista vuelve a fijarla sola en el
+  da el equipo por malo **o cuando el invitado se ha rehecho en la misma pasada** —su agente es
+  nuevo por construcción—, el motor suelta la huella fijada y la vista vuelve a fijarla sola en el
   contacto siguiente; el que decide si de verdad hay que soltarla es el ayudante del invitado de
   gestión, mirando el registro de eventos: sólo si el fallo de huella es posterior a la última
   comunicación buena, para no soltar la fijación de un equipo cuyo agente simplemente está parado

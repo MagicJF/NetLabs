@@ -134,11 +134,18 @@
 # daba por bueno un nodo ciego: se quedó así el 29-nov-2026, con dos equipos en naranja en el
 # mapa y sin que ningún `apply` dijera nada. Aquí se suelta la huella; la vista fija la nueva
 # sola en el contacto siguiente (ADR 0037).
+#
+# Son dos los motivos para mirar, y hacen falta los dos: la ficha en MAJOR o CRITICAL —lo que
+# se vio primero— y **el invitado rehecho en esta misma pasada** (`nuevos`), porque mirar sólo
+# el estado deja fuera a los que están en verde con el canal rechazado: cuatro puestos del
+# laboratorio llevaban así desde el mediodía, con la vista enseñando todavía las MAC de la
+# máquina anterior, que es de donde salió un «MAC duplicada» que no existía en ningún cable.
 - name: netxms · a quién hay que soltarle la huella del agente
   ansible.builtin.set_fact:
     netxms_huella_plan: >-
       {{ netxms_agente_nodos | netlabs_netxms_huella_ops(
-           netxms_censo, netxms_agente_fichas | default([], true)) }}
+           netxms_censo, netxms_agente_fichas | default([], true),
+           nuevos | default([], true)) }}
   when: netxms_agente_nodos | length > 0
 
 - name: netxms · la huella que hay que soltar

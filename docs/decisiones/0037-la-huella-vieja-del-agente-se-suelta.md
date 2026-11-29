@@ -34,15 +34,31 @@ equipo, `capabilities.isNativeAgent`, y esa casilla **se queda encendida para si
 la vista vio el agente alguna vez. Un nodo ciego pasaba por bueno en cada pasada: verde el
 `apply`, naranja el mapa.
 
+Y no todos los ciegos salen en naranja. Los cuatro puestos del mismo laboratorio (`wsp5` a `wsp8`)
+llevaban con el canal rechazado desde el mediodía y su estado era **NORMAL**: lo único que
+delataba el problema era que la vista seguía enseñando **las MAC de la máquina anterior** — de ahí
+un `Duplicate MAC address found (… on wsp7/eth0, svs2/eth0)` que no existía en ningún cable: los
+doce invitados del laboratorio tienen doce MAC distintas, comprobadas una a una en el hipervisor.
+Un aviso desconcertante que era, en realidad, la huella de un canal muerto.
+
 ## La decisión
 
 Se suelta la huella fijada y la vista vuelve a fijarla sola en el contacto siguiente. Es lo que
 hace el botón «clear pinned certificate» de la consola; aquí lo hace el motor, sin que nadie
 mire el mapa para enterarse.
 
-**A quién se le mira** lo decide el motor, con lo que el API sí cuenta: un nodo final que declara
-el agente, está en la vista y cuya ficha la vista da por **MAJOR o CRITICAL**. Un nodo sano no
-produce ninguna operación y el segundo `apply` no escribe.
+**A quién se le mira** lo decide el motor, y son dos los motivos, porque con uno solo se escapan
+la mitad de los afectados:
+
+- la ficha la da la vista por **MAJOR o CRITICAL**, que es lo que se vio primero;
+- **el invitado se ha rehecho en esta misma pasada**, que es el caso que se escapaba: cuatro
+  puestos del laboratorio llevaban desde el mediodía en **NORMAL**, con el agente en marcha y el
+  canal rechazado —`[185]` cada vez que la vista lo intentaba, a las 16:52, a las 17:34 y a las
+  17:53— sin que su estado lo delatara. Su agente es nuevo por construcción, así que cualquier
+  huella fijada antes es de un certificado que ya no existe: no hay nada que averiguar.
+
+Un nodo sano de un invitado que no se ha tocado no produce ninguna operación, y el segundo
+`apply` no escribe.
 
 **A quién se le suelta** lo decide el invitado de gestión, que es quien tiene delante el registro
 de eventos: sólo si el último fallo de huella de ese nodo es **más nuevo** que su última
@@ -72,14 +88,16 @@ un ayudante del invitado: `/usr/local/sbin/netlabs-netxms-suelta-huella`.
 
 ## Qué se probó
 
-- Doce pruebas (`deployment_engine/tests/test_huella_agente.py`): siete de la decisión del motor
-  —nodo sano, MAJOR, CRITICAL, sin agente en la ficha, sin declarar agente, fuera de la vista, y
-  los dos nodos en una sola pasada— y cinco del ayudante ejecutado tal cual, sacado de la
-  declaración, contra una base de pruebas y un `systemctl` de mentira: suelta y para el servicio
-  cuando toca, y no toca nada con un agente parado, con el fallo ya superado, sin huella fijada o
-  sin ids.
+- Quince pruebas (`deployment_engine/tests/test_huella_agente.py`): diez de la decisión del motor
+  —nodo sano, MAJOR, CRITICAL, sin agente en la ficha, sin declarar agente, fuera de la vista, los
+  dos nodos en una sola pasada, el invitado rehecho en verde, el rehecho sin agente y un `vmid`
+  ajeno— y cinco del ayudante ejecutado tal cual, sacado de la declaración, contra una base de
+  pruebas y un `systemctl` de mentira: suelta y para el servicio cuando toca, y no toca nada con
+  un agente parado, con el fallo ya superado, sin huella fijada o sin ids.
 - En la vista de verdad, el mismo caso que lo destapó: `wsp2` y `svs2` volvieron a NORMAL con la
-  huella nueva (`9A5B4208…`, `9EE9FE4E…`) en el primer contacto tras soltarla.
+  huella nueva (`9A5B4208…`, `9EE9FE4E…`) en el primer contacto tras soltarla; y los cuatro
+  puestos que no lo delataban por el estado volvieron a hablar a las 18:24:25-27, con
+  `Connectivity with native agent restored` y su huella nueva.
 
 ## Consecuencias
 

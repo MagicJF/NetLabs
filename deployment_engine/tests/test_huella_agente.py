@@ -76,6 +76,28 @@ class AQuienSeMira(unittest.TestCase):
     def test_un_nodo_que_no_esta_en_la_vista_no_se_mira(self):
         self.assertEqual(converge.netxms_huella_ops([nodo()], [], []), [])
 
+    def test_el_invitado_rehecho_se_mira_aunque_la_ficha_este_en_verde(self):
+        """El caso que se escapaba: en NORMAL, agente en marcha y el canal rechazado.
+
+        Cuatro puestos del laboratorio estuvieron así desde el mediodía. Mirar sólo el estado
+        no los ve; saber que su invitado se acaba de rehacer, sí.
+        """
+        puesto = dict(nodo(), vmid=164)
+        ops = converge.netxms_huella_ops([puesto], [encontrado()], [ficha(estado=0)],
+                                         recien_hechos=[164])
+        self.assertEqual(len(ops), 1)
+        self.assertIn("750", ops[0]["cmd"][2])
+
+    def test_el_rehecho_que_no_declara_agente_tampoco_se_mira(self):
+        self.assertEqual(
+            converge.netxms_huella_ops([dict(nodo(agente=False), vmid=164)], [encontrado()],
+                                       [ficha(estado=0)], recien_hechos=[164]), [])
+
+    def test_un_vmid_que_no_es_el_suyo_no_basta(self):
+        ops = converge.netxms_huella_ops([dict(nodo(), vmid=164)], [encontrado()],
+                                         [ficha(estado=0)], recien_hechos=[999])
+        self.assertEqual(ops, [])
+
     def test_los_dos_nodos_van_en_una_sola_operacion(self):
         """Una pasada del servidor, no una por nodo: se para y se arranca una vez."""
         ops = converge.netxms_huella_ops(
