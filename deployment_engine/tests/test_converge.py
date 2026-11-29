@@ -75,7 +75,7 @@ class Interfaces(unittest.TestCase):
 
 
 class LaPataDeGestionSeRenombra(unittest.TestCase):
-    """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0031).
+    """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0032).
 
     Se reconoce por su `default-name` —el nombre de fábrica del CHR, que sobrevive a la
     renombrada—, no por su nombre actual: así la segunda pasada no vuelve a escribir nada.

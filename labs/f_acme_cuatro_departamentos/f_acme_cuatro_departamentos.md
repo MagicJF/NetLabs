@@ -197,7 +197,7 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
   (antes era un `ether{N}` que había que contar). La renombrada es declarativa e idempotente, y **no
   corta el acceso**: la dirección de gestión cuelga de la interfaz, no de su nombre, y RouterOS la
   reapunta sola. Medido contra un switch desplegado: tras el `PATCH` de la renombrada, la dirección
-  sigue en su sitio y el equipo sigue contestando (ADR 0031).
+  sigue en su sitio y el equipo sigue contestando (ADR 0032).
 - **El recuadro de cada boca enseña el `ifIndex` del equipo, no el número de la boca.** El cliente
   de la vista dibuja el número que el servidor pone como *puerto físico* de la interfaz, y para un
   RouterOS ese número **es el `ifIndex`** —lo fija el driver `MIKROTIK` del servidor, no el motor—.
@@ -208,5 +208,5 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
   crea el motor y RouterOS no la deja apagar (responde 400: no es un recurso escribible), así que su
   posición en el orden no es cosa que el motor decida. El campo `port_numbering_scheme` por nodo
   sólo **reparte los recuadros** (arriba-abajo o izquierda-derecha), no cambia el número dibujado.
-  No hay palanca limpia; lo que queda es que el nombre de la pata explique la boca (ADR 0031).
+  No hay palanca limpia; lo que queda es que el nombre de la pata explique la boca (ADR 0032).
 - **Medido**: primer `apply` escribe la renombrada de la pata de gestión; el segundo, `changed=0`.

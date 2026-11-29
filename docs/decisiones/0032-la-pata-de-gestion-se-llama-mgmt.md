@@ -1,4 +1,4 @@
-# 0031 — La pata de gestión se llama `mgmt`, y el recuadro del puerto enseña el ifIndex
+# 0032 — La pata de gestión se llama `mgmt`, y el recuadro del puerto enseña el ifIndex
 
 **Fecha:** 29 de noviembre de 2026
 **Estado:** aceptada

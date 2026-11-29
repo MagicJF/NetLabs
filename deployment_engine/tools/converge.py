@@ -8,7 +8,7 @@
 #              `netlabs-`: es la marca que separa lo suyo de lo que ya estaba.
 #              Ninguna llamada depende de la posición en una lista: las interfaces se
 #              citan por el nombre que el motor les dio (etherN), no por índice leído;
-#              la pata de gestión es la excepción y se renombra a `mgmt` (ADR 0031).
+#              la pata de gestión es la excepción y se renombra a `mgmt` (ADR 0032).
 # LÍMITES:     no sabe si el interior responde; si no responde, el plan no se ejecuta.
 # VER:         docs/diseno.md §2.12-§2.13, §4.4, §6; deployment_engine/tests/test_converge.py
 
@@ -48,7 +48,7 @@ ROS_READS = (
     {"clave": "bridges", "ruta": "/rest/interface/bridge"},
     {"clave": "bridge_ports", "ruta": "/rest/interface/bridge/port"},
     # Las interfaces del equipo: el motor las lee sólo para encontrar la pata de gestión
-    # por su `default-name` y renombrarla a `mgmt` (ADR 0031). No es un área que un
+    # por su `default-name` y renombrarla a `mgmt` (ADR 0032). No es un área que un
     # laboratorio declare: `identity.AREAS["routeros"]` no la admite.
     {"clave": "interfaces", "ruta": "/rest/interface"},
     # Las concesiones fijas de los nodos finales: una reserva no se puede leer del
@@ -121,7 +121,7 @@ def management_interface_name(node: dict) -> str | None:
     return None
 
 
-# El nombre con el que la pata de gestión se explica sola (ADR 0031): la que no tiene red
+# El nombre con el que la pata de gestión se explica sola (ADR 0032): la que no tiene red
 # de laboratorio, la que lleva la dirección de gestión y por la que entra el motor.
 NOMBRE_GESTION = "mgmt"
 
@@ -245,7 +245,7 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
                     "body": {"name": node["name"]},
                     "effect": f"identidad del router -> {node['name']}"})
 
-    # La pata de gestión se explica sola: se renombra a `mgmt` (ADR 0031). Va aquí, junto
+    # La pata de gestión se explica sola: se renombra a `mgmt` (ADR 0032). Va aquí, junto
     # a la identidad y ANTES del corte de las áreas declaradas, por el mismo motivo: un
     # switch con `configure: {}` también tiene pata de gestión y también se renombra. No
     # toca ninguna llamada más —ninguna referencia a `ether{N}` es la de gestión—, así que
