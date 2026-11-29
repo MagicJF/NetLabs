@@ -36,10 +36,10 @@
     interior_imprime: false
     comando: "{{ netxms_api | netlabs_netxms_configs_cmd }}"
 
+# Nombres de servidor y de configuración, sin credenciales: el error se ve.
 - name: netxms · la configuración que devolvió la vista
   ansible.builtin.set_fact:
     netxms_configs: "{{ interior.stdout | default('[]', true) | from_json }}"
-  no_log: true
 
 # --- medir la escucha (el valor dice lo escrito; esto, lo que pasa) ---------
 # Se mide el puerto **efectivo**: el declarado, o el que la vista ya tenga guardado. Medir el de
@@ -89,7 +89,7 @@
     netxms_registro_plan: >-
       {{ env.observabilidad.registro | default({}) | netlabs_netxms_registro_ops(
            netxms_configs | default([], true), netxms_api, netxms_escucha) }}
-  no_log: true
+  # La lista de cambios tampoco lleva credenciales: el error se ve.
 
 - name: netxms · lo que hay que cambiar para que la vista recoja los registros
   ansible.builtin.debug:
@@ -97,19 +97,31 @@
   when: netxms_registro_plan.ops | length > 0
 
 - name: netxms · decirle a la vista cómo recoger los registros
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · {{ netxms_conf_op.effect }}"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: true
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_conf_op.cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_conf_op.cmd }}"
-  loop: "{{ netxms_registro_plan.ops }}"
-  loop_control: {loop_var: netxms_conf_op, label: "{{ netxms_conf_op.effect }}"}
-  no_log: true
-  when: netxms_registro_plan.ops | length > 0
+  block:
+    - name: netxms · decirle a la vista cómo recoger los registros
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "netxms · {{ netxms_conf_op.effect }}"
+        interior_salto: false
+        objetivo: 127.0.0.1
+        interior_escribe: true
+        interior_secreto: "{{ netxms_testigo }}\n{{ netxms_conf_op.cuerpo }}"
+        interior_imprime: false
+        comando: "{{ netxms_conf_op.cmd }}"
+      loop: "{{ netxms_registro_plan.ops }}"
+      loop_control: {loop_var: netxms_conf_op, label: "{{ netxms_conf_op.effect }}"}
+      no_log: true
+      when: netxms_registro_plan.ops | length > 0
+  rescue:
+    # El testigo de la sesión va en la entrada de esta tarea: sin rescate, un fallo suyo
+    # sólo decía «the output has been hidden». Se repite saneado, sin el testigo.
+    - name: netxms · no se pudo cambiar la configuración de los registros
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+          {{ (ansible_failed_result.stderr | default('', true) | trim)
+             | netlabs_saneado(secrets) }}
 
 # El servicio sólo lee esta variable al arrancar: si se escribió —o si se declaró encendida y no
 # hay nadie escuchando—, hay que reiniciarlo. Que haga falta lo dice la propia variable y la

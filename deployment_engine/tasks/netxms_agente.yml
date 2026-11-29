@@ -27,15 +27,18 @@
 # Los nodos finales del laboratorio que declaran el agente. Es un filtro y no un
 # `selectattr` de Jinja: el criterio —nodo final con el área `agente` encendida— se
 # decide en un solo sitio, el mismo que usa `netxms_agente_ops` para mirar las fichas.
+# Nodos del plano, no credenciales: si el filtro falla, se ve.
 - name: netxms · los nodos finales que declaran el agente de la vista
   ansible.builtin.set_fact:
     netxms_agente_nodos: "{{ equipos | netlabs_netxms_agente_nodos }}"
-  no_log: true
+    # Un plan vacío por defecto: si no hay nodos con agente, el cálculo de abajo no
+    # corre y quien lo consume después no puede tropezar con una variable indefinida.
+    netxms_agente_plan: []
 
+# Números de objeto: el error se ve.
 - name: netxms · los que ya están en la vista, para leer su ficha
   ansible.builtin.set_fact:
     netxms_agente_ids: "{{ netxms_agente_nodos | netlabs_netxms_ids(netxms_censo) }}"
-  no_log: true
 
 # La ficha se lee de los que interesan —los nodos finales con agente—, y no de todo el
 # censo: leer las de todos los laboratorios para escribir uno sería leer de más.
@@ -52,9 +55,18 @@
   when: netxms_agente_ids | length > 0
 
 - name: netxms · las fichas de los nodos con agente
-  ansible.builtin.set_fact:
-    netxms_agente_fichas: "{{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}"
-  no_log: true
+  block:
+    - name: netxms · las fichas de los nodos con agente
+      ansible.builtin.set_fact:
+        netxms_agente_fichas: "{{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}"
+      # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
+      no_log: true
+  rescue:
+    - name: netxms · no se pudieron leer las fichas de los nodos con agente
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
   when: netxms_agente_ids | length > 0
 
 # El tope de la espera no se supone: se **deriva** del intervalo real de sondeo de la
@@ -78,7 +90,7 @@
   ansible.builtin.set_fact:
     netxms_sondeo_intervalo: >-
       {{ interior.stdout | default('[]', true) | from_json | netlabs_netxms_sondeo_intervalo }}
-  no_log: true
+  # Un número de segundos, no una credencial: el error de esta lectura se ve.
   when: netxms_agente_nodos | length > 0
 
 - name: netxms · lo que falta para que la vista mire por dentro a los nodos
@@ -86,8 +98,12 @@
     netxms_agente_plan: >-
       {{ netxms_agente_nodos | netlabs_netxms_agente_ops(
            netxms_censo, netxms_agente_fichas | default([], true), netxms_api,
-           netxms_sondeo_intervalo) }}
-  no_log: true
+           netxms_sondeo_intervalo | default(0)) }}
+  # Sin `no_log`: el plan de espera no lleva credenciales —el testigo lo lee el guion
+  # por la entrada estándar, no viaja en la orden— y callarlo fue lo que convirtió el
+  # fallo de este cálculo en «the output has been hidden» (medido: un laboratorio sin
+  # nodos con agente dejaba `netxms_sondeo_intervalo` sin definir y el motivo no se veía).
+  when: netxms_agente_nodos | length > 0
 
 - name: netxms · esperar al agente en los nodos que aún no lo tienen
   ansible.builtin.debug:
