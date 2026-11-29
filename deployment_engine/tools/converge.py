@@ -2574,6 +2574,20 @@ NETXMS_SONDEO_INTERVALO = "Objects.ConfigurationPollingInterval"
 # consta, y no por una cifra inventada.
 NETXMS_SONDEO_INTERVALO_POR_DEFECTO = 3600
 NETXMS_AGENTE_ESPERA = 15        # cada cuánto se mira si la vista ya lo ve
+# El ayudante que suelta la huella del agente cuando la vista se quedó con la vieja. Vive
+# en el invitado de gestión, que es el que tiene delante el registro de eventos y el
+# servicio que hay que parar para escribir la ficha.
+NETXMS_SUELTA_HUELLA = "/usr/local/sbin/netlabs-netxms-suelta-huella"
+# El certificado con el que el agente se presenta. Se lee del propio invitado, por el
+# camino autenticado del motor (SSH con su clave), porque es el único sitio donde consta
+# qué certificado tiene de verdad: la vista sólo guarda el que fijó y el que le ofrecieron.
+# Medido el 29-nov-2026 contra los nodos reales de la vista: su columna
+# `agent_cert_fingerprint` es el SHA-256 de este fichero en mayúsculas y sin dos puntos,
+# que es lo que da `openssl x509 -fingerprint -sha256`.
+NETXMS_AGENTE_CERT = "/var/lib/netxms/certificates/listener.crt"
+# Los dos estados con los que la vista dice que un equipo está mal: MAJOR y CRITICAL. Un
+# nodo con agente que la vista da por bueno no se mira siquiera.
+NETXMS_ESTADOS_MALOS = (3, 4)
 # El colchón sobre un intervalo: el sondeo tarda un poco en terminar tras su turno, y sin
 # él una espera de justo un intervalo podría rendirse en el mismo instante en que la vista
 # empieza a mirar. No inventa cadencia: sólo cubre que un sondeo ya disparado acabe.
@@ -2674,6 +2688,108 @@ def netxms_agente_cmd(api: str, id_objeto, intervalo: int,
     return _sh(script)
 
 
+def _objetos_por_direccion(encontrados: list | None) -> dict:
+    """Nombre → {dirección: id de objeto} de lo que hay hoy en la vista."""
+    direccion_de: dict = {}
+    for objeto in encontrados or []:
+        nombre = str(objeto.get("name") or "").strip()
+        if nombre:
+            direccion_de.setdefault(nombre, {})[
+                str((objeto.get("ipAddress") or {}).get("address") or "")] = objeto.get("id")
+    return direccion_de
+
+
+def _fichas_por_id(detalles: list | None) -> dict:
+    """Las fichas leídas, por número de objeto."""
+    return {int(d["id"]): d for d in detalles or []
+            if isinstance(d, dict) and d.get("id") is not None}
+
+
+def netxms_huella_nodos(nodes: list[dict], encontrados: list | None,
+                        detalles: list | None) -> list[dict]:
+    """Los nodos a los que hay que mirarles el certificado del agente en la vista.
+
+    La vista fija (TOFU) la huella del certificado del agente en su primer contacto. Si el
+    agente se reinstala —o el invitado se rehace— el certificado es otro, la vista rechaza
+    el canal y el equipo se queda en MAJOR con el evento `SYS_AGENT_TLS_CERT_MISMATCH`,
+    ciego y **sin que el `apply` se entere**: la ficha sigue diciendo `isNativeAgent`, que
+    es lo único que miraba el motor, y así un nodo muerto pasaba por bueno. Pasó el
+    29-nov-2026: dos invitados se rehicieron y sus equipos se quedaron ciegos en la vista
+    sin que ninguna pasada lo dijera.
+
+    Aquí sólo se decide **a quién mirar**: los nodos finales con agente cuya ficha la vista
+    da por mala (`MAJOR` o `CRITICAL`). Se devuelve también su dirección porque el
+    certificado que hay que fijar se lee **del propio invitado**, por el camino autenticado
+    del motor: la vista guarda el que fijó y el que le ofrecieron, y ninguno de los dos
+    sirve para decidir a quién se le acepta. Un nodo sano no produce ninguna entrada.
+    """
+    direccion_de = _objetos_por_direccion(encontrados)
+    leidos = _fichas_por_id(detalles)
+    nodos: list[dict] = []
+    for node in nodes or []:
+        if not _la_vista_mira_por_dentro(node):
+            continue
+        direccion = _direccion_de(node)
+        nombre = str(node.get("name") or node.get("role"))
+        id_objeto = (direccion_de.get(nombre) or {}).get(str(direccion))
+        if id_objeto is None:
+            continue
+        ficha = leidos.get(int(id_objeto)) or {}
+        if not (ficha.get("capabilities") or {}).get("isNativeAgent"):
+            continue
+        if int(ficha.get("status") or 0) not in NETXMS_ESTADOS_MALOS:
+            continue
+        nodos.append({"id": int(id_objeto), "nombre": nombre, "direccion": str(direccion)})
+    return nodos
+
+
+def netxms_huella_cmd() -> list:
+    """El guion que lee, dentro del invitado, la huella del certificado de su agente.
+
+    Es la pieza que hace que el cambio de confianza no dependa de quien hable primero: la
+    huella que el motor fija es la del certificado que **el invitado** tiene, leída por SSH
+    con la clave del motor, y no la que presentó quien provocó el fallo. Si el agente no
+    está —o su certificado no existe—, la orden falla y quien la pide lo dice: no se fija
+    una huella que no se ha leído.
+    """
+    return _sh(f"openssl x509 -in {NETXMS_AGENTE_CERT} -noout -fingerprint -sha256"
+               " | tr -d : | cut -d= -f2")
+
+
+def netxms_huella_ops(nodos: list[dict], huellas: dict | None) -> list[dict]:
+    """La orden única que **fija** la huella de esos nodos a la del certificado leído.
+
+    `huellas` va por número de objeto (`{"750": "9A5B..."}`), tal y como lo devolvió la
+    lectura del invitado. Lo que se escribe es esa huella y no un borrado: soltar la
+    fijación deja que la vista acepte al primero que se presente en la dirección del
+    equipo, y eso es exactamente lo que un certificado interceptado consigue. Con la
+    huella leída del invitado, la vista sólo acepta el certificado que el motor vio dentro
+    de la máquina que administra.
+
+    Un nodo sin huella leída se queda fuera de la orden: sin el certificado que el invitado
+    tiene de verdad no hay nada que fijar, y adivinarlo no es una opción.
+
+    Los nodos van en **una sola** orden aunque sean varios: el ayudante para y arranca el
+    servicio una vez, no una por nodo.
+    """
+    pares: list[str] = []
+    nombres: list[str] = []
+    for nodo in nodos or []:
+        id_objeto = int(nodo.get("id") or 0)
+        huella = str((huellas or {}).get(str(id_objeto)) or "").strip().upper()
+        if not id_objeto or not huella:
+            continue
+        pares.append(f"{id_objeto}:{huella}")
+        nombres.append(str(nodo.get("nombre") or id_objeto))
+    if not pares:
+        return []
+    return [{
+        "cmd": _sh(NETXMS_SUELTA_HUELLA + " " + " ".join(pares)),
+        "effect": ("fijar la huella del agente de " + ", ".join(nombres) +
+                   " a la del certificado que tiene su invitado"),
+    }]
+
+
 def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
                       api: str, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list[dict]:
@@ -2687,16 +2803,8 @@ def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: lis
     """
     if not any(_la_vista_mira_por_dentro(n) for n in nodes or []):
         return []
-    direccion_de: dict = {}
-    for objeto in encontrados or []:
-        nombre = str(objeto.get("name") or "").strip()
-        if nombre:
-            direccion_de.setdefault(nombre, {})[
-                str((objeto.get("ipAddress") or {}).get("address") or "")] = objeto.get("id")
-    leidos: dict = {}
-    for detalle in detalles or []:
-        if isinstance(detalle, dict) and detalle.get("id") is not None:
-            leidos[int(detalle["id"])] = detalle
+    direccion_de = _objetos_por_direccion(encontrados)
+    leidos = _fichas_por_id(detalles)
     ops: list[dict] = []
     for node in nodes or []:
         if not _la_vista_mira_por_dentro(node):

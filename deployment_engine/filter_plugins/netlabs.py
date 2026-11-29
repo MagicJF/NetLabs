@@ -250,6 +250,16 @@ class FilterModule:
             # de la vista**, no de una cifra supuesta.
             "netlabs_netxms_agente_ops": lambda nodes, encontrados, detalles, api, intervalo:
                 converge.netxms_agente_ops(nodes, encontrados, detalles, api, intervalo),
+            # La huella del agente que la vista se quedó vieja: un invitado rehecho o un
+            # agente reinstalado dejan el canal rechazado y el equipo en MAJOR, con la
+            # ficha todavía diciendo que sí. El motor **fija** la huella a la del
+            # certificado que lee del propio invitado por el camino autenticado —nunca la
+            # borra, que sería dejar que la vista acepte al primero que se presente—.
+            "netlabs_netxms_huella_nodos": lambda nodes, encontrados, detalles:
+                converge.netxms_huella_nodos(nodes, encontrados, detalles),
+            "netlabs_netxms_huella_cmd": lambda _=None: converge.netxms_huella_cmd(),
+            "netlabs_netxms_huella_ops": lambda nodos, huellas: converge.netxms_huella_ops(
+                nodos, huellas),
             "netlabs_netxms_agente_nodos": lambda nodes: converge.netxms_agente_nodos(nodes),
             "netlabs_netxms_sondeo_intervalo": lambda actuales: converge.netxms_sondeo_intervalo(actuales),
             "netlabs_netxms_ops": lambda nodes, encontrados, detalles, api, secrets=None,
