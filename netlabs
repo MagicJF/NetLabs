@@ -433,11 +433,27 @@ USO = """uso:
 """
 
 
+# Las únicas banderas que cada verbo anuncia. Lo que no está aquí es una errata, y
+# una errata no puede ejecutar lo contrario de lo que se pidió: `limpia --simulr`
+# sería un borrado de verdad en vez de una simulación. Se rechaza antes de actuar.
+BANDERAS = {
+    "check": frozenset(),
+    "docs": frozenset({"--check"}),
+    "limpia": frozenset({"--simular"}),
+}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(USO)
         return 2
     verbo, resto = argv[1], argv[2:]
+    if verbo in BANDERAS:
+        desconocidos = [argumento for argumento in resto if argumento not in BANDERAS[verbo]]
+        if desconocidos:
+            print(f"argumento desconocido para {verbo}: {desconocidos[0]}")
+            print(USO)
+            return 2
     if verbo == "check":
         return verbo_check()
     if verbo == "limpia":
