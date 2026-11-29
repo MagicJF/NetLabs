@@ -12,8 +12,11 @@
 import importlib.util
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from importlib.machinery import SourceFileLoader
 
 import yaml
@@ -175,6 +178,63 @@ class LaEntradaDelTunelSeReescribe(unittest.TestCase):
         una = netlabs.autorizadas_con_tunel(self.VIEJA + "\n", self.PUBLICA, nueva)
         dos = netlabs.autorizadas_con_tunel(una, self.PUBLICA, nueva)
         self.assertEqual(una, dos)
+
+
+class ElGuionSoloSeReiniciaSiCambia(unittest.TestCase):
+    """`site_console.script`: el guion se reescribe, pero el servicio no se corta si no cambió.
+
+    Un `apply --site` repetido sobre un sitio ya desplegado no puede tumbar el túnel
+    que está sirviendo; pero si el entorno ganó un puerto, el invitado tiene que
+    recibir el guion nuevo y reiniciar una vez.
+    """
+
+    def test_escribe_el_guion_nuevo_junto_al_que_corre_y_los_compara(self):
+        guion = site_console.script(_entorno_inventado(), SECRETOS, CLAVE)
+        self.assertIn("cat > /etc/netlabs/tunnel.sh.nuevo <<'NETLABSSH'", guion)
+        self.assertIn("cmp -s /etc/netlabs/tunnel.sh.nuevo /etc/netlabs/tunnel.sh", guion)
+        self.assertNotIn("cat > /etc/netlabs/tunnel.sh <<", guion)
+
+    def test_el_reinicio_queda_condicionado_a_que_cambie(self):
+        guion = site_console.script(_entorno_inventado(), SECRETOS, CLAVE)
+        self.assertIn('if [ "$cambiado" = 1 ] || ! systemctl is-active --quiet netlabs-tunnel; then', guion)
+        self.assertEqual(guion.count("systemctl restart netlabs-tunnel"), 1)
+
+
+class LaEscrituraDeLasClavesAutorizadas(unittest.TestCase):
+    """`netlabs._escribir_autorizadas`: reemplaza el fichero entero, nunca lo vacía.
+
+    El fichero lleva claves ajenas al túnel; una escritura interrumpida no puede
+    dejarlas perdidas ni dejar el fichero a medias.
+    """
+
+    def setUp(self):
+        self.carpeta = pathlib.Path(tempfile.mkdtemp())
+        self.ruta = self.carpeta / "authorized_keys"
+
+    def tearDown(self):
+        shutil.rmtree(self.carpeta)
+
+    def test_reemplaza_el_contenido_y_conserva_las_claves_ajenas(self):
+        self.ruta.write_text("ssh-ed25519 AAAA ajena\n")
+        netlabs._escribir_autorizadas(self.ruta, "ssh-ed25519 AAAA ajena\nssh-ed25519 BBBB tunel\n")
+        self.assertEqual(self.ruta.read_text(),
+                         "ssh-ed25519 AAAA ajena\nssh-ed25519 BBBB tunel\n")
+
+    def test_el_fichero_queda_legible_solo_por_su_dueno(self):
+        netlabs._escribir_autorizadas(self.ruta, "clave\n")
+        self.assertEqual(self.ruta.stat().st_mode & 0o777, 0o600)
+
+    def test_no_deja_ficheros_temporales(self):
+        netlabs._escribir_autorizadas(self.ruta, "clave\n")
+        self.assertEqual([p.name for p in self.carpeta.iterdir()], ["authorized_keys"])
+
+    def test_si_falla_el_reemplazo_el_original_sigue_entero(self):
+        self.ruta.write_text("original\n")
+        with unittest.mock.patch.object(netlabs.os, "replace", side_effect=OSError("fallo")):
+            with self.assertRaises(OSError):
+                netlabs._escribir_autorizadas(self.ruta, "nuevo\n")
+        self.assertEqual(self.ruta.read_text(), "original\n")
+        self.assertEqual([p.name for p in self.carpeta.iterdir()], ["authorized_keys"])
 
 
 if __name__ == "__main__":

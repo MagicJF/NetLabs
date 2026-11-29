@@ -1,7 +1,8 @@
-# PROPÓSITO:   abrir el camino la primera vez: entrar por la consola de la API al
-#              invitado de gestión y dejarlo con un túnel inverso hacia el nodo de
-#              control, como servicio que se levanta solo. Después de esto, la consola
-#              no se vuelve a usar.
+# PROPÓSITO:   abrir el camino la primera vez y refrescarlo después: entrar por la
+#              consola de la API al invitado de gestión y dejarlo con un túnel inverso
+#              hacia el nodo de control, como servicio que se levanta solo. Se vuelve a
+#              usar para reescribir el guion cuando el entorno gana un puerto; el
+#              invitado sólo reinicia el servicio si el guion cambió.
 # INVARIANTES: la clave privada del túnel va en el script y no se imprime nunca.
 #              El script se ejecuta en UNA línea (base64) para que la consola no tenga
 #              que interpretar heredocs línea a línea.
@@ -33,7 +34,7 @@ def script(env: dict, secrets: dict, clave_privada: str) -> str:
     # `web_port` sigue siendo el puerto que se publica en el nodo de control.
     # El protocolo de la vista: por aquí conecta el cliente de escritorio mientras el
     # Agent Explorer de la consola web siga roto (ADR 0029).
-    nxcp_port = tunel["local_nxcp_port"]
+    puerto_nxcp = tunel["local_nxcp_port"]
     destino = f"{secrets['pve_tunnel_usuario']}@{secrets['pve_tunnel_salida_host']}"
     return f"""mkdir -p /root/.ssh /etc/netlabs
 cat > /root/.ssh/netlabs_tunnel <<'NETLABSKEY'
@@ -46,18 +47,28 @@ chmod 644 /root/.ssh/netlabs_tunnel.pub
 if ! grep -q '^netlabs-tunnel' /root/.ssh/authorized_keys 2>/dev/null; then
   cat /root/.ssh/netlabs_tunnel.pub | sed 's/^/netlabs-tunnel /' >> /root/.ssh/authorized_keys || true
 fi
-cat > /etc/netlabs/tunnel.sh <<'NETLABSSH'
+cat > /etc/netlabs/tunnel.sh.nuevo <<'NETLABSSH'
 #!/bin/sh
 exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \\
   -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
   -o TCPKeepAlive=yes \\
   -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
-  -R {nxcp_port}:localhost:4701 \\
+  -R {puerto_nxcp}:localhost:4701 \\
   -p {secrets['pve_tunnel_salida_puerto']} {destino}
 NETLABSSH
-chmod 755 /etc/netlabs/tunnel.sh
-cat > /etc/systemd/system/netlabs-tunnel.service <<'NETLABSUNIT'
+chmod 755 /etc/netlabs/tunnel.sh.nuevo
+# El guion se reescribe en cada `apply --site`, pero el servicio no se reinicia si
+# no cambió: al añadir un puerto al entorno, el invitado tiene que enterarse; al
+# repetir el mismo entorno, el túnel no se corta.
+cambiado=0
+if ! cmp -s /etc/netlabs/tunnel.sh.nuevo /etc/netlabs/tunnel.sh; then
+  mv /etc/netlabs/tunnel.sh.nuevo /etc/netlabs/tunnel.sh
+  cambiado=1
+else
+  rm -f /etc/netlabs/tunnel.sh.nuevo
+fi
+cat > /etc/systemd/system/netlabs-tunnel.service.nuevo <<'NETLABSUNIT'
 [Unit]
 Description=netlabs: camino hacia el nodo de control
 After=network-online.target
@@ -69,9 +80,17 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 NETLABSUNIT
+if ! cmp -s /etc/systemd/system/netlabs-tunnel.service.nuevo /etc/systemd/system/netlabs-tunnel.service; then
+  mv /etc/systemd/system/netlabs-tunnel.service.nuevo /etc/systemd/system/netlabs-tunnel.service
+  cambiado=1
+else
+  rm -f /etc/systemd/system/netlabs-tunnel.service.nuevo
+fi
 systemctl daemon-reload
 systemctl enable netlabs-tunnel >/dev/null 2>&1
-systemctl restart netlabs-tunnel
+if [ "$cambiado" = 1 ] || ! systemctl is-active --quiet netlabs-tunnel; then
+  systemctl restart netlabs-tunnel
+fi
 sleep 2
 systemctl is-active netlabs-tunnel
 echo NETLABS-TUNEL-LISTO

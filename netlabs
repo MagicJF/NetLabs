@@ -337,6 +337,28 @@ def autorizadas_con_tunel(actual: str, publica: str, linea: str) -> str:
     return "\n".join(otras + [linea]) + "\n"
 
 
+def _escribir_autorizadas(ruta: pathlib.Path, texto: str) -> None:
+    """Escribe `authorized_keys` sin dejar el fichero a medias.
+
+    Se escribe en un temporal del mismo directorio y se reemplaza de una vez: si la
+    escritura falla, el fichero bueno sigue donde estaba. Ese fichero guarda también
+    las claves ajenas al túnel, y vaciarlo antes de tiempo cierra el acceso de quien
+    no es el túnel.
+    """
+    descriptor, temporal = tempfile.mkstemp(prefix=".authorized_keys.", dir=ruta.parent)
+    try:
+        with os.fdopen(descriptor, "w") as fichero:
+            fichero.write(texto)
+        os.chmod(temporal, 0o600)
+        os.replace(temporal, ruta)
+    except BaseException:
+        try:
+            os.unlink(temporal)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def _clave_del_sitio(env: dict, log: pathlib.Path) -> pathlib.Path:
     clave = pathlib.Path(env["management"]["tunnel"]["key"]).expanduser()
     clave.parent.mkdir(parents=True, exist_ok=True)
@@ -351,7 +373,7 @@ def _clave_del_sitio(env: dict, log: pathlib.Path) -> pathlib.Path:
     actual = autorizadas.read_text() if autorizadas.exists() else ""
     texto = autorizadas_con_tunel(actual, publica, linea)
     if texto != actual:
-        autorizadas.write_text(texto)
+        _escribir_autorizadas(autorizadas, texto)
     return clave
 
 
@@ -372,20 +394,23 @@ def verbo_apply_site() -> int:
     sitio = json.loads(destino.read_text())
     puerto = env["management"]["tunnel"]["local_ssh_port"]
     if _escucha(puerto):
-        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}")
+        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; comprobando que el guion esté al día…")
     else:
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
-        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
-        if codigo != 0:
-            print("la consola no dejó el túnel en pie: mira el informe.")
-            return codigo
-        final = time.time() + 30
-        while time.time() < final and not _escucha(puerto):
-            time.sleep(1)
-        if not _escucha(puerto):
-            print(f"el túnel no escucha en 127.0.0.1:{puerto}: el invitado no alcanza "
-                  f"{env['management']['tunnel'].get('key') and 'la salida'} (¿tiene salida a internet su red?).")
-            return 1
+    # El guion se escribe siempre, aunque el túnel ya funcione: si el entorno ganó un
+    # puerto, el invitado tiene que recibirlo. El propio guion compara con el que
+    # corre y sólo reinicia el servicio si cambió, así que repetirlo no corta el túnel.
+    codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
+    if codigo != 0:
+        print("la consola no dejó el túnel en pie: mira el informe.")
+        return codigo
+    final = time.time() + 30
+    while time.time() < final and not _escucha(puerto):
+        time.sleep(1)
+    if not _escucha(puerto):
+        print(f"el túnel no escucha en 127.0.0.1:{puerto}: el invitado no alcanza "
+              f"{env['management']['tunnel'].get('key') and 'la salida'} (¿tiene salida a internet su red?).")
+        return 1
     print(f"sitio listo: {sitio['name']} ({sitio['vmid']}) en {sitio['mgmt_address']}, "
           f"camino en 127.0.0.1:{puerto}")
     print(f"\ninforme: {log.relative_to(RAIZ)}")
