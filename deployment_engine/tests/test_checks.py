@@ -119,6 +119,17 @@ class LosNumerosDeDecision(unittest.TestCase):
         errores = self.comprobar(["29-lo-uno.md", "0030-lo-tres.md"])
         self.assertTrue(any("29-lo-uno.md" in e for e in errores), errores)
 
+    def test_un_prefijo_mal_formado_tambien_choca_por_su_numero(self):
+        # `29-` choca con `0029-` por el VALOR del número aunque el prefijo esté mal:
+        # quien corrija el formato debe ver la colisión en la misma ejecución, no en
+        # una segunda pasada tras arreglar el guion que falta.
+        errores = self.comprobar(["29-lo-uno.md", "0029-lo-otro.md"])
+        self.assertTrue(any("29-lo-uno.md" in e for e in errores), errores)
+        self.assertTrue(
+            any("29-lo-uno.md" in e and "0029-lo-otro.md" in e for e in errores),
+            errores,
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

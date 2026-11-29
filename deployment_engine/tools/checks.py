@@ -279,7 +279,10 @@ def comprobar_decisiones() -> list[str]:
     fichero que **sí** empieza por dígitos pero cuyo prefijo no es `NNNN-` (cuatro
     dígitos y un guion: `29-titulo.md`, `20261-titulo.md`) se avisa como prefijo mal
     formado: en el directorio de ADR eso casi siempre es un número mal escrito, y
-    callarlo lo escondería.
+    callarlo lo escondería. Ese número mal formado **también cuenta para la colisión**:
+    `29-titulo.md` y `0029-otro.md` son el mismo número y chocan igual, así que quien
+    corrija el prefijo debe ver las dos cosas a la vez —el formato y el choque— en lugar
+    de descubrir la colisión en una segunda ejecución.
     """
     errores = []
     if not DIR_DECISIONES.is_dir():
@@ -288,16 +291,16 @@ def comprobar_decisiones() -> list[str]:
     for ruta in sorted(DIR_DECISIONES.iterdir()):
         if not ruta.is_file() or ruta.suffix != ".md":
             continue
-        if not PRINCIPIO_NUMERICO.match(ruta.name):
+        inicio = PRINCIPIO_NUMERICO.match(ruta.name)
+        if not inicio:
             continue
-        coincidencia = PREFIJO_ADR.match(ruta.name)
-        if not coincidencia:
+        if not PREFIJO_ADR.match(ruta.name):
             errores.append(f"docs/decisiones/{ruta.name}: el número de un ADR es el "
                            f"prefijo NNNN- (cuatro dígitos y un guion)")
-            continue
         # Se agrupa por el VALOR del número, no por su texto: `0029` y `29` son el
-        # mismo número y chocarían igual al citarlo.
-        por_numero.setdefault(int(coincidencia.group(1)), []).append(ruta.name)
+        # mismo número y chocarían igual al citarlo. Un prefijo mal formado (`29-`) se
+        # avisa arriba pero no se descarta: su número cuenta igual para la colisión.
+        por_numero.setdefault(int(inicio.group(1)), []).append(ruta.name)
     for numero, ficheros in sorted(por_numero.items()):
         if len(ficheros) > 1:
             errores.append(f"docs/decisiones/: el número {numero:04d} está en "
