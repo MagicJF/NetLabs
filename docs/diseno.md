@@ -207,11 +207,17 @@ Internet arriba; con una sola red, el router se sienta sobre el techo del área.
 
 Las nubes no se apilan por ser nubes. **El tránsito del proveedor se dibuja como una banda
 centrada por encima de la empresa**, que es por donde pasan las dos sedes; **cada salida a
-Internet (`exit: true`) se dibuja junto a su propia sede**, en la vertical del router de borde
-que la alcanza —el que tiene una pata en la salida y otra en su sede—, para leerse como la de
-esa sede y no como una nube más del montón. Dos salidas llevan **dos rótulos distintos**
-(«Salida de New York», «Salida de Tokyo»): sin ellos el plano dibujaría dos nubes idénticas y
-no diría cuál es de quién. El tránsito es del centro; la salida, de su sede (`docs/decisiones/0022`).
+Internet (`exit: true`) se dibuja como enlace rótulado desde el router de borde que la
+alcanza** —el que tiene una pata en la salida y otra en su sede— hasta esa única nube, con su
+bloque y su nombre («172.30.10.0 - 172.30.10.255 (/24)», «Salida de New York») escritos sobre
+el enlace. Una nube por sede —tres nubes en el plano— se leería como tres internets y la
+salida no se distingue del tránsito; en el enlace se ve que cada sede sale por su cuenta sin
+multiplicar el exterior. El tránsito es del centro; la salida, de su sede
+(`docs/decisiones/0022`). Sin tránsito declarado —una sede y su salida, sin proveedor— el enlace
+sube igual hasta el borde del dibujo, y los rótulos de dos sedes hermanas cuyos routers comparten
+techo se reparten en filas: a la misma altura se escribirían uno encima del otro. Una nube sin
+equipos nuestros —el tránsito entre dos sedes, sin nada de proveedor dentro— se alcanza con una
+pata desde cada router que se asoma, que es lo que dice que esas dos sedes se hablan.
 
 **Lo que no cambia se escribe**: cada equipo lleva su dirección estática bajo el nombre —una por
 pata si tiene varias, como un router con un pie en cada red— y el que sale por DHCP lo dice con
@@ -343,6 +349,16 @@ Es **un solo invitado**, y cubre dos necesidades del sistema:
    gestión son privadas: necesita entrar en la red de gestión. Ese camino se abre **por este
    mismo servicio**, porque ya tiene que ver todas las redes. **No hay un invitado aparte para
    esto, ni un bastión por laboratorio**: es una función del servicio, no una pieza nueva.
+
+**Cómo se abre ese camino.** El invitado de gestión abre un **túnel inverso** hacia el nodo de
+control por el `443` (lo único que su cortafuegos deja entrar) y publica allí **tres** de sus
+servicios, cada uno en su puerto local (`netlabs.yml` → `management.tunnel`): su SSH (`2210`),
+que es el camino por el que Ansible llega a la red de gestión; su consola web (`8443`); y el
+protocolo propio de la vista (`4701`), por el que conectan **tanto esa consola web como el
+cliente de escritorio** —el `4701` lo pide que el Agent Explorer de la web está roto por un
+defecto de NetXMS (ADR 0029), así que mientras siga roto la vista se mira de escritorio—. Los
+tres puertos los abre el invitado de gestión —son del sitio—; ningún laboratorio añade uno suyo
+(`docs/decisiones/0030-el-tunel-publica-tambien-el-4701.md`).
 
 Si el camino no responde, `apply` **para** y dice qué falta; no lo rodea por otra vía.
 
@@ -994,9 +1010,10 @@ máquina (ADR 0027).
   estrena una vía de escritura, y el segundo `apply` no escribe.
 - **El agente lee un solo fichero, y el motor escribe el que declara.** El paquete de la imagen no
   trae el agente (por eso se añade su repositorio) y el agente lee **sólo** `/etc/nxagentd.conf`
-  (medido: no hay directorio de fragmentos). El motor lo escribe con `[CORE] Servers=<espacio de
-  gestión>`: la lista de **sólo lectura** —`ControlServers` daría además ejecutar acciones y
-  `MasterServers` reescribir esa misma configuración—, porque CPU, memoria, disco y procesos se leen.
+  (medido: no hay directorio de fragmentos). El motor lo escribe con `[CORE] MasterServers=<espacio de
+  gestión>`: la red de gestión queda como **maestra** del agente, que es el único escalón que deja
+  **leer su configuración** —lo que hace el explorador de agentes de la consola web—, porque el agente
+  no ofrece una lista de «sólo lectura que incluya la configuración» (medido; ADR 0035).
 - **No se fuerza el sondeo: se espera con tope, y agotarlo es un fallo.** El API de esta versión no
   tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}` responde 404: medido, ADR 0019), así que el
   motor no pide una pasada: mira la ficha del nodo hasta que el **poll de configuración** de la

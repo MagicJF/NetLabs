@@ -31,8 +31,11 @@ _spec.loader.exec_module(filtros)
 TUNEL = "/etc/netlabs/tunnel.sh"
 
 
-def _entorno(ssh=2231, web=8453):
+def _entorno(ssh=2231, web=8453, nxcp=4741):
+    # El guion del túnel deriva los TRES puertos del entorno (ADR 0030); el de NXCP
+    # no se mira aquí, pero tiene que estar o el guion no se construye.
     return {"management": {"tunnel": {"local_ssh_port": ssh, "local_web_port": web,
+                                      "local_nxcp_port": nxcp,
                                       "key": "~/.ssh/netlabs_tunnel"}}}
 
 

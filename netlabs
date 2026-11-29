@@ -307,6 +307,58 @@ def verbo_destroy(lab: str) -> int:
     return codigo
 
 
+def linea_autorizada(env: dict, publica: str) -> str:
+    """La línea de `authorized_keys` que deja al invitado publicar sus puertos aquí.
+
+    El túnel es inverso: el invitado pide escuchar en ESTE nodo, y `permitlisten`
+    decide qué puertos le deja abrir el `sshd` de aquí. La lista sale del entorno
+    —los mismos puertos que publica `site_console`— y no se escribe a mano: un
+    puerto publicado que no esté en esta lista lo rechaza el nodo y el túnel sube
+    sin él (el `-R` falla y, con `ExitOnForwardFailure`, se cae el túnel entero).
+    """
+    tunel = env["management"]["tunnel"]
+    puertos = [tunel["local_ssh_port"], tunel["local_web_port"], tunel["local_nxcp_port"]]
+    return ("restrict,port-forwarding,"
+            + ",".join(f'permitlisten="{p}"' for p in puertos)
+            + " " + publica)
+
+
+def autorizadas_con_tunel(actual: str, publica: str, linea: str) -> str:
+    """El contenido de `authorized_keys` con la entrada del túnel puesta al día.
+
+    La entrada se **reescribe**, no se añade: si el entorno cambió los puertos
+    publicados, la línea vieja sigue autorizando la MISMA clave con los puertos de
+    antes, y el `sshd` usa la primera línea que casa con la clave —añadir la nueva
+    dejaría el túnel con los puertos viejos para siempre—. Se quitan las líneas que
+    llevan esta clave y se pone la de ahora; las demás claves del fichero se respetan.
+    """
+    nucleo = publica.split()[1]
+    otras = [linea_actual for linea_actual in actual.splitlines() if nucleo not in linea_actual]
+    return "\n".join(otras + [linea]) + "\n"
+
+
+def _escribir_autorizadas(ruta: pathlib.Path, texto: str) -> None:
+    """Escribe `authorized_keys` sin dejar el fichero a medias.
+
+    Se escribe en un temporal del mismo directorio y se reemplaza de una vez: si la
+    escritura falla, el fichero bueno sigue donde estaba. Ese fichero guarda también
+    las claves ajenas al túnel, y vaciarlo antes de tiempo cierra el acceso de quien
+    no es el túnel.
+    """
+    descriptor, temporal = tempfile.mkstemp(prefix=".authorized_keys.", dir=ruta.parent)
+    try:
+        with os.fdopen(descriptor, "w") as fichero:
+            fichero.write(texto)
+        os.chmod(temporal, 0o600)
+        os.replace(temporal, ruta)
+    except BaseException:
+        try:
+            os.unlink(temporal)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def _clave_del_sitio(env: dict, log: pathlib.Path) -> pathlib.Path:
     clave = pathlib.Path(env["management"]["tunnel"]["key"]).expanduser()
     clave.parent.mkdir(parents=True, exist_ok=True)
@@ -316,13 +368,12 @@ def _clave_del_sitio(env: dict, log: pathlib.Path) -> pathlib.Path:
         if codigo != 0:
             raise SystemExit("no se pudo crear la clave del túnel")
     autorizadas = clave.parent / "authorized_keys"
-    linea = (f'restrict,port-forwarding,permitlisten="{env["management"]["tunnel"]["local_ssh_port"]}",'
-             f'permitlisten="{env["management"]["tunnel"]["local_web_port"]}" '
-             + (clave.with_suffix(".pub")).read_text().strip())
+    publica = (clave.with_suffix(".pub")).read_text().strip()
+    linea = linea_autorizada(env, publica)
     actual = autorizadas.read_text() if autorizadas.exists() else ""
-    if linea not in actual:
-        with autorizadas.open("a") as fichero:
-            fichero.write(("\n" if actual and not actual.endswith("\n") else "") + linea + "\n")
+    texto = autorizadas_con_tunel(actual, publica, linea)
+    if texto != actual:
+        _escribir_autorizadas(autorizadas, texto)
     return clave
 
 
@@ -351,8 +402,12 @@ def verbo_apply_site() -> int:
     # El dato de antes de site.yml distingue «no hay túnel» de «el camino está roto»; el
     # que devuelve el playbook dice si esta pasada entró de verdad por él. Si lo usó —el
     # invitado estaba arrancando y su túnel apareció durante la ejecución—, no se vuelve a
-    # la consola: cortaría un camino que ya funcionaba.
-    if not camino_abierto and not sitio.get("camino_usado", False):
+    # la consola: el guion ya quedó al día por el camino, sin cortar el que funcionaba.
+    if camino_abierto:
+        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+    elif sitio.get("camino_usado", False):
+        print(f"el camino apareció durante la pasada en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+    else:
         # La consola es la única puerta que existe antes de que haya red: se usa una sola
         # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
