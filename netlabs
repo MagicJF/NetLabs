@@ -402,26 +402,37 @@ def verbo_apply_site() -> int:
     log = log_de("site", None)
     clave = _clave_del_sitio(env, log)
     publica = clave.with_suffix(".pub").read_text().strip()
+    puerto = env["management"]["tunnel"]["local_ssh_port"]
+    # Se mira el camino ANTES de site.yml: ese mismo playbook, cuando ya está abierto,
+    # deja al día el túnel del invitado por el propio camino —y puede reiniciar su
+    # servicio, con lo que el puerto parpadea—. Decidir aquí si hay que abrirlo por la
+    # consola evita confundir ese parpadeo con «no hay camino».
+    camino_abierto = _escucha(puerto)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
-    codigo = ansible("site.yml", {"netlabs_plan_out": destino}, log)
+    codigo = ansible("site.yml", {"netlabs_plan_out": destino,
+                                  "netlabs_camino_abierto": camino_abierto}, log)
     if codigo != 0 or not destino.exists():
         print(f"\ninforme: {log.relative_to(RAIZ)}")
         return codigo
 
     sitio = json.loads(destino.read_text())
-    puerto = env["management"]["tunnel"]["local_ssh_port"]
-    if _escucha(puerto):
-        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; comprobando que el guion esté al día…")
+    # El dato de antes de site.yml distingue «no hay túnel» de «el camino está roto»; el
+    # que devuelve el playbook dice si esta pasada entró de verdad por él. Si lo usó —el
+    # invitado estaba arrancando y su túnel apareció durante la ejecución—, no se vuelve a
+    # la consola: el guion ya quedó al día por el camino, sin cortar el que funcionaba.
+    if camino_abierto:
+        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+    elif sitio.get("camino_usado", False):
+        print(f"el camino apareció durante la pasada en 127.0.0.1:{puerto}; el guion se deja al día por él…")
     else:
+        # La consola es la única puerta que existe antes de que haya red: se usa una sola
+        # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
-    # El guion se escribe siempre, aunque el túnel ya funcione: si el entorno ganó un
-    # puerto, el invitado tiene que recibirlo. El propio guion compara con el que
-    # corre y sólo reinicia el servicio si cambió, así que repetirlo no corta el túnel.
-    codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
-    if codigo != 0:
-        print("la consola no dejó el túnel en pie: mira el informe.")
-        return codigo
+        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
+        if codigo != 0:
+            print("la consola no dejó el túnel en pie: mira el informe.")
+            return codigo
     final = time.time() + 30
     while time.time() < final and not _escucha(puerto):
         time.sleep(1)

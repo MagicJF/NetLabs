@@ -1112,14 +1112,20 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                 raise LabError(f"cada paquete de {role!r} tiene que ser un nombre no vacío")
     elif area == "files":
         _require_list(role, area, body)
+        # Las claves son un vocabulario cerrado: `desprende`, cuando el servicio que relee
+        # el fichero corta la conexión por la que se le pidió —el túnel que lleva al
+        # invitado—, deja el reinicio en manos de systemd en vez del cliente que se corta.
+        permitidas = {"path", "content", "mode", "restart", "desprende"}
         for item in body:
-            if not isinstance(item, dict) or set(item) not in (
-                {"path", "content"},
-                {"path", "content", "mode"},
-                {"path", "content", "restart"},
-                {"path", "content", "mode", "restart"},
-            ):
-                raise LabError(f"cada fichero de {role!r} es {{path, content, mode?, restart?}}")
+            if not isinstance(item, dict) or not {"path", "content"} <= set(item) \
+                    or set(item) - permitidas:
+                raise LabError(f"cada fichero de {role!r} es {{path, content, mode?, restart?, desprende?}}")
+            if "desprende" in item and "restart" not in item:
+                raise LabError(f"el 'desprende' de {item.get('path')!r} de {role!r} no tiene "
+                               "sentido sin 'restart': es la recarga la que se desprende")
+            if "desprende" in item and not isinstance(item["desprende"], bool):
+                raise LabError(f"el 'desprende' de {item['path']!r} de {role!r} tiene que ser "
+                               "verdadero o falso")
             if not isinstance(item["path"], str) or not item["path"].startswith("/"):
                 raise LabError(f"la ruta de un fichero de {role!r} tiene que ser absoluta")
             if not isinstance(item["content"], str):

@@ -11,13 +11,13 @@ que se despliega.
 
 La vista de NetXMS se mira de dos maneras: la **consola web** (el `.war` que sirve Tomcat **en el
 `8080` del invitado** y que el túnel publica en el `8443` del nodo de control —el `8080` es el puerto
-real de la consola; ADR 0031—) y el **cliente de escritorio** (`nxmc`). El **Agent Explorer** de
+real de la consola—) y el **cliente de escritorio** (`nxmc`). El **Agent Explorer** de
 la consola web —el árbol de agentes— **está roto por un defecto de NetXMS**, no por esta instalación
 (ADR 0029, PR abierto). Mientras siga roto, la salida es **el cliente de escritorio**, y hoy ese cliente
 **no se puede alcanzar** desde fuera sin dar **dos saltos SSH a mano**.
 
 La razón es que el túnel inverso que ya existe publica el SSH del invitado (`2210`) y su consola web
-(que escucha en el `8080` del invitado y se publica en el `8443` del nodo de control; ADR 0031), pero
+(que escucha en el `8080` del invitado y se publica en el `8443` del nodo de control), pero
 **no** el puerto por el que habla el protocolo propio de la vista. Ese puerto es el
 `4701`, y por él conectan **las dos** vías: lo dice la documentación oficial de NetXMS —
 *«4701 | TCP | Management client connections (desktop client and web management console)»*.
@@ -55,7 +55,7 @@ publica cada uno y por qué el `4701` (el cliente de escritorio mientras la web 
 - `docs/diseno.md` §3.4: se dice cómo se abre el camino y qué tres puertos publica.
 - **Lo que este ADR no cambia:** el camino del motor sigue siendo el `2210`; el `8443` sigue siendo el
   puerto por el que se publica la consola web (cuyo puerto real dentro del invitado es el `8080`, no el
-  `443`; ADR 0031); ninguno de los dos se toca. Se **añade** un puerto, no se mueve ninguno.
+  `443`); ninguno de los dos se toca. Se **añade** un puerto, no se mueve ninguno.
 - **Lo que hay que recordar al rehacer el invitado:** la clave del túnel autoriza exactamente estos
   tres puertos. Si algún día se publica un cuarto, tiene que entrar por la misma lista o el túnel
   subirá sin él.
