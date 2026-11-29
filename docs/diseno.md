@@ -656,6 +656,13 @@ y cada cable un puente, así que un laboratorio con varios aparatos de 48 bocas 
 por delante. El dial está donde cubre entero el aparato arquetípico —un switch de 24 bocas de cobre
 y 2 de fibra (26)— con holgura.
 
+Ese coste se paga sobre todo en el **arranque**, y así se midió en un hipervisor desplegado: un
+invitado de once tarjetas tardó ~96 s en levantar su `kvm` y el hipervisor dio la tarea `qmstart` por
+fallida —«got timeout»— aunque la máquina acabó arrancando, y con el hipervisor ocupado a la vez por
+otra convergencia hasta un invitado de seis tarjetas rebasó ese tiempo. Un invitado así **no** es más
+grande en recursos (núcleos, memoria y disco son los de `resources`): lo que pesa es el número de
+tarjetas. Si la tarea de arranque no cuaja, el motor no sigue a ciegas: planta el `apply`.
+
 **Lo que esto NO es.** El aparato describe la FORMA de la máquina: sus bocas, sus nombres y sus tipos.
 No se emula conmutación en hardware, ni descarga, ni PoE, ni semántica de fibra (un cable a una boca
 `sfp+` es cobre del hipervisor), ni caudal; y los núcleos, la memoria y el disco del invitado NO son

@@ -109,8 +109,16 @@ ajustados al tamaño que cada equipo necesita, el coste no crece: si en vez de e
 puesto a cada switch un CRS354, no habría cabido entero en un invitado y habría habido que declarar
 `bocas: cableadas`. **El muro de verdad es el hipervisor, no el número:** cada boca es una tarjeta y
 cada cable un puente, así que el mismo laboratorio con los 14 aparatos de 48 bocas completos se
-llevaría por delante al hipervisor. **No se midió en un hipervisor desplegado**: los números son del
-plan y del tope de tarjetas del motor.
+llevaría por delante al hipervisor.
+
+Los de arriba son números del plan (y del tope de tarjetas del motor), no de un laboratorio
+desplegado. Lo que SÍ se midió en el hipervisor real, con estos aparatos emulados, es el coste de
+ARRANCAR: un invitado de once tarjetas tardó ~96 s en levantar su `kvm` y el hipervisor dio la tarea
+`qmstart` por fallida —«got timeout»— aunque la máquina acabó arrancando; con el hipervisor ocupado a
+la vez por otra convergencia, hasta un invitado de seis tarjetas rebasó ese tiempo. El motor no sigue
+a ciegas: si la tarea de arranque no cuaja, planta el `apply` en lugar de dar por bueno un invitado
+que no responde. Es la cara fea de emular el aparato entero —muchas tarjetas por invitado pesan en el
+arranque, no en el tamaño del invitado, que no cambia— y es otra razón para dejar el dial en 32.
 
 ## Consecuencias
 
