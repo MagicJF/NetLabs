@@ -60,6 +60,7 @@ docs/                      # diseño y decisiones (ADR)
 greptile.json              # qué revisa Greptile; las reglas del repositorio, en su idioma
 .github/workflows/         # lo que se comprueba solo en cada PR: ./netlabs check
 systemd/                   # el aseo diario del repositorio (unidades de usuario)
+parches/<artefacto>/       # un artefacto ajeno que se sirve parcheado: fuente, receta y huellas
 ```
 
 Reglas de la estructura:

@@ -131,3 +131,44 @@ agent configuration: Access denied». Aquél es un **acceso denegado del propio 
 la lectura de su configuración a un servidor maestro— y se arregla en el motor, no en la consola. Está
 medido y decidido en el **ADR 0035**. Si el aviso dice «display must not be null», es este ADR; si dice
 «Access denied», es el 0035. No son el mismo fallo ni se arreglan en el mismo sitio.
+
+## Adenda (29-nov-2026): el dueño decide arreglarlo igualmente
+
+La decisión de arriba —**no tocar la consola**— era la correcta como ingeniería y se queda
+escrita tal cual, porque el razonamiento no ha cambiado: el fallo es de código ajeno y el
+parche es frágil. Lo que cambia es que **el dueño lo ha pedido expresamente** después de
+volver a toparse con el aviso, y una frontera se sostiene mientras quien la fija la quiere
+sostener. Así que se cruza, con el precio a la vista.
+
+**Lo que se hace.** Se sirve el WAR del fabricante con **tres clases recompiladas** —el
+`AgentExplorer` y sus dos `Job` anónimos— con el arreglo que el propio ADR dejó escrito:
+la sesión se toma **en el hilo de interfaz**, antes de crear el `Job`, y se usa dentro. La
+fuente, la receta de construcción y las huellas viven en `parches/nxmc-7.0.4/`,
+y el artefacto se publica como adjunto de la versión `nxmc-7.0.4-parche-1` de este
+repositorio. `labs/a_bootstrap` lo declara con su `sha256`, y lo comprueba **antes** de
+moverlo a su sitio.
+
+**Lo que se gana, y es todo lo que se gana.** El Agent Explorer de la consola web abre y
+enseña los parámetros del agente. Nada más del laboratorio cambia.
+
+**Lo que cuesta, sin adornos.**
+
+- El motor deja de desplegar un artefacto del fabricante y pasa a desplegar **uno propio**.
+  Quien audite el laboratorio ya no puede comprobar la huella contra la de NetXMS: tiene que
+  fiarse de la de este repositorio (por eso `construye.sh` verifica primero el WAR oficial:
+  la procedencia queda demostrable aunque el resultado no sea el oficial).
+- **Está atado a la 7.0.4.** Cada subida de versión obliga a rehacer el parche o a retirarlo.
+  Un WAR nuevo con las clases viejas no es una opción: se sustituyen por ruta, y las clases
+  de otra versión no tienen por qué encajar con el resto.
+- Si el proyecto publica su arreglo, **esto sobra**: se apunta `a_bootstrap` al WAR oficial
+  nuevo con su huella, se borra `parches/` y esta adenda se cierra diciendo
+  cuándo se retiró.
+
+**Y un defecto de la versión anterior que esto corrige de paso.** La descarga llevaba
+`creates:` apuntando al propio WAR, así que una consola ya desplegada **nunca** se sustituía:
+la marca existía y el comando no se repetía —el propio ADR lo avisaba al final—. Ahora la
+marca es del **parche** (`.nxmc-parche-1`), no del WAR, y el comando comprueba además
+**«¿es el nuestro?»** mirando la huella del WAR instalado: una consola que ya estaba
+desplegada con el WAR del fabricante converge en el `apply` siguiente, y una ya parcheada no
+se toca. No depende de que nadie se acuerde de borrar ficheros a mano. Y como la marca lleva
+la versión del parche, el día que haya que rehacerlo la marca es otra y vuelve a correr.
