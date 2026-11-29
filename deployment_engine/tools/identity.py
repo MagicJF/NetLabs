@@ -18,6 +18,8 @@ import copy
 import ipaddress
 import re
 
+from modelos import CATALOGO, EMULACION_MAX_BOCAS, PORT_TYPES
+
 # Los tipos de nodo son un vocabulario cerrado; cada uno puede hacer una cosa.
 # `network device` (router, switch) nace con la pata de gestión; `end node`
 # (server, workstation) no la tiene y se llega a él por su router.
@@ -91,7 +93,13 @@ LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "links"}
 # Un laboratorio de control no dibuja una topología: declara el servicio que
 # observa el resto. Su único nodo vive en la red de gestión y no tiene cables.
 KINDS = {"topology", "control"}
-NODE_KEYS = {"role", "type", "stage", "after", "resources", "image", "networks", "address", "reserve", "configure"}
+NODE_KEYS = {"role", "type", "stage", "after", "resources", "image", "networks",
+             "address", "reserve", "configure", "model", "bocas"}
+# Cómo se emulan las bocas de un aparato declarado con `model`. `completas` (por
+# defecto) pone una tarjeta por boca —el aparato entero, con sus bocas libres caídas—;
+# `cableadas` emula sólo las bocas que llevan cable, para los aparatos que no caben
+# enteros en un invitado (ver `modelos.EMULACION_MAX_BOCAS`).
+BOCAS = {"completas", "cableadas"}
 # `shape` sólo dice cómo se dibuja la red, nunca cómo se despliega: un puente es un
 # puente. Hoy hay una forma con nombre —`cloud`—, la del proveedor al que cada sede se
 # asoma por su cuenta; el resto de las redes son áreas del plano.
@@ -119,6 +127,162 @@ CONTROL_NODE_RE = re.compile(r"^[a-z][a-z0-9-]{0,20}$")
 
 class LabError(Exception):
     """Un error de la declaración o del mundo, con el motivo escrito."""
+
+
+# ---------------------------------------------------------------------------
+# El aparato: qué bocas tiene un equipo y cómo se llaman
+# ---------------------------------------------------------------------------
+
+def tiene_modelo(node: dict) -> bool:
+    """Si el equipo declara un aparato del catálogo (`model`)."""
+    return isinstance(node.get("model"), str)
+
+
+def _ficha(node: dict):
+    """La entrada del catálogo del equipo, o `None` si no declara modelo."""
+    modelo = node.get("model")
+    if not isinstance(modelo, str):
+        return None
+    return CATALOGO.get(modelo)
+
+
+def bocas_de(node: dict) -> list[dict]:
+    """Todas las bocas del aparato del equipo, en orden, con su identidad.
+
+    Se derivan del catálogo si el equipo declara `model`; si no, el equipo declara
+    sus patas en `networks` y sus bocas son las que ya tiene hoy: `ether1..etherN`. La
+    identidad de una boca (`ident`) es lo que la nombra en la declaración —su nombre
+    real si el aparato es de catálogo, su número 1..N si no—, y `index` es la tarjeta
+    (0-based) que el hipervisor crea para ella: la N nace `ether<N+1>` y se renombra.
+    """
+    ficha = _ficha(node)
+    if ficha is None:
+        return [{"name": f"ether{i}", "type": "rj45", "ident": i, "index": i - 1}
+                for i in range(1, len(node.get("networks") or []) + 1)]
+    return [{"name": b["name"], "type": b["type"], "ident": b["name"], "index": i}
+            for i, b in enumerate(ficha["ports"])]
+
+
+def patas_declaradas(node: dict) -> list[tuple]:
+    """Las bocas CABLEADAS del equipo —o asomadas a una salida— con su red, en orden.
+
+    Es la única lectura de `networks`: para un equipo con `model` es un mapa boca->red
+    (y el orden es el del aparato, no el de la declaración); para uno sin él es la lista
+    de siempre, y la boca es su número 1..N. Devuelve `[(boca, red)]`.
+    """
+    ficha = _ficha(node)
+    if ficha is None:
+        return list(enumerate(node.get("networks") or [], start=1))
+    redes = node.get("networks") or {}
+    return [(b["name"], redes[b["name"]]) for b in ficha["ports"] if b["name"] in redes]
+
+
+def bocas_libres(node: dict) -> list[str]:
+    """Los nombres de las bocas del aparato que NO llevan cable.
+
+    Son las que un aparato real tiene caídas por no tener nada enchufado; el motor las
+    emula para que la vista y el plano enseñen el aparato entero. Es lo que hace visible
+    que un modelo se ha elegido más grande de lo que el laboratorio necesita.
+    """
+    cableadas = {boca for boca, _ in patas_declaradas(node)}
+    return [b["name"] for b in bocas_de(node) if b["ident"] not in cableadas]
+
+
+def red_de_pata(node: dict, port) -> str | None:
+    """La red que transporta una boca del equipo, nombrada por su identidad.
+
+    Devuelve None si esa boca no lleva red —o si el laboratorio la declara sin red, como
+    un laboratorio de prueba sin cablear—: no es un error del motor, es una boca suelta, y
+    quien la dibuja o la cuenta sabe seguir sin red. La boca que sí DEBE existir y no
+    existe la caza `validate`, con su mensaje, antes de llegar aquí.
+    """
+    ficha = _ficha(node)
+    if ficha is not None:
+        return (node.get("networks") or {}).get(str(port))
+    redes = node.get("networks") or []
+    if not isinstance(port, int) or not 1 <= port <= len(redes):
+        return None
+    return redes[port - 1]
+
+
+def tarjetas_de(node: dict) -> list[dict]:
+    """Las bocas que de verdad se emulan como tarjeta, en el orden en que se crean.
+
+    Por defecto es el aparato ENTERO: todas sus bocas, con las libres caídas. Un equipo
+    con `bocas: cableadas` —lo que pide un aparato que no cabe entero en un invitado—
+    emula sólo las bocas que llevan cable. Cada tarjeta sabe el nombre que RouterOS le
+    dará sola (`ether<N+1>`, por orden de creación) y el nombre real de su boca, que es
+    lo que el motor compara para saber si hay que renombrarla.
+    """
+    bocas = bocas_de(node)
+    if node.get("bocas", "completas") == "cableadas":
+        cableadas = {boca for boca, _ in patas_declaradas(node)}
+        bocas = [b for b in bocas if b["ident"] in cableadas]
+    return [{"ident": b["ident"], "name": b["name"], "type": b["type"],
+             "default_name": f"ether{i + 1}", "index": i}
+            for i, b in enumerate(bocas)]
+
+
+def indice_de_pata(node: dict, port) -> int:
+    """La tarjeta (0-based) que el hipervisor crea para esa boca."""
+    for tarjeta in tarjetas_de(node):
+        if tarjeta["ident"] == port:
+            return tarjeta["index"]
+    raise LabError(f"la boca {port!r} no existe en el aparato de {node.get('role')!r}")
+
+
+def etiqueta_de_pata(node: dict, port) -> str:
+    """Cómo se nombra una boca en el plano, el informe y el mapa.
+
+    Un aparato de catálogo se nombra por el nombre REAL de su boca (`sfp-sfpplus1`),
+    que es lo que RouterOS va a enseñar: así el plano deja de decir `p1` mientras el
+    router dice `ether1`. Un equipo sin modelo se nombra por su número (`p1`), que es
+    lo que de verdad ocupa.
+    """
+    return port if _ficha(node) is not None else f"p{port}"
+
+
+def nombre_abreviado_de_boca(boca: str) -> str:
+    """El nombre de boca abreviado, para lo que se dibuja: boca de jaula, «sfp+1».
+
+    Un `sfp-sfpplus1` entero ocupa en el plano el sitio de tres `p1`: escrito tal cual
+    junto a sus bocas hermanas —que salen a 26 px—, los rótulos se montaban unos sobre
+    otros. La abreviatura dice lo mismo de un vistazo —familia y número de jaula— y deja
+    el nombre completo donde no estorba: el mapa de la vista, la ficha del laboratorio y
+    la propia interfaz de RouterOS.
+    """
+    trozos = ("sfp-sfpplus", "sfpplus", "sfp", "qsfpplus", "qsfp")
+    for largo in trozos:
+        resto = boca[len(largo):] if boca.startswith(largo) else None
+        if resto and resto.isdigit():
+            return ("qsfp+" if largo.startswith("qsfp") else "sfp+") + resto
+    return boca
+
+
+def nombre_de_routeros(node: dict, port) -> str:
+    """El nombre con el que RouterOS conoce esa boca: el del aparato, o `ether{N}`.
+
+    Es lo que la vista (NetXMS) lee del equipo —y lo que el motor renombra en RouterOS—:
+    por eso el mapa busca la interfaz por este nombre y no por `ether{N}`, que es el de
+    fábrica y deja de serlo tras la renombrada. Coincide con la etiqueta en un aparato de
+    catálogo (`sfp-sfpplus1`), y se separa de ella en un equipo sin modelo (la etiqueta es
+    `p3` y el nombre de RouterOS `ether3`).
+    """
+    return str(port) if _ficha(node) is not None else f"ether{port}"
+
+
+def _rango_de_pata(node: dict, port) -> int:
+    """El ordinal de la boca entre las cableadas, que es lo que cabe en el puente.
+
+    El nombre de un puente de Linux tiene 15 caracteres, así que lleva la letra del
+    laboratorio y las dos puntas por su ordinal, no por el nombre de la boca. Para un
+    equipo sin modelo el ordinal es su número de puerto y queda como hoy.
+    """
+    bocas = [boca for boca, _ in patas_declaradas(node)]
+    if port not in bocas:
+        raise LabError(f"la boca {port!r} de {node.get('role')!r} no está cableada")
+    return bocas.index(port) + 1
+
 
 
 # ---------------------------------------------------------------------------
@@ -780,26 +944,43 @@ def _validate_links(lab: dict) -> None:
                     f"el cable {i + 1} cita el nodo {body['node']!r}, que no está declarado"
                 )
             port = body["port"]
-            if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 9:
-                raise LabError(
-                    f"el puerto de {body['node']!r} tiene que ser un entero de 1 a 9: "
-                    "el nombre del cable es `letra+punta+p+puerto` y tiene que caber en los "
-                    "15 caracteres de un nombre de interfaz de Linux"
-                )
-            if port > len(node["networks"]):
-                raise LabError(
-                    f"el nodo {body['node']!r} declara {len(node['networks'])} puerto(s) "
-                    f"y el cable {i + 1} pide el puerto {port}"
-                )
+            if tiene_modelo(node):
+                # En un aparato de catálogo la punta nombra la BOCA (`sfp-sfpplus1`), no un
+                # número: es lo que hace que el cable caiga en la boca que el aparato llama
+                # así. Una boca que el aparato no tiene —o que no está cableada— es un error.
+                bocas = {b["name"] for b in bocas_de(node)}
+                if not isinstance(port, str) or port not in bocas:
+                    raise LabError(
+                        f"el cable {i + 1} pide la boca {port!r} de {body['node']!r}, que no "
+                        f"existe en su aparato: sus bocas son {', '.join(sorted(bocas))}"
+                    )
+                if port not in (node.get("networks") or {}):
+                    raise LabError(
+                        f"el cable {i + 1} usa la boca {port!r} de {body['node']!r}, que no "
+                        "está declarada en 'networks': sólo las bocas declaradas llevan cable"
+                    )
+            else:
+                if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 9:
+                    raise LabError(
+                        f"el puerto de {body['node']!r} tiene que ser un entero de 1 a 9: "
+                        "el nombre del cable es `letra+punta+p+puerto` y tiene que caber en los "
+                        "15 caracteres de un nombre de interfaz de Linux"
+                    )
+                if port > len(node["networks"]):
+                    raise LabError(
+                        f"el nodo {body['node']!r} declara {len(node['networks'])} puerto(s) "
+                        f"y el cable {i + 1} pide el puerto {port}"
+                    )
             key = (body["node"], port)
             if key in used:
                 raise LabError(
-                    f"el puerto {port} de {body['node']!r} está en dos cables: cada puerto es un cable"
+                    f"la boca {etiqueta_de_pata(node, port)} de {body['node']!r} está en dos "
+                    "cables: cada boca es un cable"
                 )
             used.add(key)
             ends.append((node, port))
-        red_a = ends[0][0]["networks"][ends[0][1] - 1]
-        red_z = ends[1][0]["networks"][ends[1][1] - 1]
+        red_a = red_de_pata(ends[0][0], ends[0][1])
+        red_z = red_de_pata(ends[1][0], ends[1][1])
         if red_a in salidas or red_z in salidas:
             raise LabError(
                 f"el cable {i + 1} usa {red_a if red_a in salidas else red_z!r}, que es una "
@@ -808,20 +989,21 @@ def _validate_links(lab: dict) -> None:
             )
         if red_a != red_z:
             raise LabError(
-                f"el cable {i + 1} une {ends[0][0]['role']!r} puerto {ends[0][1]} ({red_a}) con "
-                f"{ends[1][0]['role']!r} puerto {ends[1][1]} ({red_z}): las dos puntas tienen que "
+                f"el cable {i + 1} une {ends[0][0]['role']!r} {etiqueta_de_pata(ends[0][0], ends[0][1])} "
+                f"({red_a}) con {ends[1][0]['role']!r} {etiqueta_de_pata(ends[1][0], ends[1][1])} "
+                f"({red_z}): las dos puntas tienen que "
                 "estar en la misma red; si quieres unir dos redes, eso es un router, no un cable"
             )
     for node in lab["nodes"]:
-        for port in range(1, len(node["networks"]) + 1):
+        for boca, red in patas_declaradas(node):
             # Una salida no lleva cable: tiene una sola punta, y su puente lo pone el
-            # entorno. Los demás puertos sí: un puerto sin cable no tiene por dónde ir.
-            if node["networks"][port - 1] in salidas:
+            # entorno. Las demás bocas sí: una boca sin cable no tiene por dónde ir.
+            if red in salidas:
                 continue
-            if (node["role"], port) not in used:
+            if (node["role"], boca) not in used:
                 raise LabError(
-                    f"el puerto {port} de {node['role']!r} no está en ningún cable: "
-                    "un puente es un cable, y un puerto sin cable no tiene por dónde ir"
+                    f"la boca {etiqueta_de_pata(node, boca)} de {node['role']!r} no está en "
+                    "ningún cable: un puente es un cable, y una boca sin cable no tiene por dónde ir"
                 )
 
 
@@ -855,6 +1037,53 @@ def _check_device_name(role: str, kind: str) -> None:
         )
 
 
+def _validate_modelo(node: dict) -> None:
+    """El aparato que un equipo declara: que exista, que case con su tipo y que quepa.
+
+    Un `model` que no está en el catálogo es un error, no un aparato que se inventa: el
+    catálogo es el vocabulario cerrado de lo que se puede emular. Y un aparato que no
+    cabe entero en un invitado —más tarjetas que las que la MAC derivada admite— pide
+    que el equipo declare `bocas: cableadas`: se dice aquí, que es gratis, en vez de
+    que el plan reviente al derivar la tarjeta que no cabe.
+    """
+    if "model" not in node:
+        return
+    role = node.get("role")
+    kind = node.get("type")
+    modelo = node["model"]
+    if not isinstance(modelo, str) or not modelo.strip():
+        raise LabError(
+            f"el 'model' del nodo {role!r} tiene que ser el nombre de un aparato del "
+            f"catálogo. Modelos disponibles: {', '.join(sorted(CATALOGO))}"
+        )
+    ficha = CATALOGO.get(modelo)
+    if ficha is None:
+        raise LabError(
+            f"el nodo {role!r} declara el modelo {modelo!r}, que no está en el catálogo "
+            f"de aparatos. Modelos disponibles: {', '.join(sorted(CATALOGO))}"
+        )
+    if kind != ficha["type"]:
+        raise LabError(
+            f"el nodo {role!r} se declara {kind!r} y el modelo {modelo!r} es un "
+            f"{ficha['type']!r}: el aparato y el tipo del nodo tienen que contar lo mismo"
+        )
+    cuantas = len(ficha["ports"])
+    emular = node.get("bocas", "completas")
+    if emular not in BOCAS:
+        raise LabError(
+            f"'bocas' del nodo {role!r} tiene que ser uno de {', '.join(sorted(BOCAS))}"
+        )
+    if emular == "completas" and cuantas > EMULACION_MAX_BOCAS:
+        ejemplo = next((m for m, f in CATALOGO.items()
+                        if len(f["ports"]) <= EMULACION_MAX_BOCAS and f["type"] == kind), None)
+        raise LabError(
+            f"el modelo {modelo!r} de {role!r} tiene {cuantas} bocas y un invitado no admite "
+            f"más de {EMULACION_MAX_BOCAS} tarjetas de red además de la de gestión, así que "
+            "no cabe entero. Declara `bocas: cableadas` para emular sólo las patas cableadas"
+            + (f", o elige un aparato del catálogo que sí quepa (por ejemplo {ejemplo})" if ejemplo else "")
+        )
+
+
 def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None = None) -> None:
     if not isinstance(node, dict):
         raise LabError(f"un nodo tiene que ser un mapa, y hay {node!r}")
@@ -880,9 +1109,41 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
     if not isinstance(node["stage"], int) or isinstance(node["stage"], bool) or node["stage"] < 1:
         raise LabError(f"el nodo {role!r} tiene que declarar 'stage' como entero >= 1")
 
+    _validate_modelo(node)
+
     nets = node["networks"]
-    if not isinstance(nets, list) or not nets:
-        raise LabError(f"el nodo {role!r} no declara ninguna red: no tendría por dónde hablar")
+    if tiene_modelo(node):
+        # Un aparato de catálogo declara sus patas como mapa boca -> red: el cable dice
+        # a qué boca va, y sólo ésas llevan cable. Un cable a una boca que el aparato no
+        # tiene es un error que aquí se ve, con las bocas que sí tiene.
+        if not isinstance(nets, dict) or not nets:
+            raise LabError(
+                f"el nodo {role!r} declara 'model' y sus patas tienen que ser un mapa "
+                "boca -> red (por ejemplo `ether1: ny`), no una lista: cada cable tiene "
+                "que decir a qué boca del aparato va"
+            )
+        bocas = {b["name"] for b in bocas_de(node)}
+        for boca in nets:
+            if boca not in bocas:
+                raise LabError(
+                    f"el nodo {role!r} cablea la boca {boca!r}, que el aparato "
+                    f"{node['model']!r} no tiene: sus bocas son {', '.join(sorted(bocas))}"
+                )
+        if len(nets) > 9:
+            raise LabError(
+                f"el nodo {role!r} cablea {len(nets)} bocas: el nombre del cable lleva el "
+                "ordinal de cada punta y tiene que caber en 15 caracteres, así que no "
+                "caben más de 9 patas cableadas por equipo"
+            )
+        nets = list(nets.values())
+    else:
+        if "bocas" in node:
+            raise LabError(
+                f"el nodo {role!r} declara 'bocas' sin 'model': sin un aparato del catálogo "
+                "no hay bocas que emular más allá de las patas que declara"
+            )
+        if not isinstance(nets, list) or not nets:
+            raise LabError(f"el nodo {role!r} no declara ninguna red: no tendría por dónde hablar")
     for net in nets:
         if net not in networks:
             raise LabError(
@@ -1450,7 +1711,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     # letra del laboratorio y sus dos puntas, así que dos laboratorios con la misma
     # topología no chocan en el mismo hipervisor.
     los_cables = (cables(lab) if not control
-                  else {"per_port": {}, "links": [], "exits": []})
+                  else {"per_port": {}, "links": [], "exits": [], "ciegos": {}})
     nodes = []
     effects = []
     steps = []
@@ -1464,6 +1725,16 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             f"{built['name']:<18} vmid {built['vmid']:<5} "
             f"{' '.join(i['label'] for i in built['interfaces'])}"
         )
+        if tiene_modelo(node):
+            libres = bocas_libres(node)
+            nota = (f"el aparato de {built['name']!r} es un {node['model']}: "
+                    f"{len(bocas_de(node))} bocas, {len(patas_declaradas(node))} cableadas")
+            if libres:
+                nota += (f", {len(libres)} libres que se emulan caídas "
+                         f"({', '.join(libres)})")
+            elif node.get("bocas") == "cableadas":
+                nota += "; se emulan sólo las cableadas, no el aparato entero"
+            effects.append(nota)
     _reservar_direcciones(nodes)
 
     # Las rutas hacia las redes del laboratorio: una por espacio declarado, con el
@@ -1506,6 +1777,25 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
                 "cambia su 'slot'; si era tuyo, retíralo a mano"
             )
 
+    # Las bocas sin cable de un aparato viven en un puente ciego, uno por equipo: no une
+    # dos puntas y no lleva dirección. Es lo que hace que RouterOS muestre el aparato
+    # entero —sus bocas libres, caídas— sin un cable que nadie declaró.
+    por_role = {n["role"]: n for n in lab["nodes"]}
+    for role, bridge in sorted(los_cables["ciegos"].items()):
+        comment = f"netlabs lab={name} equipo={role} bocas=ciegas"
+        exists = next((b for b in bridges if b.get("iface") == bridge), None)
+        if exists is None:
+            steps.append({"op": "bridge_ensure", "bridge": bridge, "comment": comment})
+            effects.append(
+                f"crear el puente ciego {bridge}: las {len(bocas_libres(por_role[role]))} bocas "
+                f"sin cable de {role!r} se emulan caídas, como un aparato con nada enchufado"
+            )
+        elif comment not in (exists.get("comments") or ""):
+            raise LabError(
+                f"el puente {bridge} ya existe y no lleva la marca de este laboratorio "
+                f"({comment!r}): no es suyo y el motor no lo toca"
+            )
+
     # La salida no es un cable: no une dos puntas, y lleva dirección —la primera de su
     # tramo, que es la puerta que ve el router desde su pata— porque no es una red de
     # dentro del laboratorio, es su frontera. Un puente que ya existe sin la marca de
@@ -1545,7 +1835,8 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     # lleva la marca de este laboratorio y ya no se declara es basura suya y se
     # retira. Uno sin marca no se toca: puede ser de otro o del propio hipervisor.
     declarados = ({c["name"] for c in los_cables["links"]}
-                  | {s["name"] for s in los_cables["exits"]})
+                  | {s["name"] for s in los_cables["exits"]}
+                  | set(los_cables["ciegos"].values()))
     for bridge in bridges:
         iface = bridge.get("iface")
         if iface in declarados or lab_from_comment(bridge.get("comments") or "") != name:
@@ -1732,32 +2023,50 @@ def cables(lab: dict) -> dict:
     exits = []
     for link in lab["links"]:
         a, z = link["a"], link["z"]
-        ea = _endpoint(a["node"], a["port"])
-        ez = _endpoint(z["node"], z["port"])
+        ea = _endpoint(a["node"], _rango_de_pata(by_role[a["node"]], a["port"]))
+        ez = _endpoint(z["node"], _rango_de_pata(by_role[z["node"]], z["port"]))
         name = f"{letra}_{ea}_{ez}"
         if len(name) > 15:
             raise LabError(
                 f"el cable {name!r} no cabe en un nombre de interfaz (15 caracteres): "
                 "acorta el nombre del equipo o usa menos puertos"
             )
-        red = by_role[a["node"]]["networks"][a["port"] - 1]
+        red = red_de_pata(by_role[a["node"]], a["port"])
         per_port.setdefault(a["node"], {})[a["port"]] = name
         per_port.setdefault(z["node"], {})[z["port"]] = name
         # `space` es el CIDR de la red que el cable transporta, no su nombre: es
         # lo que otro laboratorio puede leer del comentario para no pisarlo.
         links.append({"name": name, "a": ea, "z": ez, "space": cidrs[red]})
 
+    # Las bocas sin cable: un aparato real las tiene y las enseña caídas. Se cuelgan de
+    # un puente ciego —uno POR EQUIPO, no uno compartido— para que RouterOS las muestre
+    # sin que dos aparatos queden unidos por sus bocas libres, que sería un cable que
+    # nadie ha declarado. Un equipo con `bocas: cableadas` no las emula.
+    puentes_ciegos = {}
+    for nodo in lab["nodes"]:
+        if _ficha(nodo) is None or nodo.get("bocas", "completas") == "cableadas":
+            continue
+        if not bocas_libres(nodo):
+            continue
+        puente = f"{letra}_{nodo['role']}libres"
+        if len(puente) > 15:
+            raise LabError(
+                f"el equipo {nodo['role']!r} no cabe en un nombre de interfaz (15 caracteres) "
+                f"para sus bocas libres: {puente!r} es más largo"
+            )
+        puentes_ciegos[nodo["role"]] = puente
+
     # Dos recursos no pueden compartir puente: un nombre de red con forma de par de
     # puntas (`rte1p1_wsp1p1`) produce el mismo puente que el cable entre esos dos
     # puertos, y el plan pediría crearlo dos veces —la segunda falla y deja el
     # despliegue a medias—. Se rechaza aquí, que es donde se ven los dos nombres.
-    nombres_de_cable = {c["name"] for c in links}
+    nombres_de_cable = {c["name"] for c in links} | set(puentes_ciegos.values())
 
     # Las salidas: cada una con su puente y su tramo, una sola vez aunque dos equipos
     # de la misma sede la compartan —salir los dos por el mismo cable es decisión suya—.
     vistas = set()
     for nodo in lab["nodes"]:
-        for puerto, red in enumerate(nodo["networks"], start=1):
+        for boca, red in patas_declaradas(nodo):
             if red not in salidas:
                 continue
             puente = _nombre_de_salida(letra, red)
@@ -1766,7 +2075,7 @@ def cables(lab: dict) -> dict:
                     f"la salida {red!r} produce el puente {puente!r}, que ya es el nombre "
                     "de un cable: renombra la red para que su puente no choque con un cable"
                 )
-            per_port.setdefault(nodo["role"], {})[puerto] = puente
+            per_port.setdefault(nodo["role"], {})[boca] = puente
             if puente in vistas:
                 continue
             vistas.add(puente)
@@ -1778,7 +2087,7 @@ def cables(lab: dict) -> dict:
                 )
             exits.append({"name": puente, "red": red, "space": cidrs[red],
                           "address": str(tramo[1]), "netmask": str(tramo.netmask)})
-    return {"per_port": per_port, "links": links, "exits": exits}
+    return {"per_port": per_port, "links": links, "exits": exits, "ciegos": puentes_ciegos}
 
 
 def _reservar_direcciones(nodes: list[dict]) -> None:
@@ -1799,9 +2108,12 @@ def _reservar_direcciones(nodes: list[dict]) -> None:
         if not direccion:
             continue
         reservada = ipaddress.ip_address(direccion)
+        cidrs = {n["name"]: ipaddress.ip_network(n["address"], strict=False)
+                 for n in nodo["networks"]}
         indice = next(
-            (i for i, net in enumerate(nodo["networks"])
-             if reservada in ipaddress.ip_network(net["address"], strict=False)),
+            (iface["index"] for iface in nodo["interfaces"]
+             if iface.get("network") in cidrs
+             and reservada in cidrs[iface["network"]]),
             None,
         )
         # `_validate_node` ya garantiza que la reserva cae en una red del nodo; el
@@ -1811,7 +2123,7 @@ def _reservar_direcciones(nodes: list[dict]) -> None:
             raise LabError(
                 f"la reserva {direccion} de {nodo['role']!r} no cae en ninguna red del nodo"
             )
-        red = nodo["networks"][indice]["name"]
+        red = nodo["interfaces"][indice]["network"]
         mac = nodo["interfaces"][indice]["mac"]
         servidor = None
         for router in nodes:
@@ -1839,18 +2151,38 @@ def _reservar_direcciones(nodes: list[dict]) -> None:
 def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
     kind = node["type"]
     code = TYPES[kind]["code"]
-    networks = {n["name"]: ipaddress.ip_network(n["address"], strict=False) for n in lab["networks"]}
+    redes = {n["name"]: ipaddress.ip_network(n["address"], strict=False) for n in lab["networks"]}
+    cableadas = dict(patas_declaradas(node))
+    ciego = cables["ciegos"].get(node["role"])
     interfaces = []
-    for i, net_name in enumerate(node["networks"]):
-        cable = cables["per_port"][node["role"]][i + 1]
+    for tarjeta in tarjetas_de(node):
+        ident = tarjeta["ident"]
+        if ident in cableadas:
+            red = cableadas[ident]
+            puente = cables["per_port"][node["role"]][ident]
+        else:
+            # Una boca sin cable existe en el aparato y se enseña: cuelga de un puente
+            # ciego —aislado por equipo— para que RouterOS la muestre caída sin que el
+            # motor invente un cable que nadie declaró.
+            red = None
+            puente = ciego
         interfaces.append({
-            "index": i,
-            "network": net_name,
-            "bridge": cable,
-            "mac": derive_mac(vmid, i),
+            "index": tarjeta["index"],
+            # El nombre real de la boca (`sfp-sfpplus1`): es lo que el motor renombra en
+            # RouterOS para que un cable a esa boca caiga donde el aparato la llama así.
+            "name": tarjeta["name"],
+            # El nombre que RouterOS le da sola, por orden de creación: si el de la boca
+            # no es éste, el motor la renombra. Un nodo sin modelo no se renombra nunca.
+            "default_name": tarjeta["default_name"],
+            "port_type": tarjeta["type"],
+            "network": red,
+            "bridge": puente,
+            "mac": derive_mac(vmid, tarjeta["index"]),
             # La etiqueta dice el cable que de verdad lleva la tarjeta, no la red:
             # si dijera la red, el plan mentiría sobre lo que hay en el hipervisor.
-            "label": f"net{i}={cable}",
+            "label": f"net{tarjeta['index']}={puente}",
+            "dummy": ident not in cableadas,
+            "management": False,
             "address": None,
             "gateway": None,
         })
@@ -1860,10 +2192,17 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         address = derive_management(vmid, env["management"]["address_space"])
         interfaces.append({
             "index": index,
+            "name": f"ether{index + 1}",
+            "default_name": f"ether{index + 1}",
+            "port_type": None,
             "network": None,
             "bridge": env["management"]["bridge"],
             "mac": derive_mac(vmid, index),
             "label": f"net{index}=oob({address})",
+            "dummy": False,
+            "management": True,
+            "address": None,
+            "gateway": None,
         })
 
     address = node.get("address")
@@ -1875,7 +2214,7 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
     # si nadie la declara, la primera del rango. Se deriva, no se pide.
     if static and not TYPES[kind]["network_device"]:
         interfaces[0]["address"] = static
-        interfaces[0]["gateway"] = _gateway_for(lab, node["networks"][0])
+        interfaces[0]["gateway"] = _gateway_for(lab, patas_declaradas(node)[0][1])
     # El plan no comparte estructura con la declaración que recibe: si el motor
     # añadiera la concesión al `dhcp_server` del laboratorio, el segundo plan de la
     # misma declaración la volvería a validar y rechazaría su propia clave.
@@ -1912,7 +2251,8 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         ),
         "address": static or ("dhcp" if address == "dhcp" else None),
         "reserve": reservada,
-        "networks": [{"name": n, "address": str(networks[n])} for n in node["networks"]],
+        "networks": [{"name": red, "address": str(redes[red])}
+                     for _, red in patas_declaradas(node)],
         "configure": configure,
     }
 
@@ -2353,9 +2693,17 @@ def render_docs(lab: dict, env: dict) -> str:
             address = "management (derived)"
         else:
             address = "from router (DHCP)" if node["address"] == "dhcp" else f"`{node['address']}`"
+        if tiene_modelo(node):
+            # Con un aparato de catálogo se enseña la boca y la red: es lo que se dicta
+            # por teléfono al que va a cablear. Un equipo sin modelo se deja como estaba.
+            patas_txt = ", ".join(f"`{etiqueta_de_pata(node, b)}`→`{red}`"
+                                  for b, red in patas_declaradas(node))
+        else:
+            patas_txt = ", ".join(f"`{red}`" for _, red in patas_declaradas(node))
         lines.append(
-            f"| `{node['role']}` | {node['type']} | {node['stage']} | "
-            f"{', '.join(f'`{n}`' for n in node['networks'])} | {address} | {res} |"
+            f"| `{node['role']}` | {node['type']}"
+            f"{' · ' + node['model'] if tiene_modelo(node) else ''} | {node['stage']} | "
+            f"{patas_txt} | {address} | {res} |"
         )
     lines += ["", "### Cables", "", "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
     los_cables = cables(lab)

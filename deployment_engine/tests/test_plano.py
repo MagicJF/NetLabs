@@ -45,7 +45,7 @@ def montar(lab):
     plano._servicios(lab, por_red)
     casa_de, cruces, patas = {}, {}, {}
     for nodo in lab["nodes"]:
-        patas[nodo["role"]] = [por_red[n] for n in nodo.get("networks") or [] if n in por_red]
+        patas[nodo["role"]] = [por_red[n] for n in plano._redes_de(nodo) if n in por_red]
         casa, grupos = plano._casa(nodo, por_red)
         if casa is None:
             continue

@@ -307,12 +307,23 @@ def _direccion(texto: str) -> str:
     return texto[:-3] if str(texto).endswith("/32") else str(texto)
 
 
+def _redes_de(nodo: dict) -> list[str]:
+    """Las redes que declara un equipo, como lista —también si declara un aparato.
+
+    Con `model`, `networks` es un mapa boca->red: iterarlo daría los nombres de boca y el
+    plano se quedaría sin saber en qué áreas vive el equipo. Aquí se devuelven las redes,
+    en el orden en que las declara.
+    """
+    nets = nodo.get("networks")
+    return list(nets.values()) if isinstance(nets, dict) else list(nets or [])
+
+
 def _direccion_de(nodo: dict, red: str | None = None) -> str:
     """La dirección con la que ese equipo se asoma a esa red (o a la primera)."""
     for pata in (nodo.get("configure") or {}).get("addresses") or []:
         if red is None or pata.get("network") == red:
             return _direccion(pata["address"])
-    if red is not None and len(nodo.get("networks") or []) > 1:
+    if red is not None and len(_redes_de(nodo)) > 1:
         # Una dirección suelta no dice a cuál de sus redes se asoma: escribirla en la
         # cabecera de todas sería inventar una puerta donde no la hay.
         return ""
@@ -520,7 +531,7 @@ def _casa(node: dict, por_red: dict[str, Region]) -> tuple[Region | None, list[R
     y la sede— y por eso no se dibuja dentro de ninguna de las dos: se dibuja a
     caballo de las dos, que es lo que hace un router.
     """
-    patas = [por_red[n] for n in node.get("networks") or [] if n in por_red]
+    patas = [por_red[n] for n in _redes_de(node) if n in por_red]
     unicas = list(dict.fromkeys(patas))
     if not unicas:
         return None, []
@@ -962,7 +973,7 @@ def _plano_anidado(lab: dict) -> str:
     casa_de: dict[str, Region] = {}
     cruces: dict[str, list[Region]] = {}
     for nodo in lab["nodes"]:
-        patas[nodo["role"]] = [por_red[n] for n in nodo.get("networks") or [] if n in por_red]
+        patas[nodo["role"]] = [por_red[n] for n in _redes_de(nodo) if n in por_red]
         casa, grupos = _casa(nodo, por_red)
         if casa is None:
             continue
@@ -1103,12 +1114,37 @@ def _plano_anidado(lab: dict) -> str:
     # así es la nube, que no es un equipo: cada router se asoma a ella por su cuenta,
     # y por eso entre las dos sedes no hay una línea, hay dos patas a Internet.
     tipos = {n["role"]: n["type"] for n in lab["nodes"]}
+    # El rótulo de cada boca tal y como se dibuja: el nombre real del aparato
+    # (`sfp-sfpplus1`) si el equipo declara modelo, o `p{N}` si no. Es lo que hace que el
+    # plano deje de decir `p1` mientras RouterOS dice `ether1`.
+    import identity  # noqa: PLC0415  (los módulos viven en tools/)
+    etiqueta_de = {}
+    # El número de pata de cada boca —su sitio en el aparato, no su nombre— es lo que
+    # ordena los cables hermanos y lo que el mapa lee como ordinal. Se guarda aparte
+    # porque el nombre de boca puede ser un texto largo (`sfp-sfpplus1`) que no sirve
+    # para contar.
+    ordinal_de = {}
+    for nodo in lab["nodes"]:
+        for numero, (boca, _) in enumerate(identity.patas_declaradas(nodo), start=1):
+            etiqueta_de[(nodo["role"], boca)] = identity.etiqueta_de_pata(nodo, boca)
+            ordinal_de[(nodo["role"], boca)] = numero
+    # Sólo un laboratorio con aparatos de catálogo tiene bocas con nombres anchos, y sólo
+    # entonces hay que colocar los rótulos aparte para que no se monten: un laboratorio sin
+    # `model` se dibuja exactamente como siempre, con sus rótulos pegados a su cable.
+    hay_aparatos = any(identity.tiene_modelo(nodo) for nodo in lab["nodes"])
+
+    def _rotulo(rol: str, puerto) -> str:
+        # La boca se dibuja abreviada si es una jaula (`sfp-sfpplus1` -> `sfp+1`): el
+        # nombre completo no cabe junto a sus hermanas y se montaba con ellas. El nombre
+        # real sigue en el mapa, en la ficha y en RouterOS.
+        return identity.nombre_abreviado_de_boca(
+            etiqueta_de.get((rol, puerto), f"p{puerto}"))
+
     cables: list[tuple[str, int, str, int]] = []
     nubes: dict[str, list[tuple[str, int]]] = {}
     for link in lab.get("links") or []:
         a, z = link["a"], link["z"]
-        redes = por_nodo[a["node"]].get("networks") or []
-        red = por_red.get(redes[a["port"] - 1]) if a["port"] <= len(redes) else None
+        red = por_red.get(identity.red_de_pata(por_nodo[a["node"]], a["port"]))
         if red is not None and red.nube and not _equipos_de(red):
             # No es un cable: la pata a la nube la dibuja la vuelta de abajo.
             continue
@@ -1120,13 +1156,13 @@ def _plano_anidado(lab: dict) -> str:
     # del router que sale por ella. Sin esta vuelta la nube de la salida quedaría
     # suelta, sin decir qué sede sale por dónde.
     for nodo in lab["nodes"]:
-        for puerto, nombre in enumerate(nodo.get("networks") or [], start=1):
+        for boca, nombre in identity.patas_declaradas(nodo):
             red = por_red.get(nombre)
             if red is None or not red.nube or _equipos_de(red):
                 continue
             asomos = nubes.setdefault(nombre, [])
-            if (nodo["role"], puerto) not in asomos:
-                asomos.append((nodo["role"], puerto))
+            if (nodo["role"], boca) not in asomos:
+                asomos.append((nodo["role"], boca))
 
     piezas: list[str] = []
     for region in regiones:
@@ -1251,10 +1287,32 @@ def _plano_anidado(lab: dict) -> str:
         fuera += list(nombres.values())
         return fuera
 
+    # Los rótulos de boca de los cables se juntan y se colocan al final, uno a uno y contra
+    # todo lo que ya hay escrito: con nombres de boca de verdad (`ether2`, `sfp+1`) —más
+    # anchos que un `p1`—, dos rótulos vecinos, o uno y el nombre del equipo de al lado, se
+    # montaban. Se aparta cada uno a lo largo de su propio carril, con pasos cortos.
+    rotulos_de_boca: list[list] = []
+
+    def _pide_rotulo(x: float, y: float, numero, arriba: bool) -> str:
+        """Aparca un rótulo de boca para colocarlo después, con lo demás ya en su sitio.
+
+        Sin aparatos de catálogo se escribe aquí mismo, pegado a su cable: es como se ha
+        dibujado siempre y no hay nombres anchos que colocar.
+        """
+        if not hay_aparatos:
+            return _puerto(x, y, numero, arriba=arriba)
+        rotulos_de_boca.append([x, y, numero, arriba])
+        return ""
+
     def cable_entre(rol_a, puerto_a, rol_z, puerto_z) -> str:
         pa, pz = punto_de(rol_a), punto_de(rol_z)
         ta, tz = SIMBOLO[tipos[rol_a]], SIMBOLO[tipos[rol_z]]
         casa_a, casa_z = casa_de[rol_a], casa_de[rol_z]
+        # El rótulo que se escribe junto a cada punta: el nombre real de la boca en un
+        # aparato de catálogo, o `p{N}` en un equipo sin modelo. La geometría sigue
+        # contando por el número de puerto —es lo que ordena los cables hermanos—, así
+        # que lo único que cambia con el modelo es lo que se lee.
+        la, lz = _rotulo(rol_a, puerto_a), _rotulo(rol_z, puerto_z)
         # Cada cable de un mismo equipo sale por un punto distinto: compartiendo salida,
         # varios cables se dibujan como uno solo que se ramifica, y el plano diría que
         # hay un bus donde hay un cable por cliente.
@@ -1311,8 +1369,8 @@ def _plano_anidado(lab: dict) -> str:
                                   candidatos[0])
                     return "".join([
                         _codo(puntos),
-                        _puerto(puntos[1][0], puntos[1][1] + 12, puerto_a, arriba=False),
-                        _puerto(puntos[-2][0], puntos[-2][1] - 12, puerto_z, arriba=True),
+                        _pide_rotulo(puntos[1][0], puntos[1][1] + 12, la, arriba=False),
+                        _pide_rotulo(puntos[-2][0], puntos[-2][1] - 12, lz, arriba=True),
                     ])
             # Dos equipos de la misma área pero en plantas distintas —el switch de
             # núcleo arriba y un router en el borde de un departamento— se unen por el
@@ -1336,8 +1394,8 @@ def _plano_anidado(lab: dict) -> str:
                 puntos = [(pa[0], pa[1]), (salida_x, pa[1]),
                           (salida_x + 12, y_salida), (lane, y_salida),
                           (lane, pz[1]), (pz[0], pz[1])]
-                puertos = [_puerto(salida_x + 6, y_salida, puerto_a, arriba=False),
-                           _puerto(lane, pz[1] - 4, puerto_z, arriba=True)]
+                puertos = [_pide_rotulo(salida_x + 6, y_salida, la, arriba=False),
+                           _pide_rotulo(lane, pz[1] - 4, lz, arriba=True)]
                 pliego = estorban(rol_a, rol_z)
                 if not _libre(puntos, pliego):
                     # Con los departamentos de una sede dibujados uno al lado del otro,
@@ -1357,15 +1415,17 @@ def _plano_anidado(lab: dict) -> str:
                         if _libre(prueba, pliego):
                             puntos = prueba
                             puertos = [
-                                _puerto(prueba[1][0], prueba[1][1] + 12, puerto_a,
-                                        arriba=False),
-                                _puerto(prueba[-2][0], prueba[-2][1] - 4, puerto_z,
-                                        arriba=True)]
+                                _pide_rotulo(prueba[1][0], prueba[1][1] + 12, la,
+                                             arriba=False),
+                                _pide_rotulo(prueba[-2][0], prueba[-2][1] - 4, lz,
+                                             arriba=True)]
                             break
                 return "".join([_codo(puntos), *puertos])
-            return _linea(pa, pz, ta, tz, puerto_a, puerto_z)
+            return _linea(pa, pz, ta, tz, la, lz,
+                          rotulos=rotulos_de_boca if hay_aparatos else None)
         if abs(pz[1] - pa[1]) < 40:
-            return _linea(pa, pz, ta, tz, puerto_a, puerto_z)
+            return _linea(pa, pz, ta, tz, la, lz,
+                          rotulos=rotulos_de_boca if hay_aparatos else None)
         abajo = pz[1] > pa[1]
         caja = casa_z if abajo else casa_a
         # Cuando una punta vive en la nube, la frontera que hay que rodear es la base de
@@ -1426,15 +1486,15 @@ def _plano_anidado(lab: dict) -> str:
                 # El punto de salida es el mismo para las tres bajadas de un router entre
                 # áreas, así que el rótulo va donde el cable ya va por su carril: con la
                 # coordenada de salida, tres puertos se escribían uno encima de otro.
-                _puerto(x_via, arranque, puerto_a, arriba=not abajo),
-                _puerto(pz[0], entrada, puerto_z, arriba=abajo),
+                _pide_rotulo(x_via, arranque, la, arriba=not abajo),
+                _pide_rotulo(pz[0], entrada, lz, arriba=abajo),
             ])
         return "".join([
             _codo([(pa[0], salida), (pa[0], arranque), (pa[0] + desvio, arranque),
                    (pa[0] + desvio, y), (pz[0], y), (pz[0], entrada)]),
             # Igual que arriba: el rótulo sigue a su carril, no al punto común de salida.
-            _puerto(pa[0] + desvio, arranque, puerto_a, arriba=not abajo),
-            _puerto(pz[0], entrada, puerto_z, arriba=abajo),
+            _pide_rotulo(pa[0] + desvio, arranque, la, arriba=not abajo),
+            _pide_rotulo(pz[0], entrada, lz, arriba=abajo),
         ])
 
     for rol_a, puerto_a, rol_z, puerto_z in cables:
@@ -1442,10 +1502,39 @@ def _plano_anidado(lab: dict) -> str:
         # permite al mapa de la vista atar cada cable al puerto del que sale —y nombrarlo
         # como se llama en el laboratorio— sin recalcular nada por su cuenta.
         piezas.append(
-            f'<g class="cable" data-a="{_esc(rol_a)}" data-pa="{puerto_a}" '
-            f'data-z="{_esc(rol_z)}" data-pz="{puerto_z}">'
+            f'<g class="cable" data-a="{_esc(rol_a)}" '
+            f'data-pa="{ordinal_de.get((rol_a, puerto_a), puerto_a)}" '
+            f'data-z="{_esc(rol_z)}" data-pz="{ordinal_de.get((rol_z, puerto_z), puerto_z)}">'
             f"{cable_entre(rol_a, puerto_a, rol_z, puerto_z)}</g>"
         )
+
+    # Se colocan los rótulos de boca, ahora que se sabe todo lo que hay escrito en el
+    # plano: los nombres de los equipos, los rótulos de las áreas y los propios rótulos de
+    # boca. Cada uno se prueba pegado a su cable y, si estorba, se aparta un poco a lo largo
+    # de su carril —pasos de once— hasta encontrar sitio. Un `ether2` de verdad es más ancho
+    # que un `p1`: sin esto, el rótulo de una boca se escribía encima del nombre del equipo
+    # de al lado, o de otra boca.
+    ya_escrito = list(rotulos)
+    if hay_aparatos:
+        for rol in nombres:
+            # Renglón a renglón: el nombre va en cuerpo grande y las direcciones en pequeño,
+            # y el rótulo de una boca se montaba con la dirección del equipo de al lado —la
+            # caja del nombre, sola, no cubría esos renglones.
+            (cx, cy) = punto_de(rol)
+            ya_escrito += _cajas_de_la_etiqueta(cx, cy, _que_dice(por_nodo[rol]),
+                                                lados[rol], tipos[rol], deslices[rol])
+    for rotulo in rotulos_de_boca:
+        x, y, numero, arriba = rotulo
+        for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44):
+            if not any(_se_tocan(_caja_del_rotulo(x, y + paso, numero, arriba), caja)
+                       for caja in ya_escrito):
+                y += paso
+                break
+        rotulo[1] = y
+        ya_escrito.append(_caja_del_rotulo(x, y, numero, arriba))
+    if rotulos_de_boca:
+        piezas.append("".join(_puerto(x, y, numero, arriba=arriba)
+                              for x, y, numero, arriba in rotulos_de_boca))
 
     # La nube no tiene equipos: cada router se asoma a ella con su pata y su puerto.
     nubes_de_verdad = [r for r in regiones if r.nube]
@@ -1523,8 +1612,8 @@ def _todas(raiz: Region) -> list[Region]:
 def _que_dice(nodo: dict) -> list[str]:
     """El nombre y sus direcciones, una por pata: lo que no cambia no se esconde."""
     direcciones: list[str] = []
-    for red in nodo.get("networks") or []:
-        direccion = _direccion_de(nodo, red if len(nodo.get("networks") or []) > 1 else None)
+    for red in _redes_de(nodo):
+        direccion = _direccion_de(nodo, red if len(_redes_de(nodo)) > 1 else None)
         if direccion and direccion not in direcciones:
             direcciones.append(direccion)
     if not direcciones:
@@ -1608,16 +1697,34 @@ def _pata_de_area(inicio: tuple[float, float], region: Region,
     return _linea(inicio, (x, y), tam, (1.0, 1.0))
 
 
-def _puerto(x: float, y: float, numero: int, arriba: bool = True) -> str:
-    """El número del puerto, junto al cable y pegado a su equipo.
+def _caja_del_rotulo(x: float, y: float, numero, arriba: bool) -> tuple:
+    """La caja que ocupa un rótulo de boca: la cuenta que usa el plano para no montarlos.
+
+    Se cuenta igual que `_puerto` lo dibuja —a 6 px de la boca, 9 px de letra— y con el
+    mismo ancho estimado que la prueba de legibilidad, para que lo que aquí se da por
+    libre sea de verdad hueco.
+    """
+    texto = numero if isinstance(numero, str) else f"p{numero}"
+    x0 = x + 6
+    y0 = y + (-3 if arriba else 4)
+    return (x0, y0 - 9 * 0.8, x0 + len(texto) * 9 * 0.52, y0 + 9 * 0.25)
+
+
+def _puerto(x: float, y: float, numero, arriba: bool = True) -> str:
+    """El rótulo de una boca, junto al cable y pegado a su equipo.
 
     Sin esto un switch es una caja con líneas: no se sabe por dónde entra cada cable,
     y el plano deja de servir para cablear. Va a dos o tres píxeles de la boca: más
     adentro se escribía encima del nombre y de las direcciones del propio equipo.
+
+    `numero` es la etiqueta ya resuelta: el nombre real de la boca (`sfp-sfpplus1`) en un
+    aparato de catálogo, o `p{N}` en un equipo sin modelo. Se admite un entero por
+    comodidad —se rotula `p{N}`— para no tocar los sitios que aún pasan el número.
     """
+    texto = numero if isinstance(numero, str) else f"p{numero}"
     dy = -3 if arriba else 4
     return (f'<text x="{x + 6:.1f}" y="{y + dy:.1f}" font-family="{FUENTE}" '
-            f'font-size="9" fill="{TENUE}">p{numero}</text>')
+            f'font-size="9" fill="{TENUE}">{texto}</text>')
 
 
 def _pata_a_nube(inicio: tuple[float, float], region: Region,
@@ -1809,8 +1916,8 @@ def plano(lab: dict, modo: str = "topologia") -> str:
         # varias redes lleva una por red, en el orden en que las declara; el que sale
         # por DHCP lo dice con esa palabra, que también es información.
         direcciones: list[str] = []
-        for red in nodo.get("networks") or []:
-            direccion = _direccion_de(nodo, red if len(nodo.get("networks") or []) > 1 else None)
+        for red in _redes_de(nodo):
+            direccion = _direccion_de(nodo, red if len(_redes_de(nodo)) > 1 else None)
             if direccion and direccion not in direcciones:
                 direcciones.append(direccion)
         if not direcciones:
@@ -1913,13 +2020,13 @@ def plano(lab: dict, modo: str = "topologia") -> str:
             tocada = any(a in caja.dentro or z in caja.dentro
                          for a, z in aristas
                          if not (a.startswith("red:") or z.startswith("red:")))
-            if not tocada and router and red["name"] in (por_rol[router].get("networks") or []):
+            if not tocada and router and red["name"] in _redes_de(por_rol[router]):
                 aristas.append((router, f"red:{red['name']}"))
 
     # --- geometría a SVG ------------------------------------------------------
     pasarelas: dict[str, list[str]] = {}
     for rol, (cx, cy) in posiciones.items():
-        for red in por_rol[rol].get("networks") or []:
+        for red in _redes_de(por_rol[rol]):
             direccion = _direccion_de(por_rol[rol], red)
             # Sólo una dirección de verdad es una puerta; «dhcp» es cómo la consigue
             # el equipo, no una dirección que se pueda escribir en un plano.
@@ -2232,12 +2339,17 @@ def _cable(a: tuple[float, float], z: tuple[float, float],
 def _linea(a: tuple[float, float], z: tuple[float, float],
            tam_a: tuple[float, float] = (20, 20),
            tam_z: tuple[float, float] = (20, 20),
-           puerto_a: int | None = None, puerto_z: int | None = None,
-           discontinua: bool = False) -> str:
+           puerto_a: int | str | None = None, puerto_z: int | str | None = None,
+           discontinua: bool = False,
+           rotulos: list | None = None) -> str:
     """Una conexión entre dos símbolos, sin flecha y sin etiqueta en el cable.
 
     `discontinua` marca la salida a Internet, que no es un cable del laboratorio. Nada
     más se escribe encima: cada dato vive en su equipo o en la cabecera de su red.
+
+    Con `rotulos` no se escriben aquí los rótulos de boca: se aparcan en esa lista, con la
+    pata que le toca a cada uno, para que el plano los coloque todos de una vez contra lo
+    que ya hay escrito. Sin la lista se escriben aquí mismo, como siempre.
     """
     inicio = _borde(a, z, tam_a)
     fin = _borde(z, a, tam_z)
@@ -2261,6 +2373,12 @@ def _linea(a: tuple[float, float], z: tuple[float, float],
         # tres cables de un switch no amontonen sus rótulos en el mismo punto.
         x = punto[0] + dx / largo * paso + (-11 if abs(dy) > abs(dx) else 0)
         y = punto[1] + dy / largo * paso - (8 if abs(dx) >= abs(dy) else 3)
-        etiquetas += (f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FUENTE}" '
-                      f'font-size="9" fill="{TENUE}">p{numero}</text>')
+        texto = numero if isinstance(numero, str) else f"p{numero}"
+        if rotulos is not None:
+            # Se aparca con la pata hacia la que ya se dibuja: `_puerto` vuelve a aplicar
+            # ese ajuste, así que se deshace aquí para no contarlo dos veces.
+            rotulos.append([x - 6, y + 3, texto, True])
+        else:
+            etiquetas += (f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FUENTE}" '
+                          f'font-size="9" fill="{TENUE}">{texto}</text>')
     return linea + etiquetas

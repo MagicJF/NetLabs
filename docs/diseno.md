@@ -624,6 +624,35 @@ conmutar (VLAN, agregación, varios puertos en un mismo dominio), se declara un 
 equipos, igual que cualquier otro. El hipervisor nunca conmuta; el que conmuta es un equipo del
 laboratorio, y por tanto se puede leer, configurar y destruir como cualquier otro.
 
+**El aparato dice las bocas.** Un equipo de red puede declarar con `model` el aparato real que
+representa (`hEX`, `CRS310-8G+2S+IN`, …), y de ahí el motor deriva **sus bocas**: cuántas tiene, cómo
+se llama cada una y de qué tipo es. Es opcional y sólo afina lo que ya dice `type`: un laboratorio sin
+`model` se comporta exactamente como siempre. El catálogo es curado, fijo y cerrado
+(`deployment_engine/tools/modelos.py`), con los nombres de puerto que RouterOS usa de verdad, y cubre
+todo el rango —de 5 a 60 bocas— porque la gracia es **elegir el aparato del tamaño que cada equipo
+necesita**, no poner el más grande. Con `model`, un cable no es una posición en una lista sino que
+**dice a qué boca va**: `networks: {ether1: ny, sfp-sfpplus1: transito}`. Un cable a una boca que el
+aparato no tiene —o que el equipo no declaró— es un error de validación, con su motivo.
+
+La máquina emulada lleva el aparato **entero**, no sólo lo cableado: las bocas sin cable se cuelgan de
+un puente ciego por equipo (`f_<equipo>libres`) para que RouterOS las muestre caídas, como un switch
+con nada enchufado. Al nacer, RouterOS nombra las tarjetas `ether1..etherN` por orden de creación; el
+motor mapea cada cable a su tarjeta y **renombra** cada una al nombre real de su boca por el
+`default-name` de fábrica (el mismo truco que la pata de gestión, ADR 0032), así que el nombre del
+plano, el del mapa y el del router son el mismo. El informe dice en voz alta cuántas bocas tiene el
+aparato y cuántas van sin cable, para que un aparato más grande de lo que el laboratorio necesita no
+se cuele en silencio.
+
+**Lo que esto NO es.** El aparato describe la FORMA de la máquina: sus bocas, sus nombres y sus tipos.
+No se emula conmutación en hardware, ni descarga, ni PoE, ni semántica de fibra (un cable a una boca
+`sfp+` es cobre del hipervisor), ni caudal; y los núcleos, la memoria y el disco del invitado NO son
+los del aparato, sino los que el equipo declara en `resources`. Un equipo con `model` es un RouterOS
+con las bocas y los nombres de su aparato, no un banco de pruebas del aparato (ADR 0034).
+
+**El aparato no cambia el invitado.** El aparato elige la forma; los recursos siguen siendo los de
+`resources` y el número de cables sigue siendo el declarado. Lo único que añade son tarjetas para las
+bocas sin cable y, en un equipo, un puente ciego para colgarlas.
+
 **Lo que esto implica.** Un puerto declarado sin cable es un error, no una red implícita; un
 cable que une dos redes distintas es un error, porque eso es enrutar, y enrutar es un router.
 Cambiar el cableado de un invitado que ya existe no se hace en caliente: se rehace **ese**
@@ -757,9 +786,20 @@ nodes:
     type: router | server | workstation | switch
     stage: <entero>                      # orden grueso: una etapa espera a la anterior
     after: [<rol>, ...]                  # opcional: orden fino dentro de la misma etapa
+    model: <aparato del catálogo>        # opcional (sólo router/switch): de qué aparato real
+                                         # es la máquina — sus bocas, sus nombres y sus tipos
+                                         # (`hEX`, `CRS310-8G+2S+IN`, …). NO cambia los
+                                         # recursos del invitado ni emula su silicio
+    bocas: completas | cableadas         # opcional (sólo con model): emular el aparato entero
+                                         # —por defecto, con las bocas sin cable caídas— o
+                                         # sólo las patas cableadas, para un aparato que no
+                                         # cabe entero en un invitado
     resources: {cores, memory, disk}
     image: <imagen, cuando aplica>
     networks: [<nombre-de-red>, ...]     # el orden numera las interfaces: net0, net1...
+    networks: {<boca>: <nombre-de-red>}  # con `model`: cada cable dice a qué BOCA del aparato
+                                         # va (`{ether1: ny, sfp-sfpplus1: transito}`); una
+                                         # boca que el aparato no tiene es un error
     address: <cidr | dhcp>               # dhcp = pide una a su red
     reserve: <ip>                        # opcional: la dirección fija que le da el DHCP
                                          # (sólo con address: dhcp; el motor crea la
