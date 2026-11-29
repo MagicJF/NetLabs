@@ -5,6 +5,8 @@
 #                 timeout genérico.
 #              2) Un paso con `no_log` que falla no puede llevarse el motivo por delante:
 #                 el mensaje se ve y la credencial no.
+#              3) El rescate de un bucle nombra el elemento que falló, con su estado HTTP
+#                 —que vive en cada resultado, no en el del bucle—, no «alguno falló».
 # INVARIANTES: la decisión y el saneado se prueban en frío (capa pura), y además se
 #              ejecutan las TAREAS de verdad contra un hipervisor de mentira por HTTPS:
 #              lo que se demuestra es el motor, no una imitación. Si no hay
@@ -133,7 +135,6 @@ class ElSaneadoDeUnError(unittest.TestCase):
         self.assertEqual(fallos.saneado(None, {}), "")
         self.assertEqual(fallos.saneado("algo", {"clave": ""}), "algo")
 
-
 def _servidor(estado: dict):
     """Un hipervisor de mentira: la tarea caduca y el invitado dice lo que `estado` diga."""
 
@@ -154,14 +155,26 @@ def _servidor(estado: dict):
             if ruta.endswith("/status/start"):
                 self._json({"data": "UPID:pve:00000000:00000000:00000000:"
                                     "qmstart:100:root@pam:"})
+            elif ruta.endswith("/status/stop"):
+                self._json({"data": "UPID:pve:00000000:00000000:00000000:"
+                                    "qmstop:100:root@pam:"})
+            else:
+                self._json({}, 404)
+
+        def do_PUT(self):
+            ruta = urlparse(self.path).path
+            if ruta.endswith("/config"):
+                self._json({"data": None})
             else:
                 self._json({}, 404)
 
         def do_GET(self):
             ruta = unquote(urlparse(self.path).path)
             if "/tasks/" in ruta and ruta.endswith("/status"):
+                # Sólo el arranque caduca; parar termina bien, como en el hipervisor.
+                caduca = "qmstart" in ruta
                 self._json({"data": {"status": "stopped",
-                                     "exitstatus": estado["exit"]}})
+                                     "exitstatus": estado["exit"] if caduca else "OK"}})
             elif ruta.endswith("/status/current"):
                 self._json({"data": {"status": estado["invitado"]}})
             else:
@@ -258,6 +271,21 @@ class ElMotorContraUnHipervisorDeMentira(unittest.TestCase):
         self.assertIn("NO está en pie", salida)
         # El fallo real, no el «timeout genérico» que se le achacaba al invitado.
         self.assertNotIn("Retries exceeded", salida)
+
+    def test_cambiar_recursos_no_aborta_por_un_arranque_lento(self):
+        # Un invitado en marcha se para, se le reescriben los recursos y se vuelve a
+        # arrancar. Ese arranque es el mismo riesgo que el del plan: si la tarea caduca
+        # con el invitado ya en pie, se avisa y se sigue; antes abortaba el apply.
+        variables = self._variables_de_arranque()
+        # Los datos del invitado NO se pasan desde el play: los pone `guest_set` para
+        # que el veredicto mire al invitado correcto.
+        variables.pop("guest")
+        variables["cambio"] = {"name": "rte1", "vmid": 100, "type": "qemu",
+                               "cores": 2, "memory": 1024}
+        codigo, salida = self._jugar("guest_set.yml", variables)
+        self.assertEqual(codigo, 0, salida)
+        self.assertIn("AVISO — arranque lento", salida)
+        self.assertIn("corriendo", salida)
 
     def test_un_error_con_no_log_se_ve_y_no_lleva_la_credencial(self):
         # `ros.yml` resuelve la clave del router en un paso con `no_log`. Un nombre que
