@@ -1014,11 +1014,13 @@ def _plano_anidado(lab: dict) -> str:
             casa.pasillos.append((grupos[0], grupos[1], nodo["role"]))
     # Un equipo cuya única pata es una salida no vive en ningún área: la salida no es una
     # caja. Es válido —un segundo router de la sede que comparte su salida— y sin posición
-    # el plano se caía con un KeyError al ir a dibujar su enlace.
+    # el plano se caía con un KeyError al ir a dibujar su enlace. Se pregunta por sus REDES
+    # (`_redes_de`), no por las claves de `networks`: en un aparato de catálogo ese mapa es
+    # boca->red, y recorrerlo buscaba `ether1` entre las salidas en vez de la salida.
     huerfanos = sorted(n["role"] for n in lab["nodes"]
                        if n["role"] not in casa_de
                        and any(nombre in salidas_a_internet
-                               for nombre in n.get("networks") or []))
+                               for nombre in _redes_de(n)))
     _marcar_pasillos(raiz, cruces)
     # Las salidas a internet se dibujan como enlaces rótulados que suben de cada router
     # de borde a la nube del exterior, así que su rótulo necesita sitio entre la caja de

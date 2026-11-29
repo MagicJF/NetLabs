@@ -1105,6 +1105,48 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 any(abs(pata[0][0][0] - xy[rol][0]) < 0.5 for pata in patas),
                 f"la pata de {rol} no sale de su símbolo")
 
+    def test_un_aparato_que_solo_tiene_salida_se_dibuja_en_el_techo(self):
+        """Un aparato de catálogo cuya única pata es una salida también tiene posición.
+
+        Demuestra el hallazgo de la revisión: la búsqueda de equipos sin área recorría
+        las CLAVES de `networks`, que en un aparato es el mapa boca->red, así que buscaba
+        `ether1` entre las salidas y no colocaba el router. El plano se caía con un
+        `KeyError` al ir a dibujar su enlace, y con él sus documentos y el mapa de NetXMS.
+        """
+        lab = {
+            "lab": "aparato_que_solo_sale",
+            "address_spaces": ["10.44.0.0/16"],
+            "networks": [
+                {"name": "lan", "address": "10.44.1.0/24", "title": "LAN"},
+                {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
+                 "exit": True},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "model": "hEX",
+                 "networks": {"ether1": "lan", "ether2": "salida"}},
+                {"role": "wsp1", "type": "workstation", "networks": ["lan"]},
+                {"role": "rte2", "type": "router", "model": "hEX",
+                 "networks": {"ether1": "salida"}},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": "ether1"}, "z": {"node": "wsp1", "port": 1}},
+            ],
+        }
+        svg = plano.plano(lab, "topologia")
+        areas, equipos = cajas_y_equipos(svg)
+        xy = {e["rol"]: (e["x"], e["y"]) for e in equipos}
+        self.assertIn("rte2", xy, "el aparato que sólo sale no se dibuja")
+        lan = next(a for a in areas if a["titulo"] == "LAN")
+        self.assertLess(xy["rte2"][1], lan["y"],
+                        "el aparato que sólo sale no se asoma al techo del dibujo")
+        # Y su salida se dibuja desde él: una pata por router, la suya incluida.
+        patas = patas_de_salida(svg)
+        self.assertEqual(len(patas), 2, f"no hay una pata por router: {patas}")
+        for rol in ("rte1", "rte2"):
+            self.assertTrue(
+                any(abs(pata[0][0][0] - xy[rol][0]) < 0.5 for pata in patas),
+                f"la pata de {rol} no sale de su símbolo")
+
     def test_dos_salidas_que_piden_el_mismo_punto_entran_por_puntos_distintos(self):
         """Dos salidas que comparten exterior no pueden entrar por el mismo punto.
 
