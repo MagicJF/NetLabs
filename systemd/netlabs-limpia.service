@@ -1,0 +1,20 @@
+[Unit]
+# El aseo del repositorio: retira los worktrees que dejaron los agentes y borra
+# las ramas que ya están dentro de main. Es una tarea que termina; no vigila nada.
+# Se versiona aquí y NO se instala solo: `systemctl --user link` lo pone en su sitio.
+Description=Aseo semanal del repositorio netlabs (worktrees y ramas ya mezclados)
+Documentation=file:%h/repos/netlabs/AGENTS.md
+After=network-online.target
+# Sin red también se puede asear lo local: no se espera al remoto para arrancar.
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/repos/netlabs
+ExecStart=%h/repos/netlabs/netlabs limpia
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Un aseo no debe competir con el trabajo que está mirando: baja prioridad y nada
+# de reinicios. Si falla, el próximo lunes vuelve a intentarlo.
+Nice=10
+IOSchedulingClass=idle

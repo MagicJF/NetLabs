@@ -27,6 +27,7 @@ MOTOR = RAIZ / "deployment_engine"
 sys.path.insert(0, str(MOTOR / "tools"))
 
 import checks  # noqa: E402
+import aseo  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
 
@@ -253,6 +254,10 @@ def verbo_check() -> int:
     return checks.ejecutar()
 
 
+def verbo_limpia(simular: bool) -> int:
+    return aseo.ejecutar(simular=simular)
+
+
 def verbo_docs(comprobar: bool) -> int:
     env = entorno()
     codigo = 0
@@ -424,6 +429,7 @@ USO = """uso:
   ./netlabs apply <laboratorio>
   ./netlabs apply --site
   ./netlabs destroy <laboratorio>
+  ./netlabs limpia [--simular]
 """
 
 
@@ -434,6 +440,8 @@ def main(argv: list[str]) -> int:
     verbo, resto = argv[1], argv[2:]
     if verbo == "check":
         return verbo_check()
+    if verbo == "limpia":
+        return verbo_limpia("--simular" in resto)
     if verbo == "docs":
         return verbo_docs("--check" in resto)
     if verbo == "plan" and resto:
