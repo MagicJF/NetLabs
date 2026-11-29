@@ -77,7 +77,7 @@ def comprobar_yaml() -> list[str]:
 RAIZ_PERMITIDA = {
     "netlabs", "netlabs.yml", "secrets.yml", "README.md", "AGENTS.md",
     ".gitignore", ".yamllint", "deployment_engine", "labs", "docs", "logs",
-    # El aseo del repositorio corre solo una vez por semana: sus unidades de
+    # El aseo del repositorio corre a diario: sus unidades de
     # systemd de usuario se versionan aquí, junto a lo que ejecutan.
     "systemd",
     # Greptile busca su configuración en la raíz y en ningún otro sitio: movida a un
