@@ -1104,27 +1104,6 @@ class LaIdentidadConLaQueSeMira(unittest.TestCase):
                                              "comunidad": "la-de-antes"}}}
             )
 
-    def test_la_topologia_de_capa_2_se_declara_en_el_entorno(self):
-        """El contraste de la capa 2 con el plano lo enciende el entorno, y sólo el entorno.
-
-        Demuestra que un laboratorio que lo intente se lleva el error donde está escrito, y
-        que el bloque admite sólo la llave que entiende (`contrastar`, que es booleana).
-        """
-        identity.validate_observabilidad(
-            {"observabilidad": {"topologia": {"contrastar": True}}})  # no levanta
-        identity.validate_observabilidad({"observabilidad": {"topologia": {}}})  # no levanta
-        with self.assertRaisesRegex(identity.LabError, "contrastar"):
-            identity.validate_observabilidad(
-                {"observabilidad": {"topologia": {"fuerza": True}}})
-        with self.assertRaisesRegex(identity.LabError, "verdadero o falso"):
-            identity.validate_observabilidad(
-                {"observabilidad": {"topologia": {"contrastar": "si"}}})
-
-    def test_el_entorno_de_verdad_contrasta_la_topologia(self):
-        env = entorno()
-        identity.validate_observabilidad(env)  # no levanta
-        self.assertIs(env["observabilidad"]["topologia"]["contrastar"], True)
-
     def test_el_laboratorio_no_elige_la_identidad(self):
         # `snmp: {enabled, community_from}` fue el contrato viejo: el laboratorio nombraba
         # la comunidad. Ahora eso vive en el entorno, y un laboratorio que lo intente lo lee.
@@ -1345,56 +1324,13 @@ class LaSalidaALaRedPublica(unittest.TestCase):
             identity.validate(lab, entorno())
         self.assertIn("no una red de este nodo", str(ctx.exception))
 
-    def test_el_resolutor_no_lo_elige_el_laboratorio(self):
-        """El resolutor aguas arriba es del entorno: un laboratorio que lo fije se rechaza.
-
-        Igual que la identidad SNMP (ADR 0019), un sitio no elige con qué resuelve: la
-        dirección tiene que ser alcanzable por la salida de SU sede, y eso lo sabe el
-        entorno, no el laboratorio (ADR 0024). El laboratorio sólo dice si resuelve.
-        """
+    def test_el_resolutor_rechaza_lo_que_no_es_una_direccion(self):
         lab = copy.deepcopy(laboratorio("f_acme_cuatro_departamentos"))
         next(n for n in lab["nodes"] if n["role"] == "rte1")["configure"]["dns"] = {
-            "servers": ["9.9.9.9"]}
+            "servers": ["uno"]}
         with self.assertRaises(identity.LabError) as ctx:
             identity.validate(lab, entorno())
-        self.assertIn("resolutor aguas arriba vive en el entorno", str(ctx.exception))
-
-    def test_el_resolutor_del_laboratorio_es_solo_encendido_o_apagado(self):
-        """`dns` de un laboratorio es `{enabled}` y nada más, ni siquiera sin valer.
-
-        El área declara si la sede resuelve; con qué lo hace no es suyo. Un `enabled` que
-        no sea un booleano —el «sí» de la prisa— se rechaza al validar, no al aplicar.
-        """
-        lab = copy.deepcopy(laboratorio("f_acme_cuatro_departamentos"))
-        next(n for n in lab["nodes"] if n["role"] == "rte1")["configure"]["dns"] = {
-            "enabled": "sí"}
-        with self.assertRaises(identity.LabError) as ctx:
-            identity.validate(lab, entorno())
-        self.assertIn("declara 'enabled' sí o no", str(ctx.exception))
-
-    def test_el_entorno_rechaza_un_resolutor_que_no_es_una_direccion(self):
-        """`dns.servers` del entorno se comprueba donde está escrito: no vale cualquier cosa.
-
-        Un resolutor mal escrito no se descubre al aplicar, sino aquí: la dirección a la
-        que los routers reenvían tiene que ser una dirección de verdad (ADR 0024).
-        """
-        env = copy.deepcopy(entorno())
-        env["dns"] = {"servers": ["uno"]}
-        with self.assertRaises(identity.LabError) as ctx:
-            identity.validate_dns(env)
-        self.assertIn("resolutor inválido", str(ctx.exception))
-
-    def test_el_entorno_exige_al_menos_un_resolutor_si_declara_dns(self):
-        """Un bloque `dns` vacío no resuelve nada: la lista tiene que traer una dirección.
-
-        Sin al menos una dirección, los routers que resuelvan no tendrían a quién
-        preguntar y el fallo no se vería hasta que un puesto pidiera un nombre (ADR 0024).
-        """
-        env = copy.deepcopy(entorno())
-        env["dns"] = {"servers": []}
-        with self.assertRaises(identity.LabError) as ctx:
-            identity.validate_dns(env)
-        self.assertIn("al menos una dirección", str(ctx.exception))
+        self.assertIn("servidor DNS inválido", str(ctx.exception))
 
     def test_una_salida_a_la_que_le_falta_la_direccion_se_reapunta(self):
         """Si alguien quita la dirección del puente de una salida, el plan la repone.
@@ -1452,12 +1388,7 @@ class ElAgenteDeLaVista(unittest.TestCase):
 
     def _lab_con_agente(self, role="wsp1"):
         lab = copy.deepcopy(laboratorio())
-        nodo = next(n for n in lab["nodes"] if n["role"] == role)
-        # El agente se instala y se comprueba por SSH contra la dirección del nodo, así que
-        # el nodo tiene que tener una: un `dhcp` sin reserva todavía no la tiene, y el motor
-        # lo rechaza al validar. Aquí se le da una fija, fuera del rango de DHCP del router.
-        nodo["address"] = "10.44.1.50/24"
-        nodo["configure"] = {"agente": {"enabled": True}}
+        next(n for n in lab["nodes"] if n["role"] == role)["configure"] = {"agente": {"enabled": True}}
         return lab
 
     def _nodo(self, plan, role):
@@ -1533,75 +1464,3 @@ class ElAgenteDeLaVista(unittest.TestCase):
                          self._nodo(primero, "wsp1")["configure"])
         self.assertEqual([s for s in segundo["steps"]
                           if s["op"] not in ("rutas_converge", "netxms_registro", "netxms_mapa")], [])
-
-    def test_un_area_apagada_declara_el_servicio_de_baja(self):
-        """`enabled: false` no es lo mismo que no declarar el área: es darlo de baja.
-
-        El área ausente significa «este nodo no se mira por dentro» y no pide nada; el área
-        apagada significa «deja de mirarlo», y eso es una diferencia que hay que escribir o
-        el servicio se queda activo y habilitado para siempre. Se declara el servicio de
-        baja —con el mismo verbo que cualquier Linux— y nada más: apagar no necesita el
-        paquete ni la configuración.
-        """
-        lab = copy.deepcopy(laboratorio())
-        nodo = next(n for n in lab["nodes"] if n["role"] == "wsp1")
-        nodo["address"] = "10.44.1.50/24"
-        nodo["configure"] = {"agente": {"enabled": False}}
-        config = self._nodo(identity.plan(mundo(), lab, entorno()), "wsp1")["configure"]
-        self.assertEqual(config["agente"], {"enabled": False})
-        self.assertEqual(config["services"], {identity.NXAGENTE_SERVICIO: False})
-        for area in ("repositories", "packages", "files"):
-            self.assertNotIn(area, config)
-
-    def test_un_nodo_sin_direccion_no_puede_declarar_el_agente(self):
-        """El interior del invitado se converge por SSH contra su dirección.
-
-        Un `dhcp` sin reserva todavía no tiene ninguna, así que la puerta del interior se
-        abriría contra un nulo **después** de haber creado el invitado. Se rechaza al
-        validar, que es gratis y antes de tocar el hipervisor.
-        """
-        lab = copy.deepcopy(laboratorio())
-        # `wsp1` del laboratorio de verdad pide DHCP y no declara reserva.
-        next(n for n in lab["nodes"] if n["role"] == "wsp1")["configure"] = {"agente": {"enabled": True}}
-        with self.assertRaisesRegex(identity.LabError, "sin reserva"):
-            identity.plan(mundo(), lab, entorno())
-
-    def test_el_agente_no_pisa_lo_que_el_laboratorio_declara(self):
-        """Dos entradas para el mismo ajuste se deshacen la una a la otra en cada pasada.
-
-        `linux_ops` compara cada una contra la MISMA lectura del invitado: un repositorio
-        `netxms` con otra `suite`, o un fichero en la ruta de la configuración del agente,
-        no pueden coincidir los dos. Se rechaza antes de desplegar, con el ajuste que choca
-        delante, en vez de elegir una de las dos en silencio.
-        """
-        env = entorno()
-        choques = {
-            "repositorio": {"repositories": [
-                {"name": "netxms", "url": "https://otro.example/debian", "suite": "trixie",
-                 "components": "main"}]},
-            "fichero": {"files": [
-                {"path": identity.NXAGENTE_CONF, "content": "lo mío", "mode": "0644"}]},
-            "paquete": {"packages": ["netxms-agent"]},
-            "servicio": {"services": {"netxms-agent": False}},
-        }
-        for ajuste, extra in choques.items():
-            with self.subTest(ajuste=ajuste):
-                lab = self._lab_con_agente()
-                self._nodo_de(lab, "wsp1")["configure"].update(extra)
-                with self.assertRaisesRegex(identity.LabError, "el agente lo pone el área"):
-                    identity.plan(mundo(), lab, env)
-
-    def test_el_agente_apagado_no_choca_con_lo_que_el_laboratorio_declara(self):
-        # Apagado no expande ni repositorio ni fichero: no hay nada que pisar, y el nodo
-        # puede declarar lo suyo sin que el motor se lo rechace.
-        lab = copy.deepcopy(laboratorio())
-        nodo = next(n for n in lab["nodes"] if n["role"] == "wsp1")
-        nodo["address"] = "10.44.1.50/24"
-        nodo["configure"] = {"agente": {"enabled": False},
-                             "repositories": [{"name": "netxms", "url": "https://mio.example/debian",
-                                               "suite": "trixie", "components": "main"}]}
-        config = self._nodo(identity.plan(mundo(), lab, entorno()), "wsp1")["configure"]
-        self.assertEqual([r["url"] for r in config["repositories"]], ["https://mio.example/debian"])
-
-    def _nodo_de(self, lab, role):
-        return next(n for n in lab["nodes"] if n["role"] == role)

@@ -235,30 +235,6 @@ def _validate_registro(registro: dict) -> None:
         )
 
 
-def _validate_topologia(topologia: dict) -> None:
-    """El bloque `observabilidad.topologia`: si el motor contrasta la capa 2 con el plano.
-
-    La capa 2 la descubre la propia vista por la tabla de reenvío del puente (FDB, ADR 0019);
-    el motor no la enciende —el sondeo es de la vista— sino que la lee y la contrasta con lo
-    que declara el plano. Se enciende una sola vez, para todo el sitio: el laboratorio no
-    elige si su dibujo se comprueba, igual que no elige con qué identidad se le sondea ni
-    quién le escucha.
-    """
-    if not isinstance(topologia, dict):
-        raise LabError("'observabilidad.topologia' tiene que ser un mapa")
-    sobran = set(topologia) - {"contrastar"}
-    if sobran:
-        raise LabError(
-            f"'observabilidad.topologia' no entiende {', '.join(sorted(sobran))}: es "
-            "{contrastar}"
-        )
-    if "contrastar" in topologia and not isinstance(topologia["contrastar"], bool):
-        raise LabError(
-            f"'observabilidad.topologia.contrastar' es verdadero o falso; dice "
-            f"{topologia['contrastar']!r}"
-        )
-
-
 def validate_observabilidad(env: dict) -> None:
     """El bloque `observabilidad` del entorno: cómo se mira a los equipos (ADR 0019).
 
@@ -271,11 +247,11 @@ def validate_observabilidad(env: dict) -> None:
         return
     if not isinstance(bloque, dict):
         raise LabError("'observabilidad' del entorno tiene que ser un mapa")
-    sobran = set(bloque) - {"snmp", "registro", "agente", "topologia"}
+    sobran = set(bloque) - {"snmp", "registro", "agente"}
     if sobran:
         raise LabError(
             f"'observabilidad' del entorno no entiende {', '.join(sorted(sobran))}: es "
-            "{snmp, registro, agente, topologia}"
+            "{snmp, registro, agente}"
         )
     registro = bloque.get("registro")
     if registro is not None:
@@ -283,9 +259,6 @@ def validate_observabilidad(env: dict) -> None:
     agente = bloque.get("agente")
     if agente is not None:
         _validate_agente_entorno(agente)
-    topologia = bloque.get("topologia")
-    if topologia is not None:
-        _validate_topologia(topologia)
     snmp = bloque.get("snmp")
     if snmp is None:
         return
@@ -379,17 +352,8 @@ def _expandir_agente(configure: dict, env: dict) -> None:
 
     El área `agente` se queda en el `configure` del plan: quien mire la ficha del nodo
     tiene que ver que declaró el agente, no cuatro áreas sueltas que nadie declaró.
-
-    `enabled: false` **no es** lo mismo que no declarar el área: es pedir que el agente
-    deje de correr. Un nodo que ya lo tenía encendido —de una declaración anterior— se
-    quedaría con el servicio activo y habilitado para siempre, porque el área apagada no
-    se expandiría a nada. Por eso el área apagada declara el servicio **de baja** y nada
-    más: ni repositorio, ni paquete, ni fichero (apagar no necesita con qué instalarlo).
     """
-    agente = configure.get("agente") or {}
-    if not agente.get("enabled"):
-        if "agente" in configure:
-            configure.setdefault("services", {})[NXAGENTE_SERVICIO] = False
+    if not (configure.get("agente") or {}).get("enabled"):
         return
     ajustes = _agente_del_entorno(env)
     espacio = env["management"]["address_space"]
@@ -421,71 +385,9 @@ def _expandir_agente(configure: dict, env: dict) -> None:
     configure.setdefault("services", {})[NXAGENTE_SERVICIO] = True
 
 
-def _validate_agente_no_pisa(node: dict, env: dict) -> None:
-    """El área `agente` no admite una segunda verdad para el mismo ajuste.
-
-    La expansión añade un repositorio, un paquete, un fichero y un servicio; si el nodo
-    ya declara uno de ellos con el mismo nombre —o un fichero en la misma ruta—, el plan
-    llevaría las dos entradas. `linux_ops` compara cada una contra la **misma** lectura
-    del invitado, así que no pueden coincidir las dos: cada pasada escribiría lo que la
-    anterior deshizo, y el interior no convergería nunca. Se rechaza antes de desplegar,
-    nombrando el ajuste que choca; elegir una de las dos en silencio es una decisión que
-    nadie recordaría.
-    """
-    configure = node.get("configure") or {}
-    if not (configure.get("agente") or {}).get("enabled"):
-        return
-    ajustes = _agente_del_entorno(env)
-    repo, paquete = ajustes["repositorio"], ajustes["paquete"]
-    chocan = [f"el repositorio {repo['name']!r}"
-              for r in configure.get("repositories") or [] if r.get("name") == repo["name"]]
-    chocan += [f"el paquete {paquete!r}"
-               for p in configure.get("packages") or [] if p == paquete]
-    chocan += [f"el fichero {NXAGENTE_CONF!r}"
-               for f in configure.get("files") or [] if f.get("path") == NXAGENTE_CONF]
-    chocan += [f"el servicio {NXAGENTE_SERVICIO!r}"
-               for s in configure.get("services") or {} if s == NXAGENTE_SERVICIO]
-    if chocan:
-        raise LabError(
-            f"el nodo {node.get('role')!r} enciende el área 'agente' y declara además "
-            f"{', '.join(chocan)}: el agente lo pone el área, y dos entradas para el mismo "
-            "ajuste se deshacen la una a la otra en cada pasada"
-        )
-
-
-def validate_dns(env: dict) -> None:
-    """El bloque `dns` del entorno: con qué resuelve el sitio (ADR 0024).
-
-    Igual que `observabilidad` (ADR 0019), no es de un laboratorio y por eso no lo valida
-    `_validate_area`: se comprueba aquí, con el entorno delante, para que un error se lea
-    donde está escrito. El laboratorio sólo dice si sus sedes resuelven; la dirección del
-    resolutor aguas arriba —que tiene que ser alcanzable por la pata de salida— se declara
-    una sola vez aquí, y el motor la lee para cada router que resuelva.
-    """
-    bloque = env.get("dns")
-    if bloque is None:
-        return
-    if not isinstance(bloque, dict):
-        raise LabError("'dns' del entorno tiene que ser un mapa")
-    sobran = set(bloque) - {"servers"}
-    if sobran:
-        raise LabError(
-            f"'dns' del entorno no entiende {', '.join(sorted(sobran))}: es {{servers}}")
-    servidores = bloque.get("servers")
-    if not isinstance(servidores, list) or not servidores:
-        raise LabError(
-            "'dns.servers' del entorno tiene que ser una lista con al menos una dirección")
-    for servidor in servidores:
-        try:
-            ipaddress.ip_address(servidor)
-        except ValueError as exc:
-            raise LabError(f"resolutor inválido en 'dns.servers' del entorno: {exc}") from exc
-
-
 def validate(lab: dict, env: dict) -> None:
     """Rechaza lo que el motor no entiende, con el motivo y el sitio."""
     validate_observabilidad(env)
-    validate_dns(env)
     if not isinstance(lab, dict):
         raise LabError("la declaración tiene que ser un mapa YAML")
     unknown = set(lab) - LAB_KEYS
@@ -620,10 +522,6 @@ def validate(lab: dict, env: dict) -> None:
     roles = set()
     for node in nodes:
         _validate_node(node, by_name, roles, {n["name"] for n in lab["networks"] if n.get("exit")})
-        # El área `agente` expande a un repositorio, un paquete, un fichero y un servicio:
-        # si el nodo ya declara alguno de ellos, el plan llevaría dos verdades para el
-        # mismo ajuste y se rechaza aquí, antes de desplegar nada.
-        _validate_agente_no_pisa(node, env)
         roles.add(node["role"])
 
     for node in nodes:
@@ -987,19 +885,6 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
     for area, body in configure.items():
         _validate_area(role, area, body, networks, salidas, nets)
 
-    # Un nodo que declara el área `agente` se converge por SSH contra su dirección: ahí
-    # se instala el paquete y ahí se apaga su servicio. Un `dhcp` sin reserva todavía no
-    # tiene ninguna —el servidor se la dará cuando arranque—, así que la puerta del
-    # interior se abriría contra un nulo **después** de haber creado el invitado. Se
-    # rechaza aquí, que es gratis; el área ausente sigue significando «sin agente».
-    if "agente" in configure and address == "dhcp" and node.get("reserve") is None:
-        raise LabError(
-            f"el nodo {role!r} declara el área 'agente' y pide la dirección por DHCP sin "
-            "reserva: el agente se instala y se comprueba por SSH contra su dirección, y "
-            "un `dhcp` sin `reserve` no tiene ninguna hasta que arranca. Declara una "
-            "dirección estática o una reserva"
-        )
-
 
 def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                    nodo_nets=None) -> None:
@@ -1062,22 +947,23 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                     "escribe `masquerade`"
                 )
     elif area == "dns":
-        # El laboratorio sólo dice si sus sedes resuelven; con qué resolutor lo hacen es
-        # del entorno (`dns.servers`, ADR 0024). Un laboratorio que eligiera su propio
-        # servidor DNS tendría a cada sede preguntando a un sitio distinto de lo que el
-        # sitio declara, y la dirección tendría que ser alcanzable por la salida de esa
-        # sede en concreto —una decisión que no es del laboratorio—.
-        if not isinstance(body, dict):
-            raise LabError(f"el área 'dns' de {role!r} tiene que ser un mapa")
-        sobran = set(body) - {"enabled"}
-        if sobran:
+        if not isinstance(body, dict) or set(body) - {"servers", "allow_remote_requests"}:
             raise LabError(
-                f"el área 'dns' de {role!r} no entiende {', '.join(sorted(sobran))}: es "
-                "{enabled}. El resolutor aguas arriba vive en el entorno (`dns.servers`), "
-                "no en el laboratorio (ADR 0024)"
-            )
-        if not isinstance(body.get("enabled"), bool):
-            raise LabError(f"el área 'dns' de {role!r} declara 'enabled' sí o no")
+                f"el área 'dns' de {role!r} es {{servers?, allow_remote_requests?}}")
+        servidores = body.get("servers")
+        if servidores is not None:
+            if not isinstance(servidores, list) or not servidores:
+                raise LabError(
+                    f"'servers' del área 'dns' de {role!r} tiene que ser una lista con al "
+                    "menos una dirección")
+            for servidor in servidores:
+                try:
+                    ipaddress.ip_address(servidor)
+                except ValueError as exc:
+                    raise LabError(f"servidor DNS inválido en {role!r}: {exc}") from exc
+        if "allow_remote_requests" in body and not isinstance(body["allow_remote_requests"], bool):
+            raise LabError(
+                f"'allow_remote_requests' del área 'dns' de {role!r} es verdadero o falso")
     elif area == "dhcp_server":
         _require_list(role, area, body)
         for item in body:

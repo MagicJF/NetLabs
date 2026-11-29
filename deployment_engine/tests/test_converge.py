@@ -1726,207 +1726,6 @@ class ElMapaAtaCadaCableASuInterfaz(unittest.TestCase):
         self.assertIn("/objects/search", converge.netxms_interfaces_cmd("http://x/v1")[2])
 
 
-class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
-    """La capa 2 que la vista descubre por el puente, contra los cables que declara el plano.
-
-    Demuestra el juicio: la vista **no inventa enlaces** —los aprende de la tabla de reenvío
-    del puente—, así que un enlace que ve y el plano no declara es del plano la falta; y un
-    cable que el plano declara y la vista no ve **sólo la delata cuando sus dos puntas son
-    equipos que la vista sondea**, porque un nodo final sólo aparece en el puente cuando habla.
-    """
-
-    NODOS = [
-        {"role": "rta1", "name": "rta1", "type": "router", "mgmt_address": "10.30.0.101",
-         "configure": {"snmp": {"enabled": True}}},
-        {"role": "swc1", "name": "swc1", "type": "switch", "mgmt_address": "10.30.0.102",
-         "configure": {"snmp": {"enabled": True}}},
-        {"role": "wsp1", "name": "wsp1", "type": "workstation", "mgmt_address": "10.30.0.103"},
-        {"role": "wsp2", "name": "wsp2", "type": "workstation", "mgmt_address": "10.30.0.104"},
-    ]
-    CENSO = [
-        {"id": 420, "name": "rta1", "ipAddress": {"address": "10.30.0.101"}},
-        {"id": 421, "name": "swc1", "ipAddress": {"address": "10.30.0.102"}},
-        {"id": 422, "name": "wsp1", "ipAddress": {"address": "10.30.0.103"}},
-        {"id": 423, "name": "wsp2", "ipAddress": {"address": "10.30.0.104"}},
-    ]
-    FICHAS = [
-        {"id": 420, "class": "Node", "children": [436, 437]},
-        {"id": 421, "class": "Node", "children": [501, 502, 503]},
-        {"id": 422, "class": "Node", "children": [601]},
-        {"id": 423, "class": "Node", "children": [602]},
-    ]
-    INTERFACES = [
-        {"id": 436, "class": "Interface", "name": "ether1"},
-        {"id": 437, "class": "Interface", "name": "ether2"},
-        {"id": 501, "class": "Interface", "name": "ether1"},
-        {"id": 502, "class": "Interface", "name": "ether2"},
-        {"id": 503, "class": "Interface", "name": "ether3"},
-        {"id": 601, "class": "Interface", "name": "unknown"},
-        {"id": 602, "class": "Interface", "name": "unknown"},
-        {"id": 999, "class": "Interface", "name": "ether9"},  # de otro laboratorio
-    ]
-    LAB = {"links": [
-        {"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}},
-        {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
-        {"a": {"node": "swc1", "port": 3}, "z": {"node": "wsp2", "port": 1}},
-    ]}
-    # Lo que la vista ha aprendido del puente: rta1 con swc1, y swc1 con wsp1 (FDB). El cable
-    # swc1-wsp2 no lo ha visto (nadie lo declara aún como visto).
-    VISTOS = [
-        {"id": 436, "peerNodeId": 421, "peerInterfaceId": 501, "peerDiscoveryProtocol": 1},
-        {"id": 501, "peerNodeId": 420, "peerInterfaceId": 436, "peerDiscoveryProtocol": 1},
-        {"id": 502, "peerNodeId": 422, "peerInterfaceId": 601, "peerDiscoveryProtocol": 1},
-        {"id": 601, "peerNodeId": 421, "peerInterfaceId": 502, "peerDiscoveryProtocol": 1},
-    ]
-
-    def con_vista(self, detalles=None, lab=None):
-        return converge.netxms_topologia_contraste(
-            lab or self.LAB, self.NODOS, self.CENSO, self.FICHAS, self.INTERFACES,
-            self.VISTOS if detalles is None else detalles)
-
-    def test_confirma_los_cables_que_la_vista_ve_y_no_cuenta_los_que_le_faltan(self):
-        c = self.con_vista()
-        self.assertEqual(c["confirmados"], [["rta1", "swc1"], ["swc1", "wsp1"]])
-        self.assertEqual(c["cables_vistos"], 2)
-        self.assertEqual(c["cables_declarados"], 3)
-        self.assertFalse(c["coincide"])
-
-    def test_un_cable_entre_dos_equipos_que_la_vista_sondea_y_no_ve_lo_delata_a_la_vista(self):
-        # rta1 y swc1 son router y switch: la vista los sondea y siempre hablan, así que no
-        # verlos unidos sólo puede ser del descubrimiento por el puente (o de que no están).
-        c = self.con_vista(detalles=[d for d in self.VISTOS if d["id"] in (502, 601)])
-        self.assertEqual(c["faltan"]["la_vista"], [["rta1", "swc1"]])
-        self.assertEqual(c["faltan"]["sin_concluir"], [["swc1", "wsp2"]])
-
-    def test_un_cable_con_un_nodo_final_que_no_habla_no_se_concluye(self):
-        # wsp2 es un puesto: sólo aparece en la tabla del puente cuando habla. Que la vista no
-        # lo vea no prueba que el cable falte, así que no se culpa a nadie.
-        c = self.con_vista()
-        self.assertEqual(c["faltan"]["sin_concluir"], [["swc1", "wsp2"]])
-        self.assertEqual(c["faltan"]["la_vista"], [])
-
-    def test_un_cable_entre_equipos_sin_sondeo_no_se_le_achaca_a_la_vista(self):
-        # rta1 y swc1 son equipos de red, pero si el laboratorio no enciende su sondeo
-        # (`configure.snmp`) la vista no los mira: que no vea su cable no prueba un fallo de
-        # descubrimiento, así que se deja sin concluir en vez de culparla.
-        nodos = [{k: v for k, v in n.items() if k != "configure"} for n in self.NODOS]
-        c = converge.netxms_topologia_contraste(
-            self.LAB, nodos, self.CENSO, self.FICHAS, self.INTERFACES,
-            [d for d in self.VISTOS if d["id"] in (502, 601)])
-        self.assertEqual(c["faltan"]["la_vista"], [])
-        self.assertEqual(c["faltan"]["sin_concluir"], [["rta1", "swc1"], ["swc1", "wsp2"]])
-
-    def test_un_cable_cuya_punta_no_esta_en_la_vista_no_se_le_achaca_a_la_vista(self):
-        # Un equipo que la vista aún no conoce no puede dejar rastro en el puente: su ausencia
-        # ya se dice en `fuera_de_la_vista`, así que el cable no se le achaca al descubrimiento.
-        lab = {"links": [{"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}}]}
-        nodos = [n for n in self.NODOS if n["role"] in ("rta1", "swc1")]
-        censo = [o for o in self.CENSO if o["name"] != "swc1"]
-        c = converge.netxms_topologia_contraste(
-            lab, nodos, censo, self.FICHAS, self.INTERFACES, [])
-        self.assertEqual(c["faltan"]["la_vista"], [])
-        self.assertEqual(c["faltan"]["sin_concluir"], [["rta1", "swc1"]])
-        self.assertEqual(c["fuera_de_la_vista"], ["swc1"])
-
-    def test_dos_cables_entre_los_mismos_equipos_cuentan_como_dos(self):
-        # La declaración permite unir los mismos dos switches por varios puertos de la misma
-        # red. Son dos cables, no uno: si la vista sólo ve uno, el otro sigue faltando y el
-        # contraste no puede dar por bueno el par.
-        lab = {"links": [
-            {"a": {"node": "swc1", "port": 1}, "z": {"node": "rta1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "rta1", "port": 2}},
-        ]}
-        detalles = [d for d in self.VISTOS if d["id"] in (436, 501)]
-        c = self.con_vista(detalles=detalles, lab=lab)
-        self.assertEqual(c["cables_declarados"], 2)
-        self.assertEqual(c["confirmados"], [["rta1", "swc1"]])
-        self.assertEqual(c["faltan"]["la_vista"], [["rta1", "swc1"]])
-        self.assertFalse(c["coincide"])
-
-    def test_dos_cables_paralelos_que_la_vista_ve_se_confirman_los_dos(self):
-        # La vista ve cada cable por el par de interfaces que une: dos cables entre los mismos
-        # equipos son dos enlaces distintos, y el contraste los cuenta como dos.
-        lab = {"links": [
-            {"a": {"node": "swc1", "port": 1}, "z": {"node": "rta1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "rta1", "port": 2}},
-        ]}
-        detalles = [
-            {"id": 436, "peerNodeId": 421, "peerInterfaceId": 501, "peerDiscoveryProtocol": 1},
-            {"id": 501, "peerNodeId": 420, "peerInterfaceId": 436, "peerDiscoveryProtocol": 1},
-            {"id": 437, "peerNodeId": 421, "peerInterfaceId": 502, "peerDiscoveryProtocol": 1},
-            {"id": 502, "peerNodeId": 420, "peerInterfaceId": 437, "peerDiscoveryProtocol": 1},
-        ]
-        c = self.con_vista(detalles=detalles, lab=lab)
-        self.assertEqual(c["cables_declarados"], 2)
-        self.assertEqual(c["cables_vistos"], 2)
-        self.assertEqual(c["confirmados"], [["rta1", "swc1"], ["rta1", "swc1"]])
-        self.assertEqual(c["faltan"], {"la_vista": [], "sin_concluir": []})
-        self.assertTrue(c["coincide"])
-
-    def test_dos_cables_paralelos_con_soportes_distintos_no_los_atribuye_al_primero(self):
-        # Dos cables entre los mismos equipos pueden haberse aprendido con protocolos distintos.
-        # El soporte es la evidencia de cada hallazgo, así que viaja con su par de puntas y no se
-        # copia el del primero a todos los cables de ese par.
-        detalles = [
-            {"id": 436, "peerNodeId": 421, "peerInterfaceId": 501, "peerDiscoveryProtocol": 1},
-            {"id": 437, "peerNodeId": 421, "peerInterfaceId": 502, "peerDiscoveryProtocol": 2},
-        ]
-        c = self.con_vista(detalles=detalles, lab={"links": []})
-        self.assertEqual(c["cables_vistos"], 2)
-        self.assertEqual(c["sobran"], [
-            {"cable": ["rta1", "swc1"], "soporte": "FDB"},
-            {"cable": ["rta1", "swc1"], "soporte": "2"},
-        ])
-        self.assertFalse(c["coincide"])
-
-    def test_un_cable_que_la_vista_ve_y_el_plano_no_declara_es_del_plano_la_falta(self):
-        # La vista no inventa enlaces: si ve rta1 unido a wsp1 y el plano no lo declara, al
-        # plano le sobra un cable por dibujar. El soporte viaja con el hallazgo —la vista lo
-        # supo por la tabla de reenvío del puente—.
-        detalles = self.VISTOS + [
-            {"id": 437, "peerNodeId": 422, "peerInterfaceId": 601, "peerDiscoveryProtocol": 1},
-        ]
-        c = self.con_vista(detalles=detalles)
-        self.assertEqual(c["sobran"], [{"cable": ["rta1", "wsp1"], "soporte": "FDB"}])
-        self.assertFalse(c["coincide"])
-
-    def test_una_vecina_que_no_es_de_un_equipo_del_laboratorio_no_cuenta(self):
-        # La interfaz 999 es de otro laboratorio (no está en el censo de éste): un enlace con
-        # ella no es un hueco de este plano y no se cuenta como visto.
-        detalles = self.VISTOS + [
-            {"id": 503, "peerNodeId": 999, "peerInterfaceId": 999, "peerDiscoveryProtocol": 1},
-        ]
-        c = self.con_vista(detalles=detalles)
-        self.assertEqual(c["cables_vistos"], 2)
-        self.assertEqual(c["sobran"], [])
-
-    def test_cuando_la_vista_y_el_plano_dicen_lo_mismo_no_hay_discrepancia(self):
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
-        ]}
-        c = self.con_vista(lab=lab)
-        self.assertEqual(c["confirmados"], [["rta1", "swc1"], ["swc1", "wsp1"]])
-        self.assertEqual(c["faltan"], {"la_vista": [], "sin_concluir": []})
-        self.assertEqual(c["sobran"], [])
-        self.assertTrue(c["coincide"])
-
-    def test_solo_se_piden_las_interfaces_de_los_equipos_del_laboratorio(self):
-        # Ni `lo` ni la de gestión ni la de otro laboratorio: sólo las interfaces de los
-        # equipos del plano, que son las que la ficha de cada uno declara como hijas.
-        self.assertEqual(converge.netxms_interfaces_ids_de(
-            self.NODOS, self.CENSO, self.FICHAS, self.INTERFACES),
-            [436, 437, 501, 502, 503, 601, 602])
-
-    def test_el_entorno_es_quien_declara_si_se_contrasta(self):
-        self.assertTrue(converge.observabilidad_contrasta_topologia(
-            {"topologia": {"contrastar": True}}))
-        self.assertFalse(converge.observabilidad_contrasta_topologia({}))
-        self.assertFalse(converge.observabilidad_contrasta_topologia({"topologia": {}}))
-        self.assertFalse(converge.observabilidad_contrasta_topologia(
-            {"topologia": {"contrastar": False}}))
-
-
 class LaCuentaDelMapa(unittest.TestCase):
     """Lo que el mapa dice de sí mismo al escribirse: cuántas puntas quedaron atadas.
 
@@ -2564,128 +2363,16 @@ class LaTraduccionDeLaSalida(unittest.TestCase):
         self.assertEqual(ops[1]["path"], "/rest/ip/firewall/nat/*1")
 
     def test_el_resolutor_se_escribe_solo_si_cambia(self):
-        """El resolutor sale del entorno y sólo se escribe cuando difiere (ADR 0024).
+        self.assertEqual(converge._dns_ops({"servers": ["1.1.1.1"]}, {"servers": "1.1.1.1"}), [])
+        ops = converge._dns_ops({"servers": ["1.1.1.1", "9.9.9.9"]}, {"servers": ""})
+        self.assertEqual(ops[0]["body"], {"servers": "1.1.1.1,9.9.9.9"})
 
-        Lo que faltaba se escribe; lo que ya está —una segunda pasada con lo mismo que se
-        acaba de escribir— no se vuelve a escribir: es la idempotencia que el `apply` promete.
-        """
-        entorno = {"servers": ["9.9.9.9", "1.1.1.1"]}
-        ops = converge._dns_ops(
-            {"enabled": True}, {"servers": "", "allow-remote-requests": "false"}, entorno)
-        self.assertEqual([o["body"] for o in ops],
-                         [{"servers": "9.9.9.9,1.1.1.1"}, {"allow-remote-requests": "yes"}])
-        self.assertEqual(
-            converge._dns_ops({"enabled": True},
-                              {"servers": "9.9.9.9,1.1.1.1", "allow-remote-requests": "true"},
-                              entorno),
-            [])
-
-    def test_un_router_que_resuelve_y_el_entorno_no_tiene_resolutor_se_dice(self):
-        """Si el laboratorio resuelve y el entorno no declara `dns.servers`, es un fallo.
-
-        Inventar una dirección sería mentir sobre con qué resuelve el sitio: el motor para
-        y lo dice en vez de dejar a los routers preguntando al vacío (ADR 0024).
-        """
-        with self.assertRaises(converge.LabError) as ctx:
-            converge._dns_ops({"enabled": True}, {}, None)
-        self.assertIn("no declara `dns.servers`", str(ctx.exception))
-
-
-class ElResolutorQueDaLaRed(unittest.TestCase):
-    """El router que resuelve anuncia al propio router por DHCP: el invitado no se toca.
-
-    Un puesto que aprende su dirección del router aprende también, en la opción de
-    servidor DNS de la red servida, a quién preguntar. Es el router el que reenvía por la
-    salida de la sede, así que el invitado queda resuelto sin escribirle nada dentro
-    (ADR 0024).
-    """
-
-    @staticmethod
-    def nodo(resuelve=True):
-        configure: dict[str, object] = {
-            "addresses": [{"network": "lan", "address": "10.0.0.1/24"}],
-            "dhcp_server": [{"network": "lan", "pool": "10.0.0.100-10.0.0.199",
-                             "gateway": "10.0.0.1"}],
-        }
-        if resuelve:
-            configure["dns"] = {"enabled": True}
-        return {"name": "rta1", "role": "rta1", "type": "router",
-                "interfaces": [{"network": "lan", "index": 0}],
-                "networks": [{"name": "lan", "address": "10.0.0.0/24"}],
-                "configure": configure}
-
-    def test_la_red_servida_anuncia_al_router_cuando_resuelve(self):
-        nodo = self.nodo()
-        ops = converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], {})
-        red = next(o for o in ops if o["path"] == "/rest/ip/dhcp-server/network")
-        self.assertEqual(red["body"]["dns-server"], "10.0.0.1")
-
-    def test_un_router_que_no_resuelve_no_anuncia_resolutor(self):
-        """Sin `dns`, la red servida no anuncia servidor de nombres: no se inventa uno.
-
-        Anunciar un resolutor que no atiende dejaría a los puestos preguntando al vacío;
-        el motor sólo lo anuncia cuando el router resuelve (ADR 0024).
-        """
-        nodo = self.nodo(resuelve=False)
-        ops = converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], {})
-        red = next(o for o in ops if o["path"] == "/rest/ip/dhcp-server/network")
-        self.assertNotIn("dns-server", red["body"])
-
-    def test_lo_ya_anunciado_no_se_vuelve_a_escribir(self):
-        """Con la red servida ya anunciando al router, la segunda pasada no escribe nada.
-
-        El anuncio ya puesto se compara —sin espacios de más— y, si coincide, no se toca.
-        """
-        nodo = self.nodo()
-        actual = {"dhcp_networks": [
-            {"address": "10.0.0.0/24", "gateway": "10.0.0.1", "dns-server": "10.0.0.1",
-             ".id": "*1"}],
-            "dhcp_servers": [{"name": "netlabs-lan", "interface": "ether1",
-                              "address-pool": "netlabs-lan", ".id": "*2"}],
-            "pools": [{"name": "netlabs-lan", "ranges": "10.0.0.100-10.0.0.199", ".id": "*3"}]}
-        self.assertEqual(
-            converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], actual), [])
-
-    def test_el_anuncio_es_la_direccion_del_router_y_no_la_puerta(self):
-        """El DHCP anuncia al router que resuelve, no a la puerta si es de otro equipo.
-
-        Con `gateway: 10.0.0.1` y el router en `10.0.0.2`, anunciar la puerta mandaría
-        a los puestos a preguntar a un equipo que no atiende DNS: el motor anuncia la
-        dirección del propio router en esa red.
-        """
-        nodo = self.nodo()
-        nodo["configure"]["addresses"] = [{"network": "lan", "address": "10.0.0.2/24"}]
-        nodo["configure"]["dhcp_server"][0]["gateway"] = "10.0.0.1"
-        ops = converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], {})
-        red = next(o for o in ops if o["path"] == "/rest/ip/dhcp-server/network")
-        self.assertEqual(red["body"]["gateway"], "10.0.0.1")
-        self.assertEqual(red["body"]["dns-server"], "10.0.0.2")
-
-    def test_apagar_el_dns_retira_el_anuncio_aunque_cambie_la_puerta(self):
-        """Sin `dns`, el anuncio viejo se retira aunque la puerta nueva sea otra.
-
-        Comparar el anuncio sólo con la puerta nueva dejaba puesto un resolutor que ya
-        no responde cuando las dos cosas cambiaban en la misma declaración.
-        """
-        nodo = self.nodo(resuelve=False)
-        nodo["configure"]["dhcp_server"][0]["gateway"] = "10.0.0.2"
-        actual = {"dhcp_networks": [
-            {"address": "10.0.0.0/24", "gateway": "10.0.0.1", "dns-server": "10.0.0.1",
-             ".id": "*1"}]}
-        ops = converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], actual)
-        red = next(o for o in ops if o["path"] == "/rest/ip/dhcp-server/network/*1")
-        self.assertEqual(red["body"], {"gateway": "10.0.0.2", "dns-server": ""})
-
-    def test_apagar_el_dns_sin_anuncio_previo_no_escribe_nada(self):
-        """Si no hay anuncio que retirar, apagar el DNS no produce ninguna escritura."""
-        nodo = self.nodo(resuelve=False)
-        actual = {"dhcp_networks": [
-            {"address": "10.0.0.0/24", "gateway": "10.0.0.1", ".id": "*1"}],
-            "dhcp_servers": [{"name": "netlabs-lan", "interface": "ether1",
-                              "address-pool": "netlabs-lan", ".id": "*2"}],
-            "pools": [{"name": "netlabs-lan", "ranges": "10.0.0.100-10.0.0.199", ".id": "*3"}]}
-        self.assertEqual(
-            converge._dhcp_ops(nodo, nodo["configure"]["dhcp_server"], actual), [])
+    def test_el_resolutor_atiende_a_los_suyos_cuando_se_le_pide(self):
+        ops = converge._dns_ops({"allow_remote_requests": True},
+                                {"allow-remote-requests": "false"})
+        self.assertEqual(ops[0]["body"], {"allow-remote-requests": "yes"})
+        self.assertEqual(converge._dns_ops({"allow_remote_requests": True},
+                                           {"allow-remote-requests": "true"}), [])
 
 
 class LaEscuchaDeLosRegistros(unittest.TestCase):
@@ -2845,54 +2532,25 @@ class LosGuionesQueSeLlevanElTestigo(unittest.TestCase):
             ),
             "leer un objeto": converge.netxms_objeto_cmd(self.API, 7),
             "dar de alta un equipo": converge.netxms_crear_cmd(self.API),
-            "esperar al agente en un nodo final": converge.netxms_agente_cmd(
-                self.API, 7, intentos=3, espera=1
-            ),
         }
 
     def test_la_cabecera_entrega_el_testigo_leido_de_la_entrada(self):
         for nombre, cmd in self.guiones().items():
             with self.subTest(guion=nombre):
                 lineas = cmd[2].strip("'").split("\n")
-                self.assertTrue(any(l.startswith("IFS= read -r t") for l in lineas),
+                self.assertTrue(lineas[0].startswith("IFS= read -r t"),
                                 f"{nombre}: el testigo ya no se lee de la entrada")
-                self.assertIn("Authorization: Bearer $t", lineas,
-                              f"{nombre}: la cabecera no entrega lo que se leyó")
+                self.assertEqual(lineas[1], "Authorization: Bearer $t",
+                                 f"{nombre}: la cabecera no entrega lo que se leyó")
 
     def test_el_heredoc_se_cierra_solo_en_su_linea_y_antes_de_la_llamada(self):
         for nombre, cmd in self.guiones().items():
             with self.subTest(guion=nombre):
                 lineas = cmd[2].strip("'").split("\n")
-                abren = [i for i, linea in enumerate(lineas) if "<<EOF" in linea]
-                self.assertTrue(abren, f"{nombre}: no lleva testigo por descriptor")
-                # El cierre va solo en su línea —si no, el heredoc se traga la llamada— y la
-                # llamada queda justo detrás. Se busca el heredoc en vez de contar líneas
-                # desde el principio: un guion que reintenta lo prepara dentro de su vuelta.
-                for i in abren:
-                    self.assertEqual(lineas[i + 2], "EOF",
-                                     f"{nombre}: el cierre no está solo, así que el heredoc "
-                                     "traga la llamada")
-                    self.assertIn("curl", lineas[i + 3],
-                                  f"{nombre}: la llamada no queda detrás del cierre")
-
-    def test_el_testigo_se_vuelve_a_preparar_en_cada_vuelta(self):
-        """Un descriptor preparado una sola vez deja sin cabecera a las vueltas siguientes.
-
-        Medido: el heredoc del descriptor se consume al leerlo —en el `sh` de Debian es una
-        tubería—, así que la primera consulta se lleva el `Authorization` y las siguientes
-        salen sin él. Un guion que reintenta tiene que preparar el descriptor **dentro** de
-        la vuelta, o el agente que aparezca después de la primera no se puede comprobar.
-        """
-        for nombre, cmd in self.guiones().items():
-            with self.subTest(guion=nombre):
-                lineas = cmd[2].strip("'").split("\n")
-                vueltas = [i for i, linea in enumerate(lineas) if linea.startswith("while ")]
-                if not vueltas:
-                    continue
-                preparado = next(i for i, linea in enumerate(lineas) if "<<EOF" in linea)
-                self.assertGreater(preparado, vueltas[0],
-                                   f"{nombre}: el descriptor se prepara una sola vez, así que "
-                                   "las vueltas siguientes consultan sin Authorization")
+                self.assertIn("<<EOF", lineas[0], f"{nombre}: no lleva testigo por descriptor")
+                self.assertEqual(lineas[2], "EOF",
+                                 f"{nombre}: el cierre no está solo, así que el heredoc traga la llamada")
+                self.assertIn("curl", lineas[3], f"{nombre}: la llamada no queda detrás del cierre")
 
 
 class LaVistaMiraPorDentroAlNodoFinal(unittest.TestCase):
@@ -3022,59 +2680,6 @@ class ElAgenteSeExpandeYNoSeRepite(unittest.TestCase):
             "services": {"netxms-agent": "active"},
         }
         self.assertEqual(converge.linux_ops(nodo, estado), [])
-
-
-class ApagarElAgenteDeLaVista(unittest.TestCase):
-    """El área `agente` apagada no es lo mismo que no declararla: es darlo de baja.
-
-    Un nodo que lo tenía encendido de una declaración anterior se quedaría con el servicio
-    activo y habilitado para siempre —la vista seguiría leyéndole las métricas— porque el
-    área apagada no se expandía a nada. La diferencia se declara (el servicio de baja) y se
-    converge con el mismo verbo que cualquier Linux; y no se vuelve a instalar el paquete ni
-    a escribir la configuración, que apagar no necesita.
-    """
-
-    def _nodo(self):
-        configure = {"agente": {"enabled": False}}
-        identity._expandir_agente(configure, entorno())
-        return {"role": "wsp1", "name": "wsp1", "type": "workstation", "configure": configure}
-
-    def test_el_area_apagada_solo_declara_el_servicio_de_baja(self):
-        configure = {"agente": {"enabled": False}}
-        identity._expandir_agente(configure, entorno())
-        # El área declarada sigue viéndose, y lo único que añade es el servicio apagado.
-        self.assertEqual(configure["agente"], {"enabled": False})
-        self.assertEqual(configure["services"], {identity.NXAGENTE_SERVICIO: False})
-        for area in ("repositories", "packages", "files"):
-            self.assertNotIn(area, configure)
-
-    def test_un_agente_en_pie_se_da_de_baja(self):
-        ops = converge.linux_ops(self._nodo(), {"hostname": "wsp1",
-                                                "services": {"netxms-agent": "active"},
-                                                "enabled": {"netxms-agent": "enabled"}})
-        self.assertEqual(len(ops), 1)
-        self.assertIn("netxms-agent", ops[0]["effect"])
-        self.assertIn("de baja", ops[0]["effect"])
-        self.assertIn("disable --now netxms-agent", ops[0]["cmd"][2])
-
-    def test_un_agente_que_ya_esta_apagado_no_pide_nada(self):
-        # La segunda pasada del mismo plan no escribe: es lo que hace que apagar converja.
-        self.assertEqual(
-            converge.linux_ops(self._nodo(), {"hostname": "wsp1",
-                                              "services": {"netxms-agent": "inactive"},
-                                              "enabled": {"netxms-agent": "disabled"}}), [])
-
-    def test_un_servicio_que_no_llego_a_instalarse_no_se_manda_apagar(self):
-        """Una unidad que no existe no está habilitada: `is-enabled` la llama `not-found`.
-
-        Medido en Debian 13: sin esto, un nodo que declara `agente: {enabled: false}` y
-        nunca tuvo el paquete generaba un `systemctl disable --now` que sale con error por
-        apagar lo que no está, y el `apply` se paraba en un nodo ya como debía estar.
-        """
-        self.assertEqual(
-            converge.linux_ops(self._nodo(), {"hostname": "wsp1",
-                                              "services": {"netxms-agent": "inactive"},
-                                              "enabled": {"netxms-agent": "not-found"}}), [])
 
 
 if __name__ == "__main__":
