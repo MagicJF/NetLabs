@@ -433,6 +433,31 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertIn("try-restart netlabs-tunnel", ops[0]["cmd"][2])
         self.assertIn(converge._marca_recarga("/etc/tunnel.sh"), ops[0]["cmd"][2])
 
+    def test_una_marca_anterior_no_confirma_la_recarga_pendiente(self):
+        """La marca de una pasada anterior no da por hecho un reinicio que aún no ocurrió.
+
+        Demuestra que, cuando el fichero se tocó a mano y el servicio conservaba la marca
+        con la huella de lo declarado, la recarga pendiente borra esa marca antes de
+        encolarla —y desde el cliente, no desde la unidad desprendida— para que la espera
+        no la acepte como recibo del reinicio que está por venir.
+        """
+        nodo = self.nodo(files=[{"path": "/etc/tunnel.sh", "content": "a=1\n",
+                                 "restart": "netlabs-tunnel", "desprende": True}])
+        huella = converge._sha256("a=1\n")
+        # El fichero no coincide —alguien lo cambió a mano— pero la marca sí: es justo la
+        # situación en la que la espera pasaría sin que el reinicio nuevo haya ocurrido.
+        actual = {"hostname": "netxms",
+                  "files": {"/etc/tunnel.sh": converge._sha256("a=2\n")},
+                  "reloads": {"/etc/tunnel.sh": huella}}
+        recargas = [op for op in converge.linux_ops(nodo, actual)
+                    if "releer" in op["effect"]]
+        self.assertEqual(len(recargas), 1)
+        guion = recargas[0]["cmd"][2]
+        self.assertIn(f"rm -f {converge._marca_recarga('/etc/tunnel.sh')}", guion)
+        # El borrado va antes de encolar la recarga: dentro de la unidad, el sondeo podría
+        # leer la marca vieja en el hueco entre `systemd-run` y el arranque de la unidad.
+        self.assertLess(guion.index("rm -f"), guion.index("systemd-run"))
+
     def test_una_recarga_desprendida_deja_su_marca_para_esperarla(self):
         """Una recarga desprendida se confirma reentrando: deja su marca y su huella.
 

@@ -1573,6 +1573,14 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         recarga = (f"systemctl try-restart {shlex.quote(fichero['restart'])} && "
                    f"install -d {shlex.quote(os.path.dirname(marca))} && "
                    f"printf '%s' {shlex.quote(esperado)} > {shlex.quote(marca)}")
+        # La marca de una pasada anterior no es recibo de ESTA recarga. Si alguien tocó
+        # el fichero a mano, el servicio pudo releerlo y dejar la marca con la huella de
+        # lo declarado; al restaurar el contenido, la marca vieja casaría con la huella
+        # esperada y quien la espera daría por hecho el reinicio antes de que ocurra —o
+        # aunque falle—. Por eso se borra antes de pedir la recarga, y en el cliente, no
+        # dentro de la unidad desprendida: si se borrase allí, el sondeo podría leerla
+        # todavía en el hueco entre encolarla y que systemd la empiece.
+        sin_marca = f"rm -f {shlex.quote(marca)}"
         # Hay un servicio cuyo reinicio **corta la misma conexión** por la que se le pide:
         # el túnel que lleva hasta su invitado. Reiniciándolo desde el cliente, el cliente
         # muere antes de escribir la marca, la tarea ve la conexión caída y falla aunque el
@@ -1583,7 +1591,10 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         # reconectar. No se hace siempre porque, desprendida, una errata en el nombre de la
         # unidad ya no viaja en el código de salida de la tarea.
         if fichero.get("desprende"):
-            recarga = f"systemd-run --collect --quiet -- /bin/sh -c {shlex.quote(recarga)}"
+            recarga = (f"{sin_marca} && systemd-run --collect --quiet -- /bin/sh -c "
+                       f"{shlex.quote(recarga)}")
+        else:
+            recarga = f"{sin_marca} && {recarga}"
         ops.append({
             "cmd": _sh(recarga),
             "effect": (f"releer la configuración de {fichero['restart']}: cambió "
