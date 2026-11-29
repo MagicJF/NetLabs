@@ -187,7 +187,7 @@ class LaPuertaDeSecrets(unittest.TestCase):
     - include_tasks: ../tasks/puerta_de_secrets.yml
 """
 
-    def ejecutar(self, con_secrets: bool):
+    def ejecutar(self, secrets: str = "fichero"):
         with tempfile.TemporaryDirectory() as tmp:
             raiz = pathlib.Path(tmp)
             (raiz / "deployment_engine" / "playbooks").mkdir(parents=True)
@@ -196,14 +196,20 @@ class LaPuertaDeSecrets(unittest.TestCase):
                 self.PLAYBOOK, encoding="utf-8")
             shutil.copy(TAREAS / "puerta_de_secrets.yml",
                         raiz / "deployment_engine" / "tasks" / "puerta_de_secrets.yml")
-            if con_secrets:
+            if secrets == "fichero":
                 (raiz / "secrets.yml").write_text("{}\n", encoding="utf-8")
+            elif secrets == "enlace":
+                # Un enlace al fichero compartido: `secrets.yml` no viaja con git, así que
+                # compartirlo entre el checkout principal y un worktree es la forma normal.
+                compartido = raiz / "secretos-del-sitio.yml"
+                compartido.write_text("{}\n", encoding="utf-8")
+                (raiz / "secrets.yml").symlink_to(compartido.name)
             return subprocess.run(
                 [ANSIBLE, "-i", "localhost,", "deployment_engine/playbooks/prueba.yml"],
                 cwd=raiz, capture_output=True, text=True, timeout=120)
 
     def test_sin_secrets_el_motor_dice_que_falta_y_de_donde_copiarlo(self):
-        r = self.ejecutar(con_secrets=False)
+        r = self.ejecutar(secrets="nada")
         salida = r.stdout + r.stderr
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("secrets.yml", salida)
@@ -211,7 +217,17 @@ class LaPuertaDeSecrets(unittest.TestCase):
         self.assertIn("<checkout-principal>", salida)
 
     def test_con_secrets_la_puerta_pasa(self):
-        r = self.ejecutar(con_secrets=True)
+        r = self.ejecutar(secrets="fichero")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_con_secrets_enlazado_la_puerta_pasa(self):
+        """Un `secrets.yml` que es un enlace a un fichero regular se lee como cualquier otro.
+
+        Demuestra que la puerta habla del fichero y no del enlace: `stat` sin `follow`
+        describía el enlace, `isreg` salía falso y el motor se paraba en los cuatro libros
+        aunque el destino se pudiera leer.
+        """
+        r = self.ejecutar(secrets="enlace")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
