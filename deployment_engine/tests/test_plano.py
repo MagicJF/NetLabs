@@ -1163,3 +1163,25 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                                msg="la pata no acaba en la base de su nube")
         self.assertTrue(izquierda <= puntos[-1][0] <= derecha,
                         "la pata entra por fuera de la base visible de su nube")
+
+
+class CadaCableRotulaSusDosBocas(unittest.TestCase):
+    """Cada punta de cable escribe su boca una vez, aunque el primer trazado se descarte."""
+
+    def test_no_quedan_rotulos_de_un_recorrido_descartado(self):
+        """El plano no dibuja rótulos de boca de un trazado que luego se cambió.
+
+        Demuestra que se piden los rótulos DESPUÉS de elegir el recorrido: cuando el
+        pasillo lateral no estaba libre y se rehacía el cable por otro carril, los del
+        trazado perdido se quedaban aparcados y el plano los escribía junto a los buenos,
+        como una boca duplicada de un cable que no se dibuja. Cada cable rotula sus dos
+        puntas, así que el número de rótulos es exactamente el doble de cables.
+        """
+        lab = yaml.safe_load((RAIZ / "labs" / "f_acme_cuatro_departamentos" /
+                              "f_acme_cuatro_departamentos.yml").read_text())
+        svg = plano.plano(lab, "topologia")
+        rotulos = re.findall(r'font-size="9" fill="%s"' % re.escape(plano.TENUE), svg)
+        # Cada cable rotula sus dos puntas; cada salida a internet, su pata única.
+        salidas = [red for red in lab["networks"] if red.get("exit")]
+        self.assertEqual(len(rotulos), 2 * len(lab["links"]) + len(salidas),
+                         "el plano rotula bocas que no son las de un cable dibujado")

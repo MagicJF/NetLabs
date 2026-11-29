@@ -1442,8 +1442,12 @@ def _plano_anidado(lab: dict) -> str:
                 puntos = [(pa[0], pa[1]), (salida_x, pa[1]),
                           (salida_x + 12, y_salida), (lane, y_salida),
                           (lane, pz[1]), (pz[0], pz[1])]
-                puertos = [_pide_rotulo(salida_x + 6, y_salida, la, arriba=False),
-                           _pide_rotulo(lane, pz[1] - 4, lz, arriba=True)]
+                # Los rótulos se piden cuando el recorrido ya está elegido. Pedirlos al
+                # probar uno que luego se descarta deja en `rotulos_de_boca` los del
+                # trazado perdido junto a los del bueno, y el plano escribe la boca dos
+                # veces: una en un cable que no se dibuja.
+                sitio_a = (salida_x + 6, y_salida)
+                sitio_z = (lane, pz[1] - 4)
                 pliego = estorban(rol_a, rol_z)
                 if not _libre(puntos, pliego):
                     # Con los departamentos de una sede dibujados uno al lado del otro,
@@ -1462,13 +1466,12 @@ def _plano_anidado(lab: dict) -> str:
                                   if i == 0 or p != prueba[i - 1]]
                         if _libre(prueba, pliego):
                             puntos = prueba
-                            puertos = [
-                                _pide_rotulo(prueba[1][0], prueba[1][1] + 12, la,
-                                             arriba=False),
-                                _pide_rotulo(prueba[-2][0], prueba[-2][1] - 4, lz,
-                                             arriba=True)]
+                            sitio_a = (prueba[1][0], prueba[1][1] + 12)
+                            sitio_z = (prueba[-2][0], prueba[-2][1] - 4)
                             break
-                return "".join([_codo(puntos), *puertos])
+                return "".join([_codo(puntos),
+                                _pide_rotulo(*sitio_a, la, arriba=False),
+                                _pide_rotulo(*sitio_z, lz, arriba=True)])
             return _linea(pa, pz, ta, tz, la, lz,
                           rotulos=rotulos_de_boca if hay_aparatos else None)
         if abs(pz[1] - pa[1]) < 40:

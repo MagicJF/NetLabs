@@ -316,6 +316,113 @@ class ElPlanoYElMapaDibujanLaBoca(unittest.TestCase):
         self.assertGreater(len(cajas), 60)   # y no por dibujar de menos
 
 
+def laboratorio_cableadas(boca):
+    """Un laboratorio mínimo para las bocas cableadas: un router de aparato y su puesto.
+
+    El aparato es un `hEX S` (cinco bocas de cobre y una jaula SFP) y sólo una de sus
+    bocas lleva cable: es el caso en que la tarjeta de laboratorio y la de gestión nacen
+    con nombres que se pisan. Se declara en un YAML de verdad para que `plan` lo valide.
+    """
+    return {
+        "lab": "z_bocas",
+        "kind": "topology",
+        "address_spaces": ["10.99.0.0/24"],
+        "networks": [{"name": "lan1", "address": "10.99.0.0/24"}],
+        "nodes": [
+            {"role": "rta1", "type": "router", "stage": 1, "model": "hEX S",
+             "bocas": "cableadas", "networks": {boca: "lan1"}, "configure": {}},
+            {"role": "wsp1", "type": "workstation", "stage": 2, "networks": ["lan1"],
+             "address": "10.99.0.50/24", "configure": {}},
+        ],
+        "links": [{"a": {"node": "rta1", "port": boca}, "z": {"node": "wsp1", "port": 1}}],
+    }
+
+
+class LasBocasCableadasNoSePisan(unittest.TestCase):
+    """`bocas: cableadas` renombra sin chocar con la gestión ni consigo mismo."""
+
+    def test_la_gestion_libera_su_nombre_antes_de_que_una_boca_lo_tome(self):
+        """La renombrada de gestión va primero, para que la boca herede un nombre libre.
+
+        Demuestra que un `hEX S` con sólo `ether2` cableada termina de configurarse: su
+        única tarjeta nace `ether1` y quiere llamarse `ether2`, y `ether2` es el nombre de
+        fábrica de la pata de gestión. Si se renombrara la boca primero, chocaría con una
+        tarjeta que aún se llama así y el equipo se quedaría a medias.
+        """
+        built, _ = construido(laboratorio_cableadas("ether2"), "rta1")
+        self.assertEqual([(i["name"], i["default_name"], i["management"])
+                          for i in built["interfaces"]],
+                         [("ether2", "ether1", False), ("ether2", "ether2", True)])
+        actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
+                     "name": i["default_name"]}
+                    for n, i in enumerate(built["interfaces"])]
+        ops = converge.ros_ops(built, {"identity": {"name": built["name"]},
+                                       "interfaces": actuales}, "clave")
+        renombres = [o for o in ops if o["method"] == "PATCH"]
+        self.assertEqual([o["body"]["name"] for o in renombres], ["mgmt", "ether2"])
+        # Aplicadas en ese orden, ninguna pisa un nombre que ya esté puesto.
+        nombres = {a[".id"]: a["name"] for a in actuales}
+        for op in renombres:
+            self.assertNotIn(op["body"]["name"], nombres.values(),
+                             f"{op['body']['name']} ya estaba ocupado")
+            nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
+
+    def test_una_cadena_de_renombradas_se_recorre_desde_el_final(self):
+        """Dos bocas cableadas se renombran sin pisarse: la de más atrás, primero.
+
+        Demuestra que la cadena `ether1->ether2, ether2->ether3` se recorre al revés: la
+        tarjeta que aún ocupa `ether2` se va a `ether3` antes de que la primera tome
+        `ether2`. Al revés, RouterOS rechaza la renombrada por nombre repetido.
+        """
+        nodo = {"role": "rta1", "name": "rta1", "type": "router",
+                "interfaces": [
+                    {"index": 0, "name": "ether2", "default_name": "ether1"},
+                    {"index": 1, "name": "ether3", "default_name": "ether2"},
+                    {"index": 2, "name": "ether3", "default_name": "ether3",
+                     "management": True},
+                ]}
+        actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
+                     "name": i["default_name"]}
+                    for n, i in enumerate(nodo["interfaces"])]
+        ops = (converge._pata_gestion_ops(nodo, actuales)
+               + converge._renombrado_de_bocas(nodo, actuales))
+        self.assertEqual([o["body"]["name"] for o in ops], ["mgmt", "ether3", "ether2"])
+        nombres = {a[".id"]: a["name"] for a in actuales}
+        for op in ops:
+            self.assertNotIn(op["body"]["name"], nombres.values())
+            nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
+
+
+class ElAparatoNoSeInventaBocas(unittest.TestCase):
+    """El plano y el aviso dicen lo que el aparato emula de verdad."""
+
+    def test_el_sfp_de_un_aparato_sigue_siendo_sfp(self):
+        """La abreviatura conserva el `+` sólo donde el aparato lo tiene.
+
+        Demuestra que el SFP de un `hEX S` se rotula `sfp1` y no `sfp+1`: son jaulas
+        distintas y el catálogo las separa; escribir el `+` de más inventaría en el plano
+        una boca que el aparato no lleva.
+        """
+        self.assertEqual(identity.nombre_abreviado_de_boca("sfp1"), "sfp1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("sfp-sfpplus1"), "sfp+1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("qsfpplus1"), "qsfp+1")
+        self.assertEqual(identity.nombre_abreviado_de_boca("ether7"), "ether7")
+
+    def test_el_aviso_no_promete_bocas_que_no_se_emulan(self):
+        """Con `bocas: cableadas` no hay bocas libres y el aviso dice el recorte.
+
+        Demuestra que el plan no anuncia «libres que se emulan caídas» cuando el
+        invitado no lleva tarjeta para ellas: esas bocas no existen en el hipervisor y
+        prometerlas era justo lo que impedía que se dijera el recorte de verdad.
+        """
+        lab = laboratorio_cableadas("ether2")
+        _, plan = construido(lab, "rta1")
+        self.assertEqual(identity.bocas_libres(nodo(lab, "rta1")), [])
+        nota = next(e for e in plan["effects"] if e.startswith("el aparato de 'rta1'"))
+        self.assertIn("se emulan sólo las cableadas", nota)
+        self.assertNotIn("libres que se emulan caídas", nota)
+
+
 class ElCatalogoNoCambiaElInvitado(unittest.TestCase):
     """El aparato elige la FORMA de la máquina, no su tamaño ni su silicio."""
 

@@ -148,7 +148,14 @@ def _create_body(node, env, pool, ssh_public_key=None):
             "bootdisk": "sata0",
         })
         for iface in node["interfaces"]:
-            body[f"net{iface['index']}"] = f"virtio={iface['mac']},bridge={iface['bridge']}"
+            valor = f"virtio={iface['mac']},bridge={iface['bridge']}"
+            # Una boca sin cable nace con el enlace BAJADO. El puente ciego ya la separa
+            # de las demás tarjetas, pero sin `link_down` el invitado la ve en marcha y
+            # las bocas libres de dos equipos quedan unidas por un cable que nadie
+            # declaró: la boca libre tiene que enseñarse caída, no sólo aislada.
+            if iface.get("dummy"):
+                valor += ",link_down=1"
+            body[f"net{iface['index']}"] = valor
     return body
 
 

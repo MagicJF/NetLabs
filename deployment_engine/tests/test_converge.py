@@ -949,6 +949,40 @@ class ElSwitchConmuta(unittest.TestCase):
         self.assertEqual([(o["method"], o["path"]) for o in ops],
                          [("DELETE", "/rest/interface/bridge/port/*3")])
 
+    def test_renombrar_una_boca_no_duplica_ni_borra_su_puerto_de_puente(self):
+        """Una boca que vuelve a su nombre de aparato conserva su puerto.
+
+        Demuestra que el puente se compara con el nombre que la tarjeta tendrá cuando
+        corra la renombrada de este mismo plan: comparándolo con el nombre de fábrica se
+        programaba un alta que ya existe y una baja por `.id` del puerto sano, y el
+        switch se quedaba sin esa pata.
+        """
+        nodo = self.nodo()
+        nodo["interfaces"] = [
+            {"index": 0, "network": "lan", "name": "sfp-sfpplus1", "default_name": "ether1"},
+            {"index": 1, "network": "lan", "name": "ether2", "default_name": "ether2"},
+            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+             "management": True},
+        ]
+        actual = {
+            "identity": {"name": "swc1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether1"},
+                {".id": "*2", "default-name": "ether2", "name": "ether2"},
+                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+            ],
+            "bridges": [{"name": "netlabs-lan"}],
+            "bridge_ports": [
+                {".id": "*a", "bridge": "netlabs-lan", "interface": "ether1"},
+                {".id": "*b", "bridge": "netlabs-lan", "interface": "ether2"},
+            ],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave", {}, None)
+        # Sólo la renombrada: ni un alta que ya estaba, ni una baja del puerto válido.
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("PATCH", "/rest/interface/*1")])
+        self.assertEqual(ops[0]["body"]["name"], "sfp-sfpplus1")
+
 
 class LasRutasEstaticasDelRouter(unittest.TestCase):
     """El área `routes` de un RouterOS: lo declarado se pone y lo marcado que sobra se quita.

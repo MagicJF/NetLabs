@@ -619,7 +619,9 @@ class Rechazos(unittest.TestCase):
         Demuestra que la diferencia mira las tarjetas del config: un router que ya
         existía con la gestión en otra pata conserva el acceso REST y se queda sin la
         salida nueva si el plan no lo dice. Con las tarjetas iguales no hay paso; con
-        una cambiada, se rehace sólo ese invitado.
+        una cambiada, se rehace sólo ese invitado. Y con la MAC cambiada también: es lo
+        que ata una reserva DHCP a su tarjeta, así que una tarjeta que conserva el puente
+        y pierde su MAC deja la reserva apuntando a una tarjeta que ya no existe.
         """
         primero = identity.plan(mundo(), laboratorio(), entorno())
         built = next(n for n in primero["nodes"] if n["role"] == "rte1")
@@ -628,7 +630,7 @@ class Rechazos(unittest.TestCase):
             "pool": "b_router_dos_puestos", "status": "running",
             "config_cores": built["cores"], "config_memory": built["memory"],
             "config_interfaces": {
-                f"net{i['index']}": f"virtio=BC:24:00:00:00:00,bridge={i['bridge']}"
+                f"net{i['index']}": f"virtio={i['mac']},bridge={i['bridge']}"
                 for i in built["interfaces"]
             },
         }]
@@ -639,6 +641,44 @@ class Rechazos(unittest.TestCase):
         rehacer = [s for s in plan["steps"] if s["op"] == "guest_recreate"]
         self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
         self.assertIn("tarjetas", rehacer[0]["motivo"])
+
+    def test_una_mac_distinta_rehace_el_invitado_y_su_reserva_juntos(self):
+        """Una MAC que no es la derivada rehace el invitado, para que la reserva case.
+
+        Demuestra que la diferencia mira la MAC escrita en la tarjeta y no sólo su
+        puente: si la reserva DHCP se re-deriva y la tarjeta se queda con la vieja, el
+        puesto pierde la dirección reservada en cuanto renueve. Rehacer el invitado pone
+        la MAC derivada en la tarjeta y la reserva, que viaja en la configuración del
+        router, se escribe en el mismo plan.
+        """
+        lab = laboratorio()
+        for n in lab["nodes"]:
+            if n["role"] == "wsp1":
+                n["address"] = "dhcp"
+                n["reserve"] = "10.44.1.150"
+        primero = identity.plan(mundo(), lab, entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "wsp1")
+        viejos = [{
+            "vmid": built["vmid"], "name": "wsp1", "type": "lxc",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                # La primera tarjeta con la MAC de antes de la derivación nueva; el resto,
+                # como las deja el motor.
+                f"net{i['index']}": (f"name=eth{i['index']},bridge={i['bridge']},"
+                                     f"hwaddr={'BC:24:00:00:00:00' if i['index'] == 0 else i['mac']}")
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), lab, entorno())
+        rehacer = [s for s in plan["steps"] if s["op"] == "guest_recreate"]
+        self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
+        self.assertIn("tarjetas", rehacer[0]["motivo"])
+        # Y la reserva DHCP lleva la MAC nueva, la misma que la tarjeta que se rehace.
+        rte1 = next(n for n in plan["nodes"] if n["role"] == "rte1")
+        concesiones = [c for s in rte1["configure"]["dhcp_server"]
+                       for c in s.get("leases") or [] if c["role"] == "wsp1"]
+        self.assertEqual([c["mac"] for c in concesiones], [built["interfaces"][0]["mac"]])
 
     def test_cambiar_de_contenedor_a_maquina_rehace_solo_ese_invitado(self):
         # Lo que no se cambia en caliente se rehace, pero rehacer no es destruir el

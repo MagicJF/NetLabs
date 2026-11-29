@@ -178,12 +178,18 @@ def patas_declaradas(node: dict) -> list[tuple]:
 
 
 def bocas_libres(node: dict) -> list[str]:
-    """Los nombres de las bocas del aparato que NO llevan cable.
+    """Los nombres de las bocas del aparato que NO llevan cable y SÍ se emulan.
 
     Son las que un aparato real tiene caídas por no tener nada enchufado; el motor las
     emula para que la vista y el plano enseñen el aparato entero. Es lo que hace visible
     que un modelo se ha elegido más grande de lo que el laboratorio necesita.
+
+    Un equipo con `bocas: cableadas` no emula ninguna: el invitado sólo tiene tarjeta
+    para sus patas con cable, así que devolver las demás haría que el plan prometiera
+    bocas que no existen y que el aviso del recorte no llegara a decirse nunca.
     """
+    if node.get("bocas", "completas") == "cableadas":
+        return []
     cableadas = {boca for boca, _ in patas_declaradas(node)}
     return [b["name"] for b in bocas_de(node) if b["ident"] not in cableadas]
 
@@ -251,11 +257,15 @@ def nombre_abreviado_de_boca(boca: str) -> str:
     el nombre completo donde no estorba: el mapa de la vista, la ficha del laboratorio y
     la propia interfaz de RouterOS.
     """
-    trozos = ("sfp-sfpplus", "sfpplus", "sfp", "qsfpplus", "qsfp")
-    for largo in trozos:
+    # El `+` sólo lo llevan las jaulas que lo son de verdad: el SFP de un `hEX S` se
+    # llama `sfp1`, y escribirlo `sfp+1` inventaría en el plano una boca que el aparato
+    # no tiene —el catálogo distingue el SFP del SFP+ precisamente para eso—.
+    abreviaturas = (("sfp-sfpplus", "sfp+"), ("sfpplus", "sfp+"),
+                    ("qsfpplus", "qsfp+"), ("sfp", "sfp"), ("qsfp", "qsfp"))
+    for largo, corto in abreviaturas:
         resto = boca[len(largo):] if boca.startswith(largo) else None
         if resto and resto.isdigit():
-            return ("qsfp+" if largo.startswith("qsfp") else "sfp+") + resto
+            return corto + resto
     return boca
 
 
@@ -2349,13 +2359,17 @@ def _gateway_for(lab: dict, network: str) -> str:
     raise LabError(f"la red {network!r} no está declarada y no tiene puerta")
 
 
-def _tarjetas_del_config(config) -> dict[int, str | None] | None:
-    """Las tarjetas que un invitado tiene ESCRITAS en su config, por índice.
+def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | None:
+    """Las tarjetas que un invitado tiene ESCRITAS en su config, por índice: (puente, MAC).
 
     Proxmox guarda cada tarjeta en una clave `netN` con pares `clave=valor`; el
-    puente es lo que dice por dónde sale. Se devuelve `None` cuando el config no se
-    leyó —un invitado sin config no se compara— y un diccionario vacío cuando se leyó
-    y no tiene ninguna tarjeta, que sí es una diferencia.
+    puente es lo que dice por dónde sale y la MAC —`virtio=` en una máquina, `hwaddr=`
+    en un contenedor— es la identidad con la que el invitado se presenta. Se devuelven
+    las DOS: la reserva DHCP se ata a la MAC, así que un cambio de derivación que sólo
+    alcanzara a la reserva dejaría al puesto sin la dirección que el router le guarda.
+    Se devuelve `None` cuando el config no se leyó —un invitado sin config no se
+    compara— y un diccionario vacío cuando se leyó y no tiene ninguna tarjeta, que sí
+    es una diferencia.
     """
     if not isinstance(config, dict):
         return None
@@ -2364,12 +2378,14 @@ def _tarjetas_del_config(config) -> dict[int, str | None] | None:
         coincidencia = re.fullmatch(r"net(\d+)", str(clave))
         if not coincidencia:
             continue
-        puente = None
+        puente = mac = None
         for parte in str(valor or "").split(","):
-            if parte.strip().startswith("bridge="):
-                puente = parte.split("=", 1)[1].strip()
-                break
-        tarjetas[int(coincidencia.group(1))] = puente
+            nombre, _, dato = parte.strip().partition("=")
+            if nombre == "bridge":
+                puente = dato
+            elif nombre in ("virtio", "hwaddr"):
+                mac = dato.upper() or None
+        tarjetas[int(coincidencia.group(1))] = (puente, mac)
     return tarjetas
 
 
@@ -2408,14 +2424,18 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
 
     # Las tarjetas tampoco se cambian en caliente sin dejar de ser las que el invitado
     # tiene: si la declaración nueva usa otra pata para la gestión o para la salida, el
-    # invitado viejo seguiría hablando por la tarjeta de antes. Se rehace SÓLO éste,
-    # que es lo que vuelve a poner cada tarjeta en su sitio sin tocar a los demás.
+    # invitado viejo seguiría hablando por la tarjeta de antes. Se compara también la
+    # MAC: es lo que ata una reserva DHCP a su puesto, y una tarjeta que conserva el
+    # puente con la MAC vieja deja la reserva apuntando a una tarjeta que ya no existe.
+    # Se rehace SÓLO éste, que es lo que vuelve a poner cada tarjeta en su sitio sin
+    # tocar a los demás.
     # Un invitado de control se ADOPTA, no se crea: rehacerlo sería tirar el invitado
     # que sostiene la gestión del sitio. Sus tarjetas se dan por buenas aunque el
     # config diga otra cosa; lo que el motor converge en él es su interior, por SSH.
     tarjetas = _tarjetas_del_config(existing.get("config_interfaces"))
     if not built.get("control") and tarjetas is not None:
-        esperadas = {int(i["index"]): i.get("bridge") for i in built.get("interfaces") or []}
+        esperadas = {int(i["index"]): (i.get("bridge"), (i.get("mac") or "").upper() or None)
+                     for i in built.get("interfaces") or []}
         if tarjetas != esperadas:
             return {"op": "guest_recreate", "vmid": built["vmid"], "name": built["name"],
                     "type": existing.get("type"), "built": built,

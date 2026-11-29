@@ -19,6 +19,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import shlex
 from urllib.parse import urlsplit
 
@@ -161,7 +162,7 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     otro nombre —o el nodo de un laboratorio sin modelo— no se toca: sin `default-name`
     que demuestre de qué tarjeta es, no se adivina.
     """
-    ops: list[dict] = []
+    pendientes: list[tuple[str, dict]] = []
     for iface in node.get("interfaces") or []:
         if iface.get("management"):
             continue
@@ -173,10 +174,47 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
         actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
         if actual is None or actual.get("name") == deseado:
             continue
+        pendientes.append((deseado, actual))
+
+    def _orden(pendiente: tuple[str, dict]) -> tuple[int, int]:
+        """De mayor a menor entre las de cobre, y las demás familias después.
+
+        `bocas: cableadas` crea una cadena de nombres que se pisan: la tarjeta de
+        fábrica `ether1` quiere llamarse `ether2` mientras otra aún se llama `ether2`.
+        Una cadena sólo se recorre empezando por el final, así que las `ether{N}` se
+        aplican de mayor a menor. Las demás familias (`sfp-sfpplus1`) no comparten
+        nombre con una de fábrica y no necesitan orden.
+        """
+        coincidencia = re.fullmatch(r"ether(\d+)", pendiente[0])
+        return (0, -int(coincidencia.group(1))) if coincidencia else (1, 0)
+
+    ops: list[dict] = []
+    for deseado, actual in sorted(pendientes, key=_orden):
         ops.append({"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
                     "body": {"name": deseado},
-                    "effect": f"la boca {fabrica} pasa a llamarse {deseado}"})
+                    "effect": f"la boca {actual.get('name')} pasa a llamarse {deseado}"})
     return ops
+
+
+def _nombres_tras_renombrar(node: dict, interfaces: list | None) -> dict[str, str]:
+    """El nombre que tendrá cada interfaz cuando haya corrido la renombrada de este plan.
+
+    La lectura del equipo es ANTERIOR a las llamadas que este mismo plan va a hacer, y un
+    puerto de puente de RouterOS cita su interfaz por NOMBRE. Comparar el puente contra
+    el nombre viejo programa un puerto que ya existe —renombrar no crea otro— y después
+    borra por `.id` el que estaba bien, cortando la conexión. La renombrada no toca el
+    `.id` de la tarjeta, así que aquí se adelanta el nombre que tendrá.
+    """
+    cambios: dict[str, str] = {}
+    for iface in node.get("interfaces") or []:
+        fabrica = iface.get("default_name")
+        deseado = iface.get("name")
+        if not fabrica or not deseado or deseado == fabrica:
+            continue
+        actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+        if actual and actual.get("name") and actual["name"] != deseado:
+            cambios[actual["name"]] = deseado
+    return cambios
 
 
 # El nombre con el que la pata de gestión se explica sola (ADR 0032): la que no tiene red
@@ -322,6 +360,12 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     # switch con `configure: {}` también tiene pata de gestión y también se renombra. No
     # toca ninguna llamada más —ninguna referencia a `ether{N}` es la de gestión—, así que
     # el orden no depende de las áreas: renombrar no mueve la dirección.
+    #
+    # Y va también ANTES de renombrar las bocas: la pata de gestión nace con el nombre de
+    # fábrica que le tocó por orden de creación, y con `bocas: cableadas` ése puede ser el
+    # nombre que un aparato le da a una boca suya (`ether2`). Renombrándola primero se
+    # libera el nombre ocupado; al revés, la renombrada de la boca choca con una tarjeta
+    # que aún se llama así y el equipo no termina de configurarse.
     ops += _pata_gestion_ops(node, current.get("interfaces") or [])
 
     # Cada boca con el nombre que su aparato le da de verdad. Va aquí, junto a la
@@ -667,7 +711,13 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
                     "effect": f"puente {nombre} (sin STP: no hay bucles que romper)"})
 
     puertos = current.get("bridge_ports") or []
-    puestas = {(p.get("bridge"), p.get("interface")) for p in puertos}
+    # El puerto cita la interfaz por el nombre que tenía cuando se leyó; la renombrada de
+    # este mismo plan la deja con el nombre del aparato sin crear otro puerto. Se compara
+    # con el nombre que tendrá: si no, el puerto sano se programa dos veces —una de alta
+    # con el nombre nuevo y otra de baja por su `.id`— y la conexión se corta.
+    renombrados = _nombres_tras_renombrar(node, current.get("interfaces") or [])
+    puestas = {(p.get("bridge"), renombrados.get(p.get("interface"), p.get("interface")))
+               for p in puertos}
     deseadas = {(nombre, iface.get("name") or f"ether{iface['index'] + 1}")
                 for iface in node["interfaces"] if iface.get("network") is not None}
     for _, interfaz in sorted(deseadas):
@@ -679,8 +729,9 @@ def _switch_ops(node: dict, current: dict) -> list[dict]:
     # Dentro del puente, lo que sobra se quita: una pata de gestión metida a mano
     # dejaría el laboratorio colgando de la red OOB.
     for puerto in puertos:
+        efectiva = renombrados.get(puerto.get("interface"), puerto.get("interface"))
         if puerto.get("bridge") == nombre and \
-                (puerto.get("bridge"), puerto.get("interface")) not in deseadas:
+                (puerto.get("bridge"), efectiva) not in deseadas:
             ops.append({"method": "DELETE",
                         "path": f"/rest/interface/bridge/port/{puerto['.id']}",
                         "effect": f"sacar {puerto.get('interface')} del puente {nombre}"})
