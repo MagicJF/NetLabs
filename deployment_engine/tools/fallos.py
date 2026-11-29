@@ -33,23 +33,29 @@ def _es_credencial(nombre: str) -> bool:
     return any(palabra in minusculas for palabra in _PALABRAS)
 
 
-def valores_sensibles(datos, _nombre: str = "") -> set[str]:
+def valores_sensibles(datos, _nombre: str = "", _corta: bool = False) -> set[str]:
     """Los valores de `secrets.yml` que nombran una credencial, en cualquier profundidad.
 
     Se recorren mapas y listas porque la identidad SNMP v3 vive en un mapa y la
     credencial del servicio, en otro. Los valores no textuales se convierten a texto
     porque es así como aparecerían dentro de un mensaje de error.
+
+    `_corta` marca que se está justo dentro de `credenciales`, donde el fichero admite la
+    forma abreviada `credenciales: {netxms: 'una-clave'}`: ahí el nombre no dice «clave»
+    —es el del servicio— y toda hoja escalar es la credencial. La marca no baja al
+    siguiente mapa para que `credenciales.netxms.usuario`, en la forma larga, siga sin
+    taparse: el usuario no es el secreto.
     """
     valores: set[str] = set()
     if isinstance(datos, dict):
         for nombre, valor in datos.items():
             ruta = f"{_nombre}.{nombre}" if _nombre else str(nombre)
-            if _es_credencial(nombre) and not isinstance(valor, (dict, list)):
+            if (_es_credencial(nombre) or _corta) and not isinstance(valor, (dict, list)):
                 texto = "" if valor is None else str(valor)
                 if texto:
                     valores.add(texto)
             else:
-                valores |= valores_sensibles(valor, ruta)
+                valores |= valores_sensibles(valor, ruta, str(nombre).lower() == "credenciales")
     elif isinstance(datos, list):
         for indice, valor in enumerate(datos):
             valores |= valores_sensibles(valor, f"{_nombre}[{indice}]")

@@ -135,6 +135,21 @@ class ElSaneadoDeUnError(unittest.TestCase):
         self.assertEqual(fallos.saneado(None, {}), "")
         self.assertEqual(fallos.saneado("algo", {"clave": ""}), "algo")
 
+    def test_la_forma_corta_de_credenciales_tambien_se_tapa(self):
+        # `credenciales: {netxms: 'una-clave'}` guarda la clave bajo el nombre del
+        # servicio, que no dice «clave»; si no se reconoce, el mensaje la deja a la vista.
+        secretos = {
+            "credenciales": {"netxms": "CLAVE-CORTA-DEL-SERVICIO",
+                             "otro": {"usuario": "admin", "clave": "CLAVE-LARGA"}},
+        }
+        s = fallos.saneado("403 con CLAVE-CORTA-DEL-SERVICIO y CLAVE-LARGA para admin",
+                           secretos)
+        self.assertNotIn("CLAVE-CORTA-DEL-SERVICIO", s)
+        self.assertNotIn("CLAVE-LARGA", s)
+        # El usuario de la forma larga no es el secreto y el diagnóstico lo necesita.
+        self.assertIn("admin", s)
+
+
 class ElResumenDeUnBucleQueFalla(unittest.TestCase):
     """El rescate nombra el elemento que falló, con su estado, no «alguno falló»."""
 
