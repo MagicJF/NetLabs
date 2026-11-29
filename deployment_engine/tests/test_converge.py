@@ -199,6 +199,29 @@ class ElInteriorLinux(unittest.TestCase):
         # El contenido viaja en base64: un `$` o un apóstrofo no rompen el comando.
         self.assertIn("base64 -d", ops[0]["cmd"][2])
 
+    def test_un_paquete_se_instala_y_se_comprueba_el_efecto(self):
+        # No basta con que `apt-get` salga 0: si el killer por memoria del invitado se llevó
+        # un **hijo** suyo (`dpkg`, un script de maintainer), el paquete queda a medias y el
+        # código de salida no lo dice (medido: un hijo muerto por señal y el padre saliendo 0
+        # dan `rc=0`). La orden comprueba el **efecto** —el mismo `install ok installed` que
+        # mira el sondeo— y un paquete que no llegó a estar falla la tarea.
+        nodo = self.nodo(packages=["netxms-agent"])
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "packages": {}})
+        self.assertEqual(len(ops), 1)
+        self.assertIn("apt-get install", ops[0]["cmd"][2])
+        self.assertIn("dpkg-query", ops[0]["cmd"][2])
+        self.assertIn("install ok installed", ops[0]["cmd"][2])
+        self.assertIn("exit 1", ops[0]["cmd"][2])
+        # Y no debilita el fallo de `apt-get`: su código de salida sigue saliendo.
+        self.assertIn("exit $?", ops[0]["cmd"][2])
+        self.assertEqual(ops[0]["effect"], "paquetes: netxms-agent")
+
+    def test_un_paquete_ya_instalado_no_se_toca(self):
+        nodo = self.nodo(packages=["netxms-agent"])
+        self.assertEqual(
+            converge.linux_ops(nodo, {"hostname": "netxms",
+                                      "packages": {"netxms-agent": True}}), [])
+
     def test_el_sondeo_pregunta_por_los_ficheros_declarados(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n"}])
         self.assertIn("/etc/x.conf", converge.linux_probe(nodo))
@@ -2846,7 +2869,7 @@ class LosGuionesQueSeLlevanElTestigo(unittest.TestCase):
             "leer un objeto": converge.netxms_objeto_cmd(self.API, 7),
             "dar de alta un equipo": converge.netxms_crear_cmd(self.API),
             "esperar al agente en un nodo final": converge.netxms_agente_cmd(
-                self.API, 7, intentos=3, espera=1
+                self.API, 7, 30, espera=1
             ),
         }
 
@@ -2919,23 +2942,23 @@ class LaVistaMiraPorDentroAlNodoFinal(unittest.TestCase):
         nodo = self.nodo()
         nodo["configure"] = {}
         self.assertEqual(
-            converge.netxms_agente_ops([nodo], self.censo(), [], "http://vista/api/v1"), [])
+            converge.netxms_agente_ops([nodo], self.censo(), [], "http://vista/api/v1", 30), [])
 
     def test_un_equipo_de_red_no_lleva_agente(self):
         # El agente es de los nodos finales Linux: en un equipo de red no hay nada que
         # activar (ADR 0019), y por eso el tipo lo deja fuera.
         self.assertEqual(
             converge.netxms_agente_ops([self.nodo(tipo="router")], self.censo(), [],
-                                       "http://vista/api/v1"), [])
+                                       "http://vista/api/v1", 30), [])
 
     def test_un_nodo_que_la_vista_ya_ve_no_pide_nada(self):
         self.assertEqual(
             converge.netxms_agente_ops([self.nodo()], self.censo(), self.ficha(agente=True),
-                                       "http://vista/api/v1"), [])
+                                       "http://vista/api/v1", 30), [])
 
     def test_un_nodo_que_la_vista_no_ve_pide_esperar_con_tope(self):
         ops = converge.netxms_agente_ops([self.nodo()], self.censo(), self.ficha(),
-                                         "http://vista/api/v1")
+                                         "http://vista/api/v1", 30)
         self.assertEqual(len(ops), 1)
         # La orden dice qué se espera y de quién, y mira la ficha del objeto correcto.
         self.assertIn("wsp1", ops[0]["effect"])
@@ -2946,27 +2969,61 @@ class LaVistaMiraPorDentroAlNodoFinal(unittest.TestCase):
 
     def test_el_sondeo_del_agente_agota_el_tope_y_lo_dice(self):
         # Agotar el tope es un fallo, no un aviso: el sondeo sale con error y con el
-        # motivo delante —el equipo y el tiempo esperado—, y quien lo ejecuta falla.
-        script = converge.netxms_agente_cmd("http://vista/api/v1", 7, intentos=3, espera=1)[2]
-        self.assertIn('while [ "$i" -lt 3 ]', script)
+        # motivo delante —el equipo, el tiempo esperado y el intervalo del que salió—, y
+        # quien lo ejecuta falla.
+        script = converge.netxms_agente_cmd("http://vista/api/v1", 7, 30, espera=1)[2]
+        # El tope no es un número fijo: es el intervalo leído más el colchón (30 + 60),
+        # repartido en vueltas de `espera`.
+        self.assertIn('while [ "$i" -lt 90 ]', script)
         self.assertIn("no ha visto el agente", script)
+        self.assertIn("en 90 s (sondea cada 30 s)", script)
         self.assertIn("exit 1", script)
         # Y no espera a ciegas: se sale en el instante en que la ficha lo dice.
         self.assertIn("exit 0", script)
+
+    def test_el_tope_se_deriva_del_intervalo_leido(self):
+        # El tope es el intervalo **más el colchón**, no el intervalo a secas ni una cifra
+        # fija: la creencia de que la vista sondeaba cada ~30 s dejaba el tope por debajo
+        # del intervalo real (una hora) y la espera fallaba siempre. Con otro intervalo, el
+        # tope cambia con él.
+        for intervalo, vueltas in ((60, 8), (600, 44), (3600, 244)):
+            with self.subTest(intervalo=intervalo):
+                script = converge.netxms_agente_cmd("http://vista/api/v1", 7, intervalo,
+                                                    espera=15)[2]
+                self.assertIn(f'while [ "$i" -lt {vueltas} ]', script)
+                self.assertIn(f"(sondea cada {intervalo} s)", script)
+
+    def test_sin_lectura_valida_el_intervalo_cae_al_defecto_del_servicio(self):
+        # Si la vista no expone la variable, se espera por el defecto del servicio (una
+        # hora, medido), no por una cifra inventada ni por los ~30 s que se creían.
+        for actuales in (None, [], [{"name": "Otra.Variable", "value": "5"}],
+                         [{"name": converge.NETXMS_SONDEO_INTERVALO, "value": "no-es-un-numero"}]):
+            with self.subTest(actuales=actuales):
+                self.assertEqual(converge.netxms_sondeo_intervalo(actuales),
+                                 converge.NETXMS_SONDEO_INTERVALO_POR_DEFECTO)
+
+    def test_el_intervalo_se_lee_de_la_configuracion_de_la_vista(self):
+        # El intervalo no se supone: se lee de la configuración del servicio, de la misma
+        # lectura que devuelve las demás variables.
+        actuales = [
+            {"name": "Syslog.EnableListener", "value": "true"},
+            {"name": converge.NETXMS_SONDEO_INTERVALO, "value": "3600"},
+        ]
+        self.assertEqual(converge.netxms_sondeo_intervalo(actuales), 3600)
 
     def test_un_nodo_que_todavia_no_esta_en_la_vista_no_pide_nada(self):
         # Su alta la hizo esta misma pasada: su ficha no existe todavía, y pedir el
         # sondeo de un objeto que no está sería errar por adelantado.
         self.assertEqual(
-            converge.netxms_agente_ops([self.nodo()], [], [], "http://vista/api/v1"), [])
+            converge.netxms_agente_ops([self.nodo()], [], [], "http://vista/api/v1", 30), [])
 
     def test_la_segunda_pasada_no_escribe(self):
         # El poll de configuración ya lo ha visto y la ficha lo dice: el motor no vuelve
         # a pedir nada. La primera pasada, con la ficha mintiendo, sí pedía esperar.
         primera = converge.netxms_agente_ops([self.nodo()], self.censo(), self.ficha(),
-                                             "http://vista/api/v1")
+                                             "http://vista/api/v1", 30)
         segunda = converge.netxms_agente_ops([self.nodo()], self.censo(), self.ficha(agente=True),
-                                             "http://vista/api/v1")
+                                             "http://vista/api/v1", 30)
         self.assertEqual(len(primera), 1)
         self.assertEqual(segunda, [])
 

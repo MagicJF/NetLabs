@@ -24,7 +24,8 @@ pero conviene no exagerar su independencia: no todos los canales son igual de aj
 confundirlos sería vender una garantía que no existe. Se separan en tres.
 
 - **Lo que la vista mide por su cuenta.** El estado, las interfaces, los contadores y si el equipo
-  contesta salen de **sus** polls —ICMP cada pocos segundos, configuración cada ~30 s, SNMP y SSH
+  contesta salen de **sus** polls —ICMP cada pocos segundos, configuración cada hora (medido:
+  `Objects.ConfigurationPollingInterval`, 3600 s; ver ADR 0028), SNMP y SSH
   contra el aparato—, no de nada que le diga el motor. Un equipo que el motor cree sano sale **en
   rojo** si no contesta.
 - **Lo que el motor dibuja.** El **mapa** —sus áreas, equipos y cables— lo coloca el motor, y sus

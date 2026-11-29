@@ -1404,10 +1404,27 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
 
     faltan = [p for p in configure.get("packages") or [] if not paquetes_ahora.get(p)]
     if faltan:
+        lista = " ".join(shlex.quote(p) for p in faltan)
+        # El código de salida de `apt-get` no basta para saber que el paquete quedó
+        # puesto: si el killer por memoria del invitado se lleva un **hijo** suyo
+        # —`dpkg`, un script de maintainer— mientras el proceso de arriba termina en 0,
+        # la tarea pasaba por buena con el paquete a medias (medido: un hijo muerto por
+        # señal y el padre saliendo 0 dan `rc=0`, y el `failed_when` del motor no lo ve).
+        # Por eso no se cree al código de salida: se comprueba el **efecto** —el mismo
+        # `install ok installed` que mira el sondeo— y un paquete que no llegó a estar se
+        # dice y falla la tarea, en vez de darla por buena.
         ops.append({
-            "cmd": _sh("export DEBIAN_FRONTEND=noninteractive; "
-                       "apt-get install -y -qq --no-install-recommends "
-                       + " ".join(faltan)),
+            "cmd": _sh(
+                "export DEBIAN_FRONTEND=noninteractive\n"
+                f"apt-get install -y -qq --no-install-recommends {lista} || exit $?\n"
+                f"for p in {lista}; do\n"
+                "  dpkg-query -W -f='${Status}' \"$p\" 2>/dev/null"
+                " | grep -q 'install ok installed' || {\n"
+                "    echo \"el paquete $p no quedó instalado\" >&2\n"
+                "    exit 1\n"
+                "  }\n"
+                "done"
+            ),
             "effect": "paquetes: " + ", ".join(faltan),
         })
 
@@ -2109,12 +2126,43 @@ def netxms_icono_de(nodo: dict) -> str:
 
 
 # El agente de la vista en un nodo final Linux (P2, ADR 0019). El paquete lo pone el
-# motor —el laboratorio sólo enciende el área—, y quien lo detecta es el poll de
-# configuración de la vista, que corre cada ~30 s. Se espera con un tope de
-# NETXMS_AGENTE_INTENTOS × NETXMS_AGENTE_ESPERA segundos; agotarlo es un fallo que se
-# dice, no un aviso que se tapa.
-NETXMS_AGENTE_INTENTOS = 20
-NETXMS_AGENTE_ESPERA = 15
+# motor —el laboratorio sólo enciende el área—, y quien lo detecta es el **poll de
+# configuración** de la vista, cuya cadencia NO se supone: se lee de la propia vista
+# (`Objects.ConfigurationPollingInterval`). Medido en la vista real: 3600 s —una hora—,
+# no los ~30 s que se creía; con el tope de 300 s que salía de esa creencia, la espera
+# agotaba siempre el tope antes de que el sondeo llegara. El tope se **deriva** del
+# intervalo leído más un colchón, y agotarlo es un fallo que se dice, no un aviso que se
+# tapa. El API de esta versión no tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}`
+# responde 404: medido en el P0, ADR 0019), así que lo único que se puede hacer es esperar
+# lo que el propio intervalo pide.
+NETXMS_SONDEO_INTERVALO = "Objects.ConfigurationPollingInterval"
+# El de fábrica del servicio, medido: una hora. Si la lectura no lo trae —una versión que
+# no lo exponga—, se espera por el defecto del servicio, que es la única cadencia que
+# consta, y no por una cifra inventada.
+NETXMS_SONDEO_INTERVALO_POR_DEFECTO = 3600
+NETXMS_AGENTE_ESPERA = 15        # cada cuánto se mira si la vista ya lo ve
+# El colchón sobre un intervalo: el sondeo tarda un poco en terminar tras su turno, y sin
+# él una espera de justo un intervalo podría rendirse en el mismo instante en que la vista
+# empieza a mirar. No inventa cadencia: sólo cubre que un sondeo ya disparado acabe.
+NETXMS_AGENTE_MARGEN = 60
+
+
+def netxms_sondeo_intervalo(actuales: list | None) -> int:
+    """Cada cuántos segundos sondea la vista la configuración de un objeto.
+
+    No se supone: se lee de la configuración del servicio (`GET /server-config`, la misma
+    lectura que hace el motor para la escucha de registros), donde vive como
+    `Objects.ConfigurationPollingInterval`. Sin lectura válida se devuelve el defecto del
+    servicio, que es la única cadencia que consta.
+    """
+    for variable in actuales or []:
+        if not isinstance(variable, dict) or variable.get("name") != NETXMS_SONDEO_INTERVALO:
+            continue
+        try:
+            return max(1, int(str(variable.get("value"))))
+        except (TypeError, ValueError):
+            break
+    return NETXMS_SONDEO_INTERVALO_POR_DEFECTO
 
 
 def _la_vista_mira_por_dentro(node: dict) -> bool:
@@ -2129,7 +2177,7 @@ def netxms_agente_nodos(nodes: list[dict]) -> list[dict]:
     return [n for n in nodes or [] if _la_vista_mira_por_dentro(n)]
 
 
-def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTOS,
+def netxms_agente_cmd(api: str, id_objeto, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list:
     """Sondear con tope hasta que la vista vea el agente del equipo; agotarlo es fallar.
 
@@ -2137,10 +2185,16 @@ def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTO
     el API de esta versión no tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}`
     responde 404: medido en el P0, ADR 0019). Así que no se pide un sondeo: se **espera**
     a que la vista lo haya hecho, mirando su ficha hasta que deje de decir que no hay
-    agente. Sale en el instante en que lo ve, y si el tope se agota sale con error —el
-    fallo se dice, no se tapa—, que es lo que hace fallar a la tarea que lo ejecuta.
+    agente. El tope sale del intervalo **leído de la vista** (`intervalo`) más un colchón:
+    suponerlo corto —se creía que sondaba cada ~30 s cuando sondea cada hora— rendía la
+    espera antes que el sondeo. Sale en el instante en que lo ve, y si el tope se agota
+    sale con error —el fallo se dice, no se tapa—, que es lo que hace fallar a la tarea
+    que lo ejecuta.
     """
     idn = int(id_objeto)
+    segundos_intervalo = max(1, int(intervalo))
+    tope = segundos_intervalo + NETXMS_AGENTE_MARGEN
+    intentos = max(1, -(-tope // max(1, int(espera))))
     # El descriptor del testigo se prepara **dentro de cada vuelta**: un heredoc se
     # consume al leerlo —en el `sh` de Debian es una tubería—, así que el que se prepara
     # una sola vez deja a las vueltas siguientes sin `Authorization` y un agente que
@@ -2149,7 +2203,7 @@ def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTO
     script = (
         "IFS= read -r t || true\n"
         "i=0\n"
-        f"while [ \"$i\" -lt {int(intentos)} ]; do\n"
+        f"while [ \"$i\" -lt {intentos} ]; do\n"
         "exec 3<<EOF\n"
         "Authorization: Bearer $t\n"
         "EOF\n"
@@ -2163,14 +2217,14 @@ def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTO
         f"  sleep {int(espera)}\n"
         "done\n"
         f"echo \"la vista no ha visto el agente del equipo {idn} en "
-        f"{int(intentos) * int(espera)} s\" >&2\n"
+        f"{tope} s (sondea cada {segundos_intervalo} s)\" >&2\n"
         "exit 1"
     )
     return _sh(script)
 
 
 def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
-                      api: str, intentos: int = NETXMS_AGENTE_INTENTOS,
+                      api: str, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list[dict]:
     """Lo que falta para que la vista mire **por dentro** a los nodos finales del laboratorio.
 
@@ -2205,7 +2259,7 @@ def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: lis
         if (ficha.get("capabilities") or {}).get("isNativeAgent"):
             continue
         ops.append({
-            "cmd": netxms_agente_cmd(api, id_objeto, intentos, espera),
+            "cmd": netxms_agente_cmd(api, id_objeto, intervalo, espera),
             "effect": (f"esperar a que la vista sondee {nombre} ({direccion}) como agente: "
                        "CPU, memoria, disco y procesos"),
         })
