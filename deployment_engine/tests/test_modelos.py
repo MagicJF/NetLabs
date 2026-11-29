@@ -214,6 +214,15 @@ class ElAparatoSeEmulaEntero(unittest.TestCase):
         self.assertEqual(len(notas), 1, plan["effects"])
         self.assertIn("5 bocas, 4 cableadas, 1 libre que se emula caída", notas[0])
 
+    def test_el_informe_dice_las_bocas_libres_en_su_numero(self):
+        # Una boca libre y dos no se dicen igual: «1 libre que se emula caída» y «2 libres
+        # que se emulan caídas». El informe lo lee una persona, y la concordancia es parte
+        # de que se entienda de un vistazo.
+        _, plan = construido(laboratorio(), "swc3")   # 5 bocas, 3 cableadas, 2 libres
+        notas = [e for e in plan["effects"] if e.startswith("el aparato de 'swc3'")]
+        self.assertEqual(len(notas), 1, plan["effects"])
+        self.assertIn("5 bocas, 3 cableadas, 2 libres que se emulan caídas", notas[0])
+
     def test_las_bocas_libres_de_un_aparato_cuelgan_de_su_propio_puente_aislado(self):
         # Dos aparatos no pueden quedar unidos por sus bocas libres: eso sería un cable
         # que nadie declaró. Cada equipo cuelga sus bocas sin cable de SU puente ciego.
