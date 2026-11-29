@@ -1056,24 +1056,30 @@ class LasSalidasDeCadaSede(unittest.TestCase):
 
         Es válido —un segundo router de la sede que comparte su salida, que es como un
         laboratorio reparte la salida entre dos routers— y el plano se caía al ir a dibujar
-        su enlace: no había caja que lo contuviera, así que no tenía posición. Se asoma al
-        techo del dibujo, que es el único borde que le queda, y su enlace sube desde ahí.
+        su enlace: no había caja que lo contuviera, así que no tenía posición. Se le da una
+        por debajo del techo del dibujo —el exterior—, entera dentro del lienzo: con el
+        tránsito declarado la raíz empieza en cero y un símbolo a caballo del techo caía en
+        la mitad de arriba, que el mapa cortaba.
         """
         lab = {
             "lab": "router_que_solo_sale",
             "address_spaces": ["10.44.0.0/16"],
             "networks": [
+                {"name": "transito", "address": "198.51.100.0/24", "title": "Transito",
+                 "shape": "cloud"},
                 {"name": "lan", "address": "10.44.1.0/24", "title": "LAN"},
                 {"name": "salida", "address": "172.30.10.0/24", "title": "Salida",
                  "exit": True},
             ],
             "nodes": [
-                {"role": "rte1", "type": "router", "networks": ["lan", "salida"]},
+                {"role": "swc3", "type": "switch", "networks": ["transito"]},
+                {"role": "rte1", "type": "router", "networks": ["transito", "lan", "salida"]},
                 {"role": "wsp1", "type": "workstation", "networks": ["lan"]},
                 {"role": "rte2", "type": "router", "networks": ["salida"]},
             ],
             "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "wsp1", "port": 1}},
+                {"a": {"node": "rte1", "port": 1}, "z": {"node": "swc3", "port": 1}},
+                {"a": {"node": "rte1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -1083,6 +1089,11 @@ class LasSalidasDeCadaSede(unittest.TestCase):
         lan = next(a for a in areas if a["titulo"] == "LAN")
         self.assertLess(xy["rte2"][1], lan["y"],
                         "el router que sólo sale no se asoma al techo del dibujo")
+        # Y entero dentro del lienzo: su caja no puede empezar por encima del cero, que es
+        # donde empieza el dibujo (y lo que el mapa dibuja sin trasladar).
+        cajas = cajas_de_los_simbolos(svg, lab)
+        self.assertGreaterEqual(cajas["rte2"][1], 0.0,
+                                "el router que sólo sale se corta por arriba")
         # Y su enlace sale de él: dos patas, una por router, cada una desde su techo.
         patas = patas_de_salida(svg)
         self.assertEqual(len(patas), 2, f"no hay una pata por router: {patas}")

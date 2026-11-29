@@ -1116,12 +1116,15 @@ def _plano_anidado(lab: dict) -> str:
             casa_de[rol].dentro[rol] = (x, y)
         for borde in asomados.values():
             _repartir_asomados(borde, casa_de)
-        # Los que sólo tienen salidas se asoman al techo del dibujo, repartidos a lo ancho:
-        # no hay caja que los contenga, y su enlace necesita un sitio del que salir. Es el
-        # borde de arriba —el exterior—, el mismo por el que se asoman los routers de borde.
+        # Los que sólo tienen salidas no viven en ningún área, y su enlace necesita un sitio
+        # del que salir: se ponen justo por debajo del techo del dibujo, repartidos a lo
+        # ancho. Dentro y no a caballo —como los routers de borde—: por arriba no hay caja
+        # que los recoja, y su mitad de arriba caía en el lienzo negativo (y sobre la nube
+        # del tránsito, si la hay), así que el mapa los cortaba por la mitad.
         for indice, rol in enumerate(huerfanos):
             hueco = raiz.ancho / (len(huerfanos) + 1)
-            raiz.dentro[rol] = (raiz.x + hueco * (indice + 1), raiz.y)
+            alto = SIMBOLO[por_nodo[rol]["type"]][1]
+            raiz.dentro[rol] = (raiz.x + hueco * (indice + 1), raiz.y + alto / 2 + 4)
 
     asentar_cruces()
 
