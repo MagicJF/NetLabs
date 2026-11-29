@@ -1472,10 +1472,10 @@ class ElAgenteDeLaVista(unittest.TestCase):
         self.assertIn(agente["repositorio"], config["repositories"])
         self.assertIs(config["services"]["netxms-agent"], True)
         fichero = next(f for f in config["files"] if f["path"] == identity.NXAGENTE_CONF)
-        # La vista y nadie más: su espacio de gestión queda en la lista de SÓLO LECTURA,
-        # no en la que además escribiría la configuración del agente.
-        self.assertIn("Servers=10.30.0.0/16", fichero["content"])
-        self.assertNotIn("MasterServers", fichero["content"])
+        # La vista y nadie más, como MAESTRA: leer la configuración del agente —lo que hace
+        # la consola web al abrir su ficha— sólo lo concede la lista maestra, y no hay un
+        # escalón de sólo lectura que la incluya (medido; ADR 0035).
+        self.assertIn("MasterServers=10.30.0.0/16", fichero["content"])
         self.assertNotIn("ControlServers", fichero["content"])
         # Escribir la configuración no es haberla releído: el fichero reinicia el servicio.
         self.assertEqual(fichero["restart"], "netxms-agent")
