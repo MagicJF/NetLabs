@@ -228,9 +228,17 @@ def _nombres_tras_renombrar(node: dict, interfaces: list | None) -> dict[str, st
     Se adelanta también la boca que vuelve a su nombre de fábrica: la lectura puede decir
     `ether2` para una tarjeta que este plan deja en `ether1`, y comparar con el nombre
     viejo programaba una dirección sobre una boca que ya no existe.
+
+    La pata de gestión no entra aquí: su nombre lo resuelve `_cambios_de_nombre`, que la
+    lleva a `mgmt`. Tratarla como una boca la devolvería a su nombre de fábrica —con
+    `bocas: cableadas` ése es el que una boca de laboratorio quiere para sí—, y su
+    dirección de gestión pasaría por una dirección sobrante de esa pata de laboratorio:
+    el plan programaría borrarla y el siguiente apply cortaría el acceso al router.
     """
     cambios: dict[str, str] = {}
     for iface in node.get("interfaces") or []:
+        if iface.get("management"):
+            continue
         fabrica = iface.get("default_name")
         deseado = iface.get("name")
         if not fabrica or not deseado:

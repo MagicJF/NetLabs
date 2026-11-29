@@ -1122,6 +1122,44 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
                           ("/rest/interface/*2", "ether2")])
         self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
 
+    def test_volver_a_la_boca_de_fabrica_no_se_lleva_la_gestion(self):
+        """La pata de gestión no vuelve a su nombre de fábrica en la lectura del plan.
+
+        Con `bocas: cableadas` la gestión nace con el nombre que una boca de laboratorio
+        quiere para sí (`ether2`). Adelantar en la lectura que `mgmt` pasa a `ether2` la
+        convertía en una pata de laboratorio con una dirección sobrante, y el plan
+        programaba borrar su dirección de gestión: el siguiente `apply` cortaba el propio
+        acceso al router. Se demuestra que sólo se renombra la boca y que no se toca
+        ninguna dirección.
+        """
+        nodo = {
+            "role": "rte1", "name": "rte1", "type": "router",
+            "mgmt_address": "10.30.0.111",
+            "networks": [{"name": "lan1", "address": "10.44.1.0/24"}],
+            "interfaces": [
+                {"index": 0, "network": "lan1", "bridge": "b_rte1p1_wsp1p1",
+                 "name": "ether2", "default_name": "ether1"},
+                {"index": 1, "network": None, "bridge": "vmbr30", "name": "ether2",
+                 "default_name": "ether2", "management": True},
+            ],
+            "configure": {"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]},
+        }
+        actual = {
+            "identity": {"name": "rte1"},
+            "interfaces": [
+                {".id": "*1", "default-name": "ether1", "name": "ether1"},
+                {".id": "*2", "default-name": "ether2", "name": "mgmt"},
+            ],
+            "addresses": [{".id": "*m", "interface": "mgmt",
+                           "address": "10.30.0.111/24"}],
+        }
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether2")])
+        self.assertEqual([o for o in ops if o["method"] == "DELETE"], [],
+                         "el plan borra la dirección de gestión")
+        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")],
+                         ["/rest/ip/address"])
+
 
 class LasRutasEstaticasDelRouter(unittest.TestCase):
     """El área `routes` de un RouterOS: lo declarado se pone y lo marcado que sobra se quita.
