@@ -22,6 +22,8 @@
     puerto: "{{ env.management.tunnel.local_ssh_port }}"
     crear: "{{ plan.steps | selectattr('op', 'equalto', 'guest_create') | map(attribute='guest.vmid') | list }}"
   tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
     - include_tasks: ../tasks/world.yml
 
     - name: netlabs · calcular la diferencia
