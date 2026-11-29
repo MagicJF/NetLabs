@@ -60,9 +60,24 @@ class Interfaces(unittest.TestCase):
             converge.management_interface(nodo)
 
     def test_el_script_pone_la_direccion_en_la_pata_de_gestion(self):
+        # La dirección va a la pata de gestión —la última, ether3— y no a una de
+        # laboratorio (ether2). Se localiza por su `default-name`, no por el nombre
+        # actual, para que valga también tras la renombrada (ADR 0032).
         script = converge.bootstrap_script(router(), entorno(), "clave")
-        self.assertIn("interface=ether3", script)
-        self.assertNotIn("interface=ether2", script)
+        self.assertIn("interface=$pata", script)
+        self.assertIn('default-name="ether3"', script)
+        self.assertNotIn('default-name="ether2"', script)
+
+    def test_el_arranque_recupera_la_direccion_de_una_tarjeta_ya_mgmt(self):
+        # Recuperación: un router que pierde su dirección de gestión con la tarjeta ya
+        # renombrada a `mgmt` la recupera en el siguiente arranque. El script no clava
+        # `ether3` —que ya dejó de ser su nombre—: resuelve la tarjeta por su
+        # `default-name`, la marca que sobrevive a la renombrada (ADR 0032), así que la
+        # encuentra igual con el nombre que tenga.
+        script = converge.bootstrap_script(router(), entorno(), "clave")
+        self.assertNotIn("interface=ether3", script)
+        self.assertIn('default-name="ether3"', script)
+        self.assertIn("interface=$pata", script)
 
     def test_una_red_de_laboratorio_se_nombra_desde_uno(self):
         # `net0` de la API es `ether1` del router. Contar desde cero daría ether0,
@@ -117,9 +132,11 @@ class LaPataDeGestionSeRenombra(unittest.TestCase):
         self.assertEqual(ops[0]["body"]["name"], "mgmt")
 
     def test_una_lectura_sin_default_name_no_adivina(self):
-        # Sin la marca que sobrevive a la renombrada no se renombra nada a ciegas.
+        # Sin la marca que sobrevive a la renombrada no se renombra nada a ciegas. La
+        # interfaz que hoy se llama como la de fábrica (`ether3`) NO basta: el nombre
+        # pudo cambiar, así que sin `default-name` no hay llamada.
         actual = {"identity": {"name": "rte1"}, "addresses": [],
-                  "interfaces": [{".id": "*2", "name": "ether1"}]}
+                  "interfaces": [{".id": "*4", "name": "ether3"}]}
         self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
 
 

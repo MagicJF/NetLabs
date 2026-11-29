@@ -146,12 +146,12 @@ def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:
     fabrica = management_interface_name(node)
     if fabrica is None:
         return []
+    # Sólo `default-name` identifica la tarjeta: es la marca de fábrica que sobrevive a
+    # la renombrada (ADR 0032). Caer al nombre actual renombraría cualquier interfaz que
+    # hoy se llame `ether{N}` —una pata de laboratorio, o una tarjeta que alguien
+    # renombró a mano— sin demostrar que sea la de gestión: el nombre pudo cambiar, la
+    # marca no. Una lectura sin `default-name` no se adivina y no escribe nada.
     actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
-    if actual is None:
-        # Respaldo por si alguna versión no devolviera `default-name`: el nombre de
-        # fábrica es el que el motor le puso al nacer, y una pata ya renombrada a `mgmt`
-        # no vuelve a coincidir con él, así que sigue siendo idempotente.
-        actual = next((i for i in interfaces or [] if i.get("name") == fabrica), None)
     if actual is None or actual.get("name") == NOMBRE_GESTION:
         return []
     return [{"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
@@ -170,6 +170,11 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
     —si no, más tarde pediría una concesión en una red donde él es el servidor— y
     pone la dirección derivada en la pata de gestión, que es la ÚLTIMA: las de
     laboratorio se configuran después por REST, que es el camino normal.
+
+    El mismo script vuelve a ejecutarse sobre un router que perdió su dirección
+    (`apply.yml` lo rehace cuando el agente no la ve), así que localiza la pata de
+    gestión por su `default-name` —la marca de fábrica que sobrevive a la renombrada
+    a `mgmt` (ADR 0032)— y no por `ether{N}`, que puede haber dejado de ser su nombre.
     """
     if not TYPES[node["type"]]["network_device"]:
         raise LabError(f"el nodo {node['role']!r} no es un equipo de red y no se arranca por el agente")
@@ -182,7 +187,14 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
         "/ip service enable www",
         "/ip dhcp-client remove [find where interface=ether1]",
         f'/ip address remove [find where address="{mgmt}/16"]',
-        f"/ip address add address={mgmt}/16 interface={management_interface(node)}",
+        # La pata de gestión puede llevar ya su nombre nuevo (`mgmt`, tras una renombrada
+        # previa) o conservar el de fábrica: se resuelve por su `default-name`, que el
+        # equipo mantiene tras la renombrada (ADR 0032), y no por `ether{N}`, que ya no
+        # es su nombre. Sin esto, un router que perdió su dirección no la recuperaría
+        # —el arranque escribiría en una `ether{N}` que no existe y el equipo se quedaría
+        # sin red—; con esto, la encuentra con el nombre que tenga.
+        f':local pata [/interface get [find where default-name="{management_interface(node)}"] name]',
+        f"/ip address add address={mgmt}/16 interface=$pata",
         ':if ([:len [/user find where name="%s"]] = 0) do={/user add name="%s" group=full}'
         % (username, username),
         # El agente ejecuta con una política sin `sensitive`: `/user set` falla con
