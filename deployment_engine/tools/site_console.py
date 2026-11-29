@@ -26,6 +26,11 @@ def script(env: dict, secrets: dict, clave_privada: str) -> str:
     tunel = env["management"]["tunnel"]
     ssh_port = tunel["local_ssh_port"]
     web_port = tunel["local_web_port"]
+    # La consola web (el WAR) la sirve el conector HTTP de Tomcat, en el 8080 del
+    # invitado: en su 443 NO escucha nadie. Publicar el 443 dejaba el reenvío del
+    # nodo apuntando a un puerto muerto —el puerto escuchaba pero cada visita moría
+    # con «connection reset by peer»—. El destino es el puerto REAL de la consola;
+    # `web_port` sigue siendo el puerto que se publica en el nodo de control.
     destino = f"{secrets['pve_tunnel_usuario']}@{secrets['pve_tunnel_salida_host']}"
     return f"""mkdir -p /root/.ssh /etc/netlabs
 cat > /root/.ssh/netlabs_tunnel <<'NETLABSKEY'
@@ -44,7 +49,7 @@ exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \\
   -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
   -o TCPKeepAlive=yes \\
-  -R {ssh_port}:localhost:22 -R {web_port}:localhost:443 \\
+  -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
   -p {secrets['pve_tunnel_salida_puerto']} {destino}
 NETLABSSH
 chmod 755 /etc/netlabs/tunnel.sh
