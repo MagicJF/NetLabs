@@ -220,7 +220,7 @@ class ElInteriorLinux(unittest.TestCase):
         nodo = self.nodo(packages=["netxms-agent"])
         self.assertEqual(
             converge.linux_ops(nodo, {"hostname": "netxms",
-                                      "packages": {"netxms-agent": True}}), [])
+                                      "packages": {"netxms-agent": "7.0.5-1+trixie"}}), [])
 
     def test_un_paquete_con_version_fijada_se_comprueba_por_su_nombre(self):
         # El laboratorio puede fijar la versión (`curl=8.14.1-2`): es lo que entiende
@@ -239,12 +239,23 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertEqual(ops[0]["effect"], "paquetes: curl=8.14.1-2")
 
     def test_un_paquete_con_version_fijada_instalado_no_se_toca(self):
-        # Si el paquete ya está, la clave es la petición entera y el sondeo la lee igual:
-        # el segundo `apply` no vuelve a instalar.
+        # Si el paquete ya está **con la versión pedida**, el segundo `apply` no reinstala:
+        # la clave es la petición entera y el sondeo la lee igual.
         nodo = self.nodo(packages=["curl=8.14.1-2"])
         self.assertEqual(
             converge.linux_ops(nodo, {"hostname": "netxms",
-                                      "packages": {"curl=8.14.1-2": True}}), [])
+                                      "packages": {"curl=8.14.1-2": "8.14.1-2"}}), [])
+
+    def test_un_paquete_con_otra_version_instalada_se_reinstala(self):
+        # El sondeo guarda la versión **instalada**: si no coincide con la que fija la
+        # declaración, la petición no está satisfecha y se reinstala. Mirar sólo la
+        # presencia daba el `apply` por bueno dejando una versión distinta de la declarada.
+        nodo = self.nodo(packages=["curl=8.14.1-2"])
+        ops = converge.linux_ops(nodo, {"hostname": "netxms",
+                                        "packages": {"curl=8.14.1-2": "8.0.0-1"}})
+        self.assertEqual(len(ops), 1)
+        self.assertIn("apt-get install", ops[0]["cmd"][2])
+        self.assertIn("curl=8.14.1-2", ops[0]["cmd"][2])
 
     def test_el_sondeo_pregunta_por_el_nombre_del_paquete_declarado(self):
         # El sondeo guarda la petición entera como clave —para que un cambio de versión
@@ -253,7 +264,11 @@ class ElInteriorLinux(unittest.TestCase):
         sondeo = converge.linux_probe(nodo)
         self.assertIn("for p in curl=8.14.1-2; do", sondeo)
         self.assertIn('dpkg-query -W -f=\'${Status}\' "${p%%=*}"', sondeo)
-        self.assertIn('echo "PKG:$p:1"', sondeo)
+        # Y guarda la versión **instalada** como valor, no un simple sí/no: la declaración
+        # sólo está satisfecha si coincide con la que hay dentro. El campo va tras un
+        # tabulador, que la petición no lleva ni siquiera con época (`curl=1:8.14.1-2`).
+        self.assertIn("printf 'PKG:%s\\t%s\\n' \"$p\"", sondeo)
+        self.assertIn("dpkg-query -W -f='${Version}'", sondeo)
 
     def test_el_sondeo_pregunta_por_los_ficheros_declarados(self):
         nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "a=1\n"}])
@@ -3014,9 +3029,14 @@ class LaVistaMiraPorDentroAlNodoFinal(unittest.TestCase):
         self.assertIn("exit 1", script)
         # Y no espera a ciegas: se sale en el instante en que la ficha lo dice.
         self.assertIn("exit 0", script)
-        # Cada consulta y cada pausa quedan recortadas a lo que reste del tope: una API
-        # que acepta la conexión y no responde no alarga la espera más allá de él.
-        self.assertIn('--max-time "$resto"', script)
+        # Cada consulta se limita al **menor** entre su propio tope y lo que reste: con
+        # sólo el resto, una petición aceptada que no responde se llevaría la espera entera
+        # y el bucle ya no volvería a consultar. La pausa se recorta a lo que reste.
+        tope_consulta = converge.NETXMS_CONSULTA_TOPE
+        self.assertIn(f"consulta=$(( resto < {tope_consulta} ? resto : {tope_consulta} ))",
+                      script)
+        self.assertIn('--max-time "$consulta"', script)
+        self.assertNotIn('--max-time "$resto"', script)
         self.assertIn('sleep "$pausa"', script)
 
     def test_el_tope_se_deriva_del_intervalo_leido(self):
