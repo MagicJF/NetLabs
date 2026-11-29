@@ -339,11 +339,18 @@ nodes:
   # --- los puestos: piden dirección al router de su departamento --------------------
   # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
   # dirección, así que se les puede ver en el mapa sin adivinar dónde han caído.
+  #
+  # Llevan la misma memoria que un servidor —256 MB— aunque no la parezcan necesitar: el
+  # agente de la vista no está en el repositorio de fábrica, y el `apt-get install` que lo
+  # trae más su `dpkg` no caben en 128 MB —medido: el proceso moría «Killed» por el killer
+  # de memoria del invitado y el paquete quedaba a medio instalar—. Los servidores, que
+  # llevan el mismo agente, ya iban con 256 y nunca fallaron: la cifra es la que este mismo
+  # laboratorio ya tiene probada, no una nueva que haya que adivinar.
   - role: wsp1
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.50.55.50
@@ -356,7 +363,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.50.55.51
@@ -369,7 +376,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.50.66.50
@@ -382,7 +389,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.50.66.51
@@ -395,7 +402,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.60.55.50
@@ -408,7 +415,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.60.55.51
@@ -421,7 +428,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.60.66.50
@@ -434,7 +441,7 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 128, disk: 2}
+    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.60.66.51

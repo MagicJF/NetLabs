@@ -195,10 +195,12 @@ class FilterModule:
             "netlabs_netxms_fichas_cuerpo": lambda ids=None, api=None: converge.netxms_fichas_cuerpo(ids),
             "netlabs_netxms_ids": lambda nodes, encontrados: converge.netxms_ids(nodes, encontrados),
             # El agente de los nodos finales: el motor lo instala y espera con tope a que
-            # la vista lo vea (ADR 0019, P2).
-            "netlabs_netxms_agente_ops": lambda nodes, encontrados, detalles, api:
-                converge.netxms_agente_ops(nodes, encontrados, detalles, api),
+            # la vista lo vea (ADR 0019, P2). El tope sale del intervalo de sondeo **leído
+            # de la vista**, no de una cifra supuesta.
+            "netlabs_netxms_agente_ops": lambda nodes, encontrados, detalles, api, intervalo:
+                converge.netxms_agente_ops(nodes, encontrados, detalles, api, intervalo),
             "netlabs_netxms_agente_nodos": lambda nodes: converge.netxms_agente_nodos(nodes),
+            "netlabs_netxms_sondeo_intervalo": lambda actuales: converge.netxms_sondeo_intervalo(actuales),
             "netlabs_netxms_ops": lambda nodes, encontrados, detalles, api, secrets=None,
                 vivas=None, propias=None, observabilidad=None: converge.netxms_ops(
                     nodes, encontrados, detalles, api, secrets, vivas=vivas, propias=propias,

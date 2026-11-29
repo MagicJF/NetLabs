@@ -1000,7 +1000,9 @@ máquina (ADR 0027).
 - **No se fuerza el sondeo: se espera con tope, y agotarlo es un fallo.** El API de esta versión no
   tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}` responde 404: medido, ADR 0019), así que el
   motor no pide una pasada: mira la ficha del nodo hasta que el **poll de configuración** de la
-  vista —cada ~30 s— diga que hay agente (`capabilities.isNativeAgent`). Se sale en el instante en que
+  vista —cuya cadencia **se lee** de la propia vista, `Objects.ConfigurationPollingInterval`; medido,
+  una hora, ADR 0028— diga que hay agente (`capabilities.isNativeAgent`). El tope de la espera sale de
+  ese intervalo leído más un colchón, no de una cifra supuesta. Se sale en el instante en que
   lo dice y, si el tope se agota, la tarea **falla y lo dice** con el equipo y el tiempo esperado
   delante: no se tapa con `failed_when: false`. Un laboratorio que no se puede mirar por dentro no
   está desplegado.

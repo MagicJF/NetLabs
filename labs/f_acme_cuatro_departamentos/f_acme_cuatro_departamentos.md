@@ -147,14 +147,14 @@ Address spaces: `10.50.0.0/16`, `10.60.0.0/16`, `198.51.100.0/24`
 | `svs2` | server | 4 | `ny_ingenieria` | `10.50.66.10/24` | cores=1, disk=4, memory=256 |
 | `svs3` | server | 4 | `tk_ventas` | `10.60.55.10/24` | cores=1, disk=4, memory=256 |
 | `svs4` | server | 4 | `tk_ingenieria` | `10.60.66.10/24` | cores=1, disk=4, memory=256 |
-| `wsp1` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp2` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp3` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp4` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp5` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp6` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp7` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=128 |
-| `wsp8` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=128 |
+| `wsp1` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp2` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp3` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp4` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp5` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp6` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp7` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `wsp8` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
 
 ### Cables
 

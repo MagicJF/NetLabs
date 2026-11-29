@@ -54,7 +54,8 @@ ahí se ve cuál es la mínima:
 versión **no tiene sondeo forzado** (`POST /objects/{id}/poll/{tipo}` responde 404, medido en el P0:
 ADR 0019), así que no se puede pedir «sondea ahora». Lo que queda es que la ficha del equipo diga, en
 `capabilities.isNativeAgent`, si la vista le ha visto el agente; y eso lo enciende el poll de
-configuración, que corre por temporizador (cada ~30 s, ADR 0020).
+configuración, que corre por temporizador (medido, cada hora: `Objects.ConfigurationPollingInterval`,
+3600 s; ADR 0028).
 
 ## La decisión
 
@@ -89,10 +90,11 @@ del paquete, que deja `MasterServers=127.0.0.0/8`—.
 **4. No se fuerza el sondeo: se espera con tope, y agotarlo es un fallo.** Con el agente puesto, la
 comprobación es la ficha del equipo: el motor la mira hasta que el poll de configuración diga
 `capabilities.isNativeAgent: true`. Se sale en el instante en que lo dice —sin esperas a ciegas— y,
-si el tope (20 intentos × 15 s) se agota, **la tarea falla y lo dice** con el equipo y el tiempo
-esperado delante. No se tapa con `failed_when: false`: un laboratorio desplegado que no se puede
-mirar por dentro no está desplegado. Un nodo cuya ficha ya lo dice no produce ninguna llamada, así
-que la convergencia sigue siendo idempotente.
+si el tope se agota, **la tarea falla y lo dice** con el equipo y el tiempo esperado delante. El tope
+no es una cifra fija: se **deriva del intervalo de sondeo leído de la vista** (ADR 0028). No se tapa
+con `failed_when: false`: un laboratorio desplegado que no se puede mirar por dentro no está
+desplegado. Un nodo cuya ficha ya lo dice no produce ninguna llamada, así que la convergencia sigue
+siendo idempotente.
 
 **5. Los equipos de red se quedan como están.** En RouterOS no hay agente que poner: su observación
 sigue siendo SNMP (P0) e ICMP. Esto no cambia una línea de lo que ya había para ellos.

@@ -1037,13 +1037,25 @@ def _user_ops(declarados: list, actuales: list, routeros_clave: str) -> list[dic
 # Fuera de las rutas que el laboratorio declara, para no pisar lo suyo.
 MARCA_DIR = "/var/lib/netlabs"
 
+# Un paquete declarado puede fijar su versión (`curl=8.14.1-2`): la petición entera es lo
+# que entiende `apt-get`, pero `dpkg-query` sólo conoce **nombres**, y preguntarle por la
+# petición literal —`curl=8.14.1-2`— diría siempre que no está y el paquete se
+# reinstalaría en cada pasada. El sondeo pregunta por el nombre (`${p%%=*}`) y guarda la
+# petición entera como clave, que es lo que cambia al cambiar la versión fijada.
+#
+# El valor es la versión **instalada**, no un simple sí/no: una declaración que fija la
+# versión sólo está satisfecha si coincide con la que hay dentro. Sin la versión, un
+# `curl` viejo daba la petición por buena y el `apply` terminaba dejando una versión
+# distinta de la declarada. El campo va separado por un tabulador porque la petición
+# puede llevar época (`curl=1:8.14.1-2`), que trae `:` y rompería el separador de los
+# demás hechos; ni un nombre ni una versión llevan tabulador.
 LINUX_STATE_SCRIPT = """\
 echo "HOST:$(hostname)"
 for p in {packages}; do
-  if dpkg-query -W -f='${{Status}}' "$p" 2>/dev/null | grep -q 'install ok installed'; then
-    echo "PKG:$p:1"
+  if dpkg-query -W -f='${{Status}}' "${{p%%=*}}" 2>/dev/null | grep -q 'install ok installed'; then
+    printf 'PKG:%s\\t%s\\n' "$p" "$(dpkg-query -W -f='${{Version}}' "${{p%%=*}}" 2>/dev/null)"
   else
-    echo "PKG:$p:0"
+    printf 'PKG:%s\\t\\n' "$p"
   fi
 done
 for s in {services}; do
@@ -1153,8 +1165,12 @@ def linux_state(text: str) -> dict:
         if linea.startswith("HOST:"):
             state["hostname"] = linea[5:].strip()
         elif linea.startswith("PKG:"):
-            _, nombre, valor = linea.split(":", 2)
-            state["packages"][nombre] = valor.strip() == "1"
+            # El campo va separado por tabulador: la petición puede fijar una versión con
+            # época (`curl=1:8.14.1-2`), que lleva `:`, y el separador de los demás hechos
+            # partiría la clave. El valor es la versión **instalada**, o vacío si no lo está.
+            resto = linea[4:]
+            nombre, _, version = resto.partition("\t")
+            state["packages"][nombre] = version.strip()
         elif linea.startswith("SVC_ENABLED:"):
             _, nombre, valor = linea.split(":", 2)
             state["enabled"][nombre] = valor.strip()
@@ -1370,6 +1386,23 @@ def _credencial(credenciales: dict, nombre: str) -> str:
     return valor
 
 
+def _paquete_presente(peticion: str, paquetes: dict) -> bool:
+    """Si un paquete declarado ya está en el interior, con la versión pedida si la fija.
+
+    Una petición puede fijar la versión (`curl=8.14.1-2`): la petición entera es lo que
+    entiende `apt-get`, y el sondeo guarda como valor la versión **instalada**. Mirar sólo
+    la presencia daba por buena una versión distinta de la declarada. La comparación es
+    literal —la misma cadena que acepta el `=` de `apt`— porque `dpkg-query` devuelve la
+    versión con su época, que es justo la que hay que igualar.
+    """
+    instalada = (paquetes or {}).get(peticion)
+    if not instalada:
+        return False
+    if "=" not in peticion:
+        return True
+    return instalada == peticion.split("=", 1)[1]
+
+
 def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> list[dict]:
     """La diferencia entre lo declarado y lo que hay dentro de un Linux.
 
@@ -1402,12 +1435,33 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
             "effect": f"repositorio {repo['name']} -> {repo['url']} {repo['suite']}",
         })
 
-    faltan = [p for p in configure.get("packages") or [] if not paquetes_ahora.get(p)]
+    faltan = [p for p in configure.get("packages") or []
+              if not _paquete_presente(p, paquetes_ahora)]
     if faltan:
+        lista = " ".join(shlex.quote(p) for p in faltan)
+        # El código de salida de `apt-get` no basta para saber que el paquete quedó
+        # puesto: si el killer por memoria del invitado se lleva un **hijo** suyo
+        # —`dpkg`, un script de maintainer— mientras el proceso de arriba termina en 0,
+        # la tarea pasaba por buena con el paquete a medias (medido: un hijo muerto por
+        # señal y el padre saliendo 0 dan `rc=0`, y el `failed_when` del motor no lo ve).
+        # Por eso no se cree al código de salida: se comprueba el **efecto** —el mismo
+        # `install ok installed` que mira el sondeo— y un paquete que no llegó a estar se
+        # dice y falla la tarea, en vez de darla por buena.
         ops.append({
-            "cmd": _sh("export DEBIAN_FRONTEND=noninteractive; "
-                       "apt-get install -y -qq --no-install-recommends "
-                       + " ".join(faltan)),
+            "cmd": _sh(
+                "export DEBIAN_FRONTEND=noninteractive\n"
+                f"apt-get install -y -qq --no-install-recommends {lista} || exit $?\n"
+                f"for p in {lista}; do\n"
+                # La petición puede traer la versión fijada (`curl=8.14.1-2`); `dpkg-query`
+                # sólo conoce el nombre, así que se le pregunta por `nombre`, no por la
+                # petición entera, que diría siempre que no está y fallaría la tarea.
+                "  dpkg-query -W -f='${Status}' \"${p%%=*}\" 2>/dev/null"
+                " | grep -q 'install ok installed' || {\n"
+                "    echo \"el paquete $p no quedó instalado\" >&2\n"
+                "    exit 1\n"
+                "  }\n"
+                "done"
+            ),
             "effect": "paquetes: " + ", ".join(faltan),
         })
 
@@ -1659,8 +1713,12 @@ def cruce_cmd(ruta: dict, intentos: int = 15, espera: int = 2) -> list:
 NETXMS_PUERTO_SSH = 22
 # El tope de tiempo de cada llamada al API: sin él, un servicio que escucha pero no
 # contesta deja el `curl` colgado y el `apply` con él. Un fallo se dice en vez de
-# esperar a ciegas.
-NETXMS_TOPE = "--connect-timeout 10 --max-time 60"
+# esperar a ciegas. El tope de consulta se nombra aparte porque la espera del agente lo
+# usa también como **techo por vuelta**: una consulta que no responde no puede comerse la
+# espera entera, o el bucle no volvería a mirar aunque el agente hubiera aparecido.
+NETXMS_CONECTA_TOPE = 10
+NETXMS_CONSULTA_TOPE = 60
+NETXMS_TOPE = f"--connect-timeout {NETXMS_CONECTA_TOPE} --max-time {NETXMS_CONSULTA_TOPE}"
 # Las rutas del API que el motor usa, en un solo sitio: son la parte del motor que
 # sabe cómo se llama esto por dentro. Cambiar de versión del servicio se toca aquí.
 NETXMS_RUTA_LOGIN = "/login"
@@ -2109,12 +2167,43 @@ def netxms_icono_de(nodo: dict) -> str:
 
 
 # El agente de la vista en un nodo final Linux (P2, ADR 0019). El paquete lo pone el
-# motor —el laboratorio sólo enciende el área—, y quien lo detecta es el poll de
-# configuración de la vista, que corre cada ~30 s. Se espera con un tope de
-# NETXMS_AGENTE_INTENTOS × NETXMS_AGENTE_ESPERA segundos; agotarlo es un fallo que se
-# dice, no un aviso que se tapa.
-NETXMS_AGENTE_INTENTOS = 20
-NETXMS_AGENTE_ESPERA = 15
+# motor —el laboratorio sólo enciende el área—, y quien lo detecta es el **poll de
+# configuración** de la vista, cuya cadencia NO se supone: se lee de la propia vista
+# (`Objects.ConfigurationPollingInterval`). Medido en la vista real: 3600 s —una hora—,
+# no los ~30 s que se creía; con el tope de 300 s que salía de esa creencia, la espera
+# agotaba siempre el tope antes de que el sondeo llegara. El tope se **deriva** del
+# intervalo leído más un colchón, y agotarlo es un fallo que se dice, no un aviso que se
+# tapa. El API de esta versión no tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}`
+# responde 404: medido en el P0, ADR 0019), así que lo único que se puede hacer es esperar
+# lo que el propio intervalo pide.
+NETXMS_SONDEO_INTERVALO = "Objects.ConfigurationPollingInterval"
+# El de fábrica del servicio, medido: una hora. Si la lectura no lo trae —una versión que
+# no lo exponga—, se espera por el defecto del servicio, que es la única cadencia que
+# consta, y no por una cifra inventada.
+NETXMS_SONDEO_INTERVALO_POR_DEFECTO = 3600
+NETXMS_AGENTE_ESPERA = 15        # cada cuánto se mira si la vista ya lo ve
+# El colchón sobre un intervalo: el sondeo tarda un poco en terminar tras su turno, y sin
+# él una espera de justo un intervalo podría rendirse en el mismo instante en que la vista
+# empieza a mirar. No inventa cadencia: sólo cubre que un sondeo ya disparado acabe.
+NETXMS_AGENTE_MARGEN = 60
+
+
+def netxms_sondeo_intervalo(actuales: list | None) -> int:
+    """Cada cuántos segundos sondea la vista la configuración de un objeto.
+
+    No se supone: se lee de la configuración del servicio (`GET /server-config`, la misma
+    lectura que hace el motor para la escucha de registros), donde vive como
+    `Objects.ConfigurationPollingInterval`. Sin lectura válida se devuelve el defecto del
+    servicio, que es la única cadencia que consta.
+    """
+    for variable in actuales or []:
+        if not isinstance(variable, dict) or variable.get("name") != NETXMS_SONDEO_INTERVALO:
+            continue
+        try:
+            return max(1, int(str(variable.get("value"))))
+        except (TypeError, ValueError):
+            break
+    return NETXMS_SONDEO_INTERVALO_POR_DEFECTO
 
 
 def _la_vista_mira_por_dentro(node: dict) -> bool:
@@ -2129,7 +2218,7 @@ def netxms_agente_nodos(nodes: list[dict]) -> list[dict]:
     return [n for n in nodes or [] if _la_vista_mira_por_dentro(n)]
 
 
-def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTOS,
+def netxms_agente_cmd(api: str, id_objeto, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list:
     """Sondear con tope hasta que la vista vea el agente del equipo; agotarlo es fallar.
 
@@ -2137,40 +2226,64 @@ def netxms_agente_cmd(api: str, id_objeto, intentos: int = NETXMS_AGENTE_INTENTO
     el API de esta versión no tiene sondeo forzado (`POST /objects/{id}/poll/{tipo}`
     responde 404: medido en el P0, ADR 0019). Así que no se pide un sondeo: se **espera**
     a que la vista lo haya hecho, mirando su ficha hasta que deje de decir que no hay
-    agente. Sale en el instante en que lo ve, y si el tope se agota sale con error —el
+    agente. El tope sale del intervalo **leído de la vista** (`intervalo`) más un colchón:
+    suponerlo corto —se creía que sondaba cada ~30 s cuando sondea cada hora— rendía la
+    espera antes que el sondeo. El tope es una **hora límite**: se fija el instante de fin
+    y la pausa se recorta a lo que de él quede, y cada consulta al **menor** entre su propio
+    tope y lo que reste —una petición aceptada que no responde no se lleva la espera entera,
+    porque entonces el bucle no volvería a mirar—, de modo que el tiempo total no supere el
+    anunciado. Sale en el instante en que lo ve, y si el tope se agota sale con error —el
     fallo se dice, no se tapa—, que es lo que hace fallar a la tarea que lo ejecuta.
     """
     idn = int(id_objeto)
+    segundos_intervalo = max(1, int(intervalo))
+    tope = segundos_intervalo + NETXMS_AGENTE_MARGEN
+    pausa = max(1, int(espera))
     # El descriptor del testigo se prepara **dentro de cada vuelta**: un heredoc se
     # consume al leerlo —en el `sh` de Debian es una tubería—, así que el que se prepara
     # una sola vez deja a las vueltas siguientes sin `Authorization` y un agente que
     # aparezca después de la primera consulta no se puede comprobar. El testigo se lee
     # una vez de la entrada y viaja por el descriptor, nunca en la línea de órdenes.
+    #
+    # El tope se cuenta con reloj (`date +%s`), no por número de vueltas: contar vueltas
+    # limita las pausas, no el tiempo total, y una API que acepta la conexión pero no
+    # responde se lleva su `--max-time` en cada consulta —las 244 vueltas del intervalo de
+    # una hora enhebrarían unas cinco horas aunque se anunciaran 3660 s—. Se fija el instante
+    # de fin; la pausa se recorta a lo que quede y cada consulta al **menor** entre su propio
+    # tope y lo que reste: con sólo el resto, una petición que no responde ocupa toda la
+    # espera y el bucle ya no vuelve a consultar aunque el agente hubiera aparecido.
     script = (
         "IFS= read -r t || true\n"
-        "i=0\n"
-        f"while [ \"$i\" -lt {int(intentos)} ]; do\n"
+        f"fin=$(( $(date +%s) + {tope} ))\n"
+        "while [ \"$(date +%s)\" -lt \"$fin\" ]; do\n"
+        "resto=$(( fin - $(date +%s) ))\n"
+        "  [ \"$resto\" -lt 1 ] && resto=1\n"
+        f"consulta=$(( resto < {NETXMS_CONSULTA_TOPE} ? resto : {NETXMS_CONSULTA_TOPE} ))\n"
         "exec 3<<EOF\n"
         "Authorization: Bearer $t\n"
         "EOF\n"
-        f"  if curl -sS {NETXMS_TOPE} --fail-with-body -X GET -H @/dev/fd/3 "
+        f"  if curl -sS --connect-timeout {NETXMS_CONECTA_TOPE} --max-time \"$consulta\" "
+        f"--fail-with-body -X GET -H @/dev/fd/3 "
         f"{api}/objects/{idn} | grep -q '\"isNativeAgent\": *true'; then\n"
         "    echo \"la vista sondea el equipo "
         f"{idn} como agente: CPU, memoria, disco y procesos\"\n"
         "    exit 0\n"
         "  fi\n"
-        "  i=$((i+1))\n"
-        f"  sleep {int(espera)}\n"
+        "resto=$(( fin - $(date +%s) ))\n"
+        f"pausa={pausa}\n"
+        "  [ \"$pausa\" -gt \"$resto\" ] && pausa=$resto\n"
+        "  [ \"$pausa\" -lt 1 ] && pausa=1\n"
+        "  sleep \"$pausa\"\n"
         "done\n"
         f"echo \"la vista no ha visto el agente del equipo {idn} en "
-        f"{int(intentos) * int(espera)} s\" >&2\n"
+        f"{tope} s (sondea cada {segundos_intervalo} s)\" >&2\n"
         "exit 1"
     )
     return _sh(script)
 
 
 def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
-                      api: str, intentos: int = NETXMS_AGENTE_INTENTOS,
+                      api: str, intervalo: int,
                       espera: int = NETXMS_AGENTE_ESPERA) -> list[dict]:
     """Lo que falta para que la vista mire **por dentro** a los nodos finales del laboratorio.
 
@@ -2205,7 +2318,7 @@ def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: lis
         if (ficha.get("capabilities") or {}).get("isNativeAgent"):
             continue
         ops.append({
-            "cmd": netxms_agente_cmd(api, id_objeto, intentos, espera),
+            "cmd": netxms_agente_cmd(api, id_objeto, intervalo, espera),
             "effect": (f"esperar a que la vista sondee {nombre} ({direccion}) como agente: "
                        "CPU, memoria, disco y procesos"),
         })

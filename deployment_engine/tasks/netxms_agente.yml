@@ -7,9 +7,12 @@
 #              siempre (interior_ssh.yml: SSH a su dirección, sin salto).
 #              No se fuerza ningún sondeo: el API de esta versión no lo tiene
 #              (`POST /objects/{id}/poll/{tipo}` responde 404, medido en el P0; ADR 0019).
-#              Se **espera con tope** a que el poll de configuración de la vista —cada
-#              ~30 s— vea el agente, y agotar el tope es un fallo que se dice, no un
-#              aviso que se tapa: la tarea sale con error y el `apply` con ella.
+#              Se **espera con tope** a que el poll de configuración de la vista vea el
+#              agente; el tope **no se supone**, se deriva del intervalo real de sondeo de
+#              la vista —leído de su configuración, `Objects.ConfigurationPollingInterval`:
+#              medido, una hora, no los ~30 s que se creía—. Agotar el tope es un fallo que
+#              se dice, no un aviso que se tapa: la tarea sale con error y el `apply` con
+#              ella.
 #              Un nodo cuya ficha ya dice que la vista lo sondea como agente no produce
 #              ninguna llamada: el segundo `apply` no escribe.
 # LÍMITES:     no pone el agente en el invitado —eso lo hace el interior del nodo final, que
@@ -54,11 +57,36 @@
   no_log: true
   when: netxms_agente_ids | length > 0
 
+# El tope de la espera no se supone: se **deriva** del intervalo real de sondeo de la
+# vista. Vive en la configuración del servicio (`Objects.ConfigurationPollingInterval`) y
+# se lee con la misma llamada que la escucha de registros. Suponerlo —se creía que sondeaba
+# cada ~30 s— dejaba el tope por debajo del intervalo de verdad (una hora de fábrica) y la
+# espera agotaba siempre antes de que el sondeo llegara.
+- name: netxms · leer cada cuánto sondea la vista la configuración de un objeto
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el intervalo de sondeo de la vista"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_configs_cmd }}"
+  when: netxms_agente_nodos | length > 0
+
+- name: netxms · cada cuánto sondea la vista
+  ansible.builtin.set_fact:
+    netxms_sondeo_intervalo: >-
+      {{ interior.stdout | default('[]', true) | from_json | netlabs_netxms_sondeo_intervalo }}
+  no_log: true
+  when: netxms_agente_nodos | length > 0
+
 - name: netxms · lo que falta para que la vista mire por dentro a los nodos
   ansible.builtin.set_fact:
     netxms_agente_plan: >-
       {{ netxms_agente_nodos | netlabs_netxms_agente_ops(
-           netxms_censo, netxms_agente_fichas | default([], true), netxms_api) }}
+           netxms_censo, netxms_agente_fichas | default([], true), netxms_api,
+           netxms_sondeo_intervalo) }}
   no_log: true
 
 - name: netxms · esperar al agente en los nodos que aún no lo tienen
