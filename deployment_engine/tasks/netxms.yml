@@ -43,15 +43,17 @@
     interior_imprime: false
     comando: "{{ netxms_api | netlabs_netxms_censo_cmd }}"
 
+# Sin `no_log`: el censo son resúmenes de equipos, sin credenciales (la ficha es la que
+# las trae y esa sí se calla). Callarlo sólo servía para que un `from_json` roto
+# apareciera como «the output has been hidden».
 - name: netxms · el censo que devolvió la vista
   ansible.builtin.set_fact:
     netxms_censo: "{{ interior.stdout | default('[]', true) | from_json }}"
-  no_log: true
 
+# Números de objeto, no credenciales: el error de este cálculo se ve.
 - name: netxms · los equipos de este laboratorio que ya están en la vista
   ansible.builtin.set_fact:
     netxms_ids: "{{ equipos | netlabs_netxms_ids(netxms_censo) }}"
-  no_log: true
 
 - name: netxms · leer la ficha de los equipos que ya están
   include_tasks: interior_ssh.yml
@@ -66,20 +68,39 @@
   when: netxms_ids | length > 0
 
 - name: netxms · las fichas que devolvió la vista
-  ansible.builtin.set_fact:
-    netxms_fichas: "{{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}"
-  no_log: true
+  block:
+    - name: netxms · las fichas que devolvió la vista
+      ansible.builtin.set_fact:
+        netxms_fichas: "{{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}"
+      # La ficha trae la credencial del equipo. Se calla el valor; si el parseo falla,
+      # el rescate de abajo dice el motivo sin ella.
+      no_log: true
+  rescue:
+    - name: netxms · no se pudieron leer las fichas de la vista
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
   when: netxms_ids | length > 0
 
 # --- escribir la diferencia ------------------------------------------------
 - name: netxms · la diferencia entre lo declarado y lo que la vista ya tiene
-  ansible.builtin.set_fact:
-    netxms_plan: >-
-      {{ equipos | netlabs_netxms_ops(netxms_censo, netxms_fichas | default([], true),
-                                      netxms_api, secrets, vivas | default([], true),
-                                      propias | default([], true),
-                                      env.observabilidad | default({})) }}
-  no_log: true
+  block:
+    - name: netxms · la diferencia entre lo declarado y lo que la vista ya tiene
+      ansible.builtin.set_fact:
+        netxms_plan: >-
+          {{ equipos | netlabs_netxms_ops(netxms_censo, netxms_fichas | default([], true),
+                                          netxms_api, secrets, vivas | default([], true),
+                                          propias | default([], true),
+                                          env.observabilidad | default({})) }}
+      # El plan lleva los cuerpos de alta, con la clave de cada equipo: se calla el valor.
+      no_log: true
+  rescue:
+    - name: netxms · no se pudo calcular la diferencia con la vista
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
 
 - name: netxms · lo que hay que dar de alta
   ansible.builtin.debug:
@@ -87,25 +108,37 @@
   when: netxms_plan.ops | length > 0
 
 - name: netxms · dar de alta los equipos que faltan
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · {{ netxms_op.effect }}"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: true
-    # El cuerpo lleva la clave del equipo: entra por la entrada estándar.
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_op.cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_op.cmd }}"
-  loop: "{{ netxms_plan.ops }}"
-  loop_control: {loop_var: netxms_op, label: "{{ netxms_op.effect }}"}
-  # El cuerpo del alta lleva la clave del equipo y el testigo de la sesión: con el
-  # informe detallado, ambos acabarían en logs/. La tarea incluida ya calla su salida
-  # —lleva `interior_secreto`—, pero el valor pasa por esta tarea de bucle, y por eso
-  # la tarea entera se calla también. El diagnóstico queda en «lo que hay que dar de
-  # alta», que imprime el efecto de cada alta y no su cuerpo.
-  no_log: true
-  when: netxms_plan.ops | length > 0
+  block:
+    - name: netxms · dar de alta los equipos que faltan
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "netxms · {{ netxms_op.effect }}"
+        interior_salto: false
+        objetivo: 127.0.0.1
+        interior_escribe: true
+        # El cuerpo lleva la clave del equipo: entra por la entrada estándar.
+        interior_secreto: "{{ netxms_testigo }}\n{{ netxms_op.cuerpo }}"
+        interior_imprime: false
+        comando: "{{ netxms_op.cmd }}"
+      loop: "{{ netxms_plan.ops }}"
+      loop_control: {loop_var: netxms_op, label: "{{ netxms_op.effect }}"}
+      # El cuerpo del alta lleva la clave del equipo y el testigo de la sesión: con el
+      # informe detallado, ambos acabarían en logs/. La tarea incluida ya calla su salida
+      # —lleva `interior_secreto`—, pero el valor pasa por esta tarea de bucle, y por eso
+      # la tarea entera se calla también. El diagnóstico queda en «lo que hay que dar de
+      # alta», que imprime el efecto de cada alta y no su cuerpo.
+      no_log: true
+      when: netxms_plan.ops | length > 0
+  rescue:
+    # Un alta que falla con `no_log` se llevaba el motivo: se vuelve a parar con el
+    # mensaje saneado. El efecto y el cuerpo no se imprimen; la causa sí.
+    - name: netxms · un alta en la vista falló
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+          {{ (ansible_failed_result.stderr | default('', true) | trim)
+             | netlabs_saneado(secrets) }}
 
 # El censo se vuelve a leer: lo que se acaba de dar de alta no estaba en la foto de antes,
 # y quien mire el censo después —el mapa de comprobación, que parte de los equipos del
@@ -126,7 +159,7 @@
 - name: netxms · el censo tras el registro
   ansible.builtin.set_fact:
     netxms_censo: "{{ interior.stdout | default('[]', true) | from_json }}"
-  no_log: true
+  # Resúmenes de equipos, sin credenciales: el error de esta lectura se ve.
   when: netxms_plan.ops | length > 0
 
 # Un equipo que ya está con otras credenciales no se puede corregir por el API: se

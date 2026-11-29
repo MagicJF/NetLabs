@@ -13,6 +13,8 @@ _HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "tools"))
 
 import converge  # noqa: E402
+import arranque  # noqa: E402
+import fallos  # noqa: E402
 import identity  # noqa: E402
 
 
@@ -166,6 +168,11 @@ class FilterModule:
         return {
             "netlabs_world": _world,
             "netlabs_con_config": netlabs_con_config,
+            # Un arranque que caduca no es un fallo si el invitado está en pie; y un
+            # error de un paso con `no_log` se dice sin la credencial.
+            "netlabs_arranque_veredicto": lambda dicho, estado, nombre, vmid, que="arrancar":
+                arranque.veredicto(dicho, estado, nombre, vmid, que),
+            "netlabs_saneado": lambda texto, secretos=None: fallos.saneado(texto, secretos),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
             "netlabs_site": lambda world, env: identity.site(world, env),
