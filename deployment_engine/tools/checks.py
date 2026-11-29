@@ -255,6 +255,57 @@ def comprobar_documentacion(env) -> list[str]:
     return errores
 
 
+DIR_DECISIONES = RAIZ / "docs" / "decisiones"
+# El número del ADR es el prefijo del nombre: `NNNN-titulo-en-minusculas.md`. Se exige
+# que la tirada inicial de dígitos sea de cuatro y vaya pegada a un guion; cualquier
+# otra cosa (un `README`, una nota sin número) no es un ADR.
+PREFIJO_ADR = re.compile(r"^(\d{4})-")
+PRINCIPIO_NUMERICO = re.compile(r"^(\d+)")
+
+
+def comprobar_decisiones() -> list[str]:
+    """Dos ADR no pueden compartir número: el número es por lo que se citan.
+
+    Los ADR se referencian por su número (`docs/decisiones/0022`) en el diseño, en los
+    comentarios y entre ellos. Dos ficheros con el mismo número hacen que una cita no
+    diga a cuál se refiere —y al mezclar dos ramas que reservaron el mismo número, la
+    colisión entra sin ruido—. Esta comprobación mira el árbol que tiene delante: no
+    previene el choque (en la rama que añade un ADR solo no hay duplicado), lo detecta
+    en cuanto los dos están juntos. Bloquea el árbol antes de que la cita ambigua se
+    propague.
+
+    Criterio para lo que no es un ADR: un fichero que **no** empieza por un número
+    (`README.md`, una nota suelta) se ignora —no es un ADR y no se le pide nada—. Un
+    fichero que **sí** empieza por dígitos pero cuyo prefijo no es `NNNN-` (cuatro
+    dígitos y un guion: `29-titulo.md`, `20261-titulo.md`) se avisa como prefijo mal
+    formado: en el directorio de ADR eso casi siempre es un número mal escrito, y
+    callarlo lo escondería.
+    """
+    errores = []
+    if not DIR_DECISIONES.is_dir():
+        return errores
+    por_numero: dict[int, list[str]] = {}
+    for ruta in sorted(DIR_DECISIONES.iterdir()):
+        if not ruta.is_file() or ruta.suffix != ".md":
+            continue
+        if not PRINCIPIO_NUMERICO.match(ruta.name):
+            continue
+        coincidencia = PREFIJO_ADR.match(ruta.name)
+        if not coincidencia:
+            errores.append(f"docs/decisiones/{ruta.name}: el número de un ADR es el "
+                           f"prefijo NNNN- (cuatro dígitos y un guion)")
+            continue
+        # Se agrupa por el VALOR del número, no por su texto: `0029` y `29` son el
+        # mismo número y chocarían igual al citarlo.
+        por_numero.setdefault(int(coincidencia.group(1)), []).append(ruta.name)
+    for numero, ficheros in sorted(por_numero.items()):
+        if len(ficheros) > 1:
+            errores.append(f"docs/decisiones/: el número {numero:04d} está en "
+                           f"{len(ficheros)} ficheros ({', '.join(ficheros)}); "
+                           f"renumera todos menos uno")
+    return errores
+
+
 def comprobar_pureza(env) -> list[str]:
     """El motor no puede mencionar nada de un laboratorio concreto: si lo hace, es un bug
     aunque funcione, porque el siguiente laboratorio lo hereda.
@@ -359,6 +410,7 @@ def ejecutar() -> int:
         ("espacios de direcciones disjuntos", lambda: comprobar_espacios(env)),
         ("letras de laboratorio distintas", lambda: comprobar_letras(env)),
         ("documentación generada al día", lambda: comprobar_documentacion(env)),
+        ("números de ADR sin repetir", comprobar_decisiones),
         ("el motor no conoce ningún laboratorio", lambda: comprobar_pureza(env)),
         ("enlaces de la documentación", comprobar_enlaces),
         ("pruebas de la capa pura", comprobar_pruebas),

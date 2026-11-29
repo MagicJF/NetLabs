@@ -9,6 +9,7 @@
 
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -71,6 +72,52 @@ class LosEspaciosDeSalida(unittest.TestCase):
             "y_dos": lab("y_dos", ["172.30.10.0/24"], []),
         })
         self.assertTrue(any("se pisa" in e for e in errores), errores)
+
+
+class LosNumerosDeDecision(unittest.TestCase):
+    """Dos ADR no pueden compartir número: el número es por lo que se citan.
+
+    La comprobación mira el árbol que tiene delante, así que la prueba le da un
+    directorio de verdad con ficheros de verdad: lo que se comprueba es el barrido,
+    no una lista pasada a mano.
+    """
+
+    def comprobar(self, nombres):
+        with tempfile.TemporaryDirectory() as temporal:
+            carpeta = pathlib.Path(temporal)
+            for nombre in nombres:
+                (carpeta / nombre).write_text("# ADR\n")
+            with mock.patch.object(checks, "DIR_DECISIONES", carpeta):
+                return checks.comprobar_decisiones()
+
+    def test_dos_ficheros_con_el_mismo_numero_se_rechazan(self):
+        errores = self.comprobar([
+            "0029-lo-uno.md",
+            "0029-lo-otro.md",
+            "0030-lo-tres.md",
+        ])
+        # El mensaje tiene que traer el número repetido y los ficheros que chocan, tal
+        # cual, para que se vea de un golpe qué hay que renumerar.
+        self.assertTrue(any("0029" in e for e in errores), errores)
+        self.assertTrue(
+            any("0029-lo-uno.md" in e and "0029-lo-otro.md" in e for e in errores),
+            errores,
+        )
+
+    def test_numeros_distintos_pasan(self):
+        errores = self.comprobar(["0001-uno.md", "0015-quince.md", "0028-veintiocho.md"])
+        self.assertEqual(errores, [])
+
+    def test_un_fichero_sin_prefijo_numerico_no_es_un_adr_y_se_ignora(self):
+        # Un README o una nota sin número no es un ADR: no se le pide nada.
+        errores = self.comprobar(["README.md", "0001-uno.md"])
+        self.assertEqual(errores, [])
+
+    def test_un_prefijo_mal_formado_se_avisa(self):
+        # `29-` no son cuatro dígitos: en el directorio de ADR se avisa en vez de
+        # ignorarlo, porque callarlo escondería un número mal escrito.
+        errores = self.comprobar(["29-lo-uno.md", "0030-lo-tres.md"])
+        self.assertTrue(any("29-lo-uno.md" in e for e in errores), errores)
 
 
 if __name__ == "__main__":
