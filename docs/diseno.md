@@ -207,11 +207,13 @@ Internet arriba; con una sola red, el router se sienta sobre el techo del área.
 
 Las nubes no se apilan por ser nubes. **El tránsito del proveedor se dibuja como una banda
 centrada por encima de la empresa**, que es por donde pasan las dos sedes; **cada salida a
-Internet (`exit: true`) se dibuja junto a su propia sede**, en la vertical del router de borde
-que la alcanza —el que tiene una pata en la salida y otra en su sede—, para leerse como la de
-esa sede y no como una nube más del montón. Dos salidas llevan **dos rótulos distintos**
-(«Salida de New York», «Salida de Tokyo»): sin ellos el plano dibujaría dos nubes idénticas y
-no diría cuál es de quién. El tránsito es del centro; la salida, de su sede (`docs/decisiones/0022`).
+Internet (`exit: true`) se dibuja como enlace rótulado desde el router de borde que la
+alcanza** —el que tiene una pata en la salida y otra en su sede— hasta esa única nube, con su
+bloque y su nombre («172.30.10.0 - 172.30.10.255 (/24)», «Salida de New York») escritos sobre
+el enlace. Una nube por sede —tres nubes en el plano— se leería como tres internets y la
+salida no se distingue del tránsito; en el enlace se ve que cada sede sale por su cuenta sin
+multiplicar el exterior. El tránsito es del centro; la salida, de su sede
+(`docs/decisiones/0022`).
 
 **Lo que no cambia se escribe**: cada equipo lleva su dirección estática bajo el nombre —una por
 pata si tiene varias, como un router con un pie en cada red— y el que sale por DHCP lo dice con

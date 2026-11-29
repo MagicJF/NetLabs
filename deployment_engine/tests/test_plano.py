@@ -279,14 +279,14 @@ class TestPlanoAnidado(unittest.TestCase):
                                  f"{rol} y {otro} se dibujan uno encima del otro")
 
     def test_tres_sedes_con_salidas_distintas_no_tapan_sus_routers_de_borde(self):
-        """Tres sedes hermanas apiladas salen por SU propia nube y siguen sin taparse.
+        """Tres sedes hermanas apiladas salen cada una por su cuenta y sin taparse.
 
-        Con una salida distinta por sede —tres `exit`—, agrupar los routers por la nube que
-        pisan deja un grupo de uno por salida: nadie separa a los demás, los tres comparten
-        el techo de la compañía y el centro horizontal de las sedes, y los tres símbolos
-        acaban en el mismo punto. Se demuestra que el plano los agrupa por el techo y los
-        reparte por él, aunque cada uno salga por su nube. Greptile lo vio así; ningún
-        laboratorio del repositorio tiene tres sedes, así que el caso se inventa aquí.
+        Con una salida distinta por sede —tres `exit`—, los tres routers comparten el techo
+        de la compañía y el centro horizontal de las sedes, y los tres símbolos acaban en el
+        mismo punto. Se demuestra que el plano los reparte a lo largo del techo y que cada
+        salida se dibuja como el enlace rótulado de SU router hasta la única nube. Greptile
+        lo vio así; ningún laboratorio del repositorio tiene tres sedes, así que el caso se
+        inventa aquí.
         """
         lab = {
             "lab": "tres_sedes_salidas",
@@ -331,31 +331,29 @@ class TestPlanoAnidado(unittest.TestCase):
             for otro, otra in list(cajas.items())[i + 1:]:
                 self.assertFalse(se_pisan(caja, otra),
                                  f"{rol} y {otro} se dibujan uno encima del otro")
-        # Y la salida sigue a SU router: al separarlos a lo largo del techo, la nube
-        # tiene que moverse con él o deja de estar sobre el equipo que la alcanza. Una
-        # nube reanclada a la sede —donde la dejó `_asentar_salidas`— ya no se lee como
-        # la salida de ese router.
-        salidas = {
-            m.group(1): float(m.group(2)) + float(m.group(3)) / 2
-            for m in re.finditer(
-                r'<g data-area="([^"]*)" data-x="([\d.-]+)" data-y="[\d.-]+" '
-                r'data-ancho="([\d.-]+)"[^>]*data-nube="1"', svg)
-        }
-        for rol, titulo in (("rte1", "Salida NY"), ("rte2", "Salida TK"),
-                            ("rte3", "Salida BS")):
-            self.assertIn(titulo, salidas, f"falta la salida «{titulo}»")
-            centro_router = (cajas[rol][0] + cajas[rol][2]) / 2
-            self.assertAlmostEqual(salidas[titulo], centro_router, delta=0.5,
-                                   msg=f"«{titulo}» no queda sobre {rol}")
+        # Y cada salida se dibuja como el enlace rótulado de SU router: tres salidas, tres
+        # patas discontinuas desde el techo hasta la base de la nube —una sola—, cada una
+        # con su nombre escrito, y las tres entrando por sitios distintos para que se lean
+        # como tres salidas y no como una sola repetida.
+        patas = patas_de_salida(svg)
+        self.assertEqual(len(patas), 3, f"no hay una pata por salida: {patas}")
+        entradas = sorted(round(pata[-1][1][0], 1) for pata in patas)
+        self.assertEqual(len(set(entradas)), 3,
+                         f"las salidas entran por el mismo punto: {entradas}")
+        for titulo in ("Salida NY", "Salida TK", "Salida BS"):
+            self.assertIn(f">{titulo}</text>", svg, f"falta el rótulo «{titulo}»")
+        for rol in ("rte1", "rte2", "rte3"):
+            self.assertIn(round((cajas[rol][0] + cajas[rol][2]) / 2, 1),
+                          [round(pata[0][0][0], 1) for pata in patas],
+                          f"ninguna pata sale de {rol}")
 
     def test_ninguna_area_se_sale_del_lienzo(self):
-        """Una salida anclada fuera de la raíz no puede quedar recortada por el SVG.
+        """Una salida a internet no puede quedar recortada por el borde del SVG.
 
-        El lienzo cuenta la raíz y los equipos, pero una salida se ancla sobre la vertical
-        de su sede y, con la sede cerca del borde, la nube —que es más ancha— cae fuera de
-        la raíz: su nombre y su nube acabarían fuera del `viewBox`. Se demuestra con dos
-        sedes hoja, un puesto cada una, que cada área del plano cabe dentro del lienzo
-        después de aplicar su traslación.
+        El lienzo cuenta la raíz y los equipos, pero el rótulo de una salida se escribe bajo
+        la nube y, con una nube estrecha, el texto cae fuera de la raíz: su nombre acabaría
+        fuera del `viewBox`. Se demuestra con dos sedes hoja, un puesto cada una, que cada
+        área del plano cabe dentro del lienzo después de aplicar su traslación.
         """
         lab = {
             "lab": "dos_sedes_salidas",
@@ -438,6 +436,22 @@ def tramos_de(svg):
         puntos = [tuple(float(v) for v in par.split(",")) for par in m.group(1).split()]
         tramos += list(zip(puntos, puntos[1:]))
     return tramos
+
+
+def patas_de_salida(svg):
+    """Los enlaces de las salidas a internet, cada uno con sus tramos rectos.
+
+    Un cable del laboratorio se dibuja con trazo entero; la salida a internet —que es una
+    frontera, no un cable: no lleva par declarado— con el trazo partido. Es la única línea
+    discontinua del plano, y así se distingue de un vistazo. El primer punto de cada pata
+    es de donde sale (el techo de su router de borde) y el último donde entra (la base de
+    la nube), que es lo que permite comprobar que cada sede sale por su cuenta.
+    """
+    salida = []
+    for m in re.finditer(r'<polyline points="([^"]*)"[^>]*stroke-dasharray[^>]*/>', svg):
+        puntos = [tuple(float(v) for v in par.split(",")) for par in m.group(1).split()]
+        salida.append(list(zip(puntos, puntos[1:])))
+    return salida
 
 
 def _visible(tramo, cajas):
@@ -629,15 +643,17 @@ class TestConvenciones(unittest.TestCase):
 
     def test_el_router_de_borde_cabalga_la_frontera_de_la_empresa(self):
         """Una pata en la sede y otra en Internet: se apoya en el techo de la caja que
-        envuelve a su sede —la frontera por la que se sale— y asoma bajo su nube.
+        envuelve a su sede —la frontera por la que se sale— y vive sobre ESA sede.
 
         Metido dentro de la caja parecía un equipo más de la red privada, que es justo lo
         que no es; y puesto en el techo de la sede, sin más, no se veía que fuese la salida.
+        El router de borde es la puerta de su sede, así que se apoya sobre su vertical: es
+        de donde sube su enlace a la nube. Centrado bajo la nube, todos los routers del
+        laboratorio caerían en el mismo punto y ninguno diría de qué sede es.
         """
         for lab in todos_los_laboratorios():
             areas, equipos = cajas_y_equipos(plano.plano(laboratorio(lab), "topologia"))
             por_rol = {e["rol"]: e for e in equipos}
-            nubes = [a for a in areas if a["nube"]]
             for rol, sede in routers_de_borde(lab):
                 with self.subTest(laboratorio=lab, equipo=rol):
                     # Sin símbolo no hay nada que comprobar, y saltárselo dejaba la prueba
@@ -646,6 +662,7 @@ class TestConvenciones(unittest.TestCase):
                     e = por_rol[rol]
                     sede_caja = next((a for a in areas if a["titulo"] == sede), None)
                     self.assertIsNotNone(sede_caja, f"{sede} no es una caja del plano")
+                    assert sede_caja is not None
                     # Las cajas que envuelven a su sede: la empresa, y lo que la envuelva.
                     madres = [a for a in areas if a is not sede_caja
                               and a["x"] < sede_caja["x"] + 1
@@ -657,9 +674,10 @@ class TestConvenciones(unittest.TestCase):
                     techo = min([m["y"] for m in madres], default=sede_caja["y"])
                     self.assertAlmostEqual(e["y"], techo, delta=1.0,
                                            msg=f"{rol} no cabalga la frontera con Internet")
-                    # Y asoma bajo su nube: lejos de ella no se lee como su salida.
-                    self.assertTrue(any(n["x"] <= e["x"] <= n["x"] + n["ancho"] for n in nubes),
-                                    f"{rol} no está bajo la nube de Internet")
+                    # Y se apoya sobre su sede, que es de donde sube su enlace a la nube.
+                    self.assertTrue(
+                        sede_caja["x"] <= e["x"] <= sede_caja["x"] + sede_caja["ancho"],
+                        f"{rol} no está sobre la vertical de {sede}")
 
     def test_el_pie_del_plano_queda_a_plomo(self):
         """Las redes de un mismo plano miden lo mismo: con altos distintos, el pie se descose."""
@@ -769,84 +787,84 @@ class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
 
 
 class LasSalidasDeCadaSede(unittest.TestCase):
-    """Cada sede sale por su nube, y la línea lo dice sin cruzar la de la otra.
+    """Cada sede sale por su cuenta, y el enlace lo dice sin dibujar una nube por sede.
 
-    Las redes con `exit: true` no llevan cable declarado (tienen una sola punta, ADR
-    0018), así que su pata la dibuja el plano desde la interfaz del router. Si el plano
-    no la dibujara, la nube quedaría suelta y parecería que la sede no sale; y si la
-    dibujara subiendo en vertical con las nubes apiladas, cruzaría por dentro de la
-    nube de otra sede y el plano diría que sale por la que no es.
+    Las redes con `exit: true` no llevan cable declarado (tienen una sola punta, ADR 0018)
+    y tampoco son áreas del plano: dentro de ellas no hay nada que numerar ni que contener.
+    Se dibujan como la pata rótulada del router de borde que las alcanza hasta la nube del
+    exterior —una sola, la del tránsito del proveedor—, con su nombre y su tramo escritos
+    en el enlace. Si el plano no las dibujara, la sede parecería no salir; y si dibujara
+    una nube por sede, tres nubes se leerían como tres internets.
     """
 
-    def test_cada_salida_tiene_su_pata_y_no_cruza_la_nube_de_otra(self):
+    def test_cada_salida_tiene_su_pata_y_no_cruza_la_de_otra(self):
         lab = laboratorio("f_acme_cuatro_departamentos")
         svg = plano.plano(lab, "topologia")
-        areas, _ = cajas_y_equipos(svg)
-        salidas = [a for a in areas if a["nube"] and a["lema"]]
-        self.assertGreaterEqual(len(salidas), 2, "el laboratorio no tiene dos salidas")
-        for salida in salidas:
-            base = salida["y"] + salida["alto"] - 8
-            suyos = [t for t in tramos_de(svg)
-                     if any(abs(y - base) < 1.0
-                            and salida["x"] <= x <= salida["x"] + salida["ancho"]
-                            for x, y in t)]
-            with self.subTest(salida=salida["titulo"]):
-                self.assertTrue(suyos, "la nube de la salida no tiene ninguna pata")
-                for otro in salidas:
-                    if otro is salida:
-                        continue
-                    caja = (otro["x"], otro["y"], otro["x"] + otro["ancho"],
-                            otro["y"] + otro["alto"])
-                    for tramo in suyos:
-                        self.assertFalse(
-                            plano._cruza(tramo, caja),
-                            f"la pata de «{salida['titulo']}» cruza «{otro['titulo']}»")
+        areas, equipos = cajas_y_equipos(svg)
+        patas = patas_de_salida(svg)
+        self.assertGreaterEqual(len(patas), 2, "el laboratorio no tiene dos salidas")
+        nube = next(a for a in areas if a["nube"])
+        base = nube["y"] + nube["alto"] - 8
+        for tramos in patas:
+            arranque, entrada = tramos[0][0], tramos[-1][1]
+            with self.subTest(pata=arranque):
+                # Entra por la base de la nube...
+                self.assertAlmostEqual(entrada[1], base, delta=1.0,
+                                       msg="la pata no entra por la base de la nube")
+                self.assertTrue(nube["x"] <= entrada[0] <= nube["x"] + nube["ancho"],
+                                "la pata no entra por dentro de la nube")
+                # ...y arranca del techo de un router de borde, por encima de su centro.
+                self.assertTrue(
+                    any(abs(arranque[0] - e["x"]) < 1.0 and arranque[1] < e["y"]
+                        for e in equipos),
+                    f"la pata no sale del techo de ningún router: {arranque}")
+        # Ni dos salidas entran por el mismo punto: se leerían como una sola repetida.
+        entradas = sorted(round(tramos[-1][1][0], 1) for tramos in patas)
+        self.assertEqual(len(set(entradas)), len(entradas),
+                         f"las salidas entran por el mismo punto: {entradas}")
+        # Y la nube es una sola: la información de cada salida vive en su enlace, no en una
+        # nube propia; tres nubes se leerían como tres internets.
+        self.assertEqual(len([a for a in areas if a["nube"]]), 1,
+                         "el plano dibuja más de una nube")
 
-    def test_cada_salida_se_dibuja_sobre_el_router_de_su_sede(self):
-        """La salida de una sede no cuelga del centro: cuelga de ESA sede.
+    def test_cada_salida_lleva_su_rotulo_en_el_enlace_de_su_router(self):
+        """La salida de una sede no cuelga del centro: va escrita en su enlace.
 
-        El router de borde que se asoma a la salida tiene también una pata en su sede, y
-        eso es lo que ata una nube a su sitio. Se demuestra que el centro de la nube cae
-        sobre la vertical de su router de borde —dentro de un píxel—, que las dos salidas
-        no comparten x (o se leerían como una sola apilada, sin saber cuál es de quién) y
-        que el tránsito del proveedor sigue siendo una banda centrada por encima de la
-        empresa, por donde pasan las dos sedes. La salida es de su sede; el tránsito, del
-        centro.
+        El router de borde que se asoma a la salida tiene también una pata en su sede, y eso
+        es lo que ata el enlace a su sitio. Se demuestra que cada salida escribe su nombre y
+        su tramo en el plano, que el enlace sale del router de ESA sede, y que el tránsito
+        del proveedor sigue siendo la única nube, centrada por encima de la empresa.
         """
         lab = laboratorio("f_acme_cuatro_departamentos")
         svg = plano.plano(lab, "topologia")
         areas, equipos = cajas_y_equipos(svg)
-        # Qué router se asoma a cada salida: el que tiene una pata en la red de la salida
-        # y otra en su sede. Es dato del laboratorio, no una suposición.
-        _, _, _, patas, _ = montar(lab)
-        router_de_salida: dict[str, str] = {}
-        nombre_de_titulo: dict[str, str] = {}
-        for clave, suyas in patas.items():
-            for red in suyas:
-                nombre_de_titulo[red.titulo] = red.nombre
-            salida = next((r for r in suyas if r.exit), None)
-            if salida is not None:
-                router_de_salida[salida.nombre] = clave
         xy = {e["rol"]: (e["x"], e["y"]) for e in equipos}
-
-        salidas = [a for a in areas if a["nube"] and a["lema"]]
+        # Qué router se asoma a cada salida: el que declara la red de la salida entre sus
+        # interfaces. Es dato del laboratorio, no una suposición.
+        salidas = {n["name"]: n for n in lab["networks"] if n.get("exit")}
+        router_de_salida: dict[str, str] = {}
+        for nodo in lab["nodes"]:
+            for nombre in nodo.get("networks") or []:
+                if nombre in salidas:
+                    router_de_salida[nombre] = nodo["role"]
         self.assertEqual(len(salidas), 2, "el laboratorio no tiene dos salidas")
-        centros = []
-        for salida in salidas:
-            rol = router_de_salida[nombre_de_titulo[salida["titulo"]]]
-            cx = salida["x"] + salida["ancho"] / 2
-            centros.append(round(cx, 1))
-            with self.subTest(salida=salida["titulo"]):
+        arranques = [round(tramos[0][0][0], 1) for tramos in patas_de_salida(svg)]
+        for nombre, red in salidas.items():
+            rol = router_de_salida[nombre]
+            with self.subTest(salida=nombre):
+                self.assertIn(f'>{red.get("title") or nombre}</text>', svg,
+                              f"falta el rótulo de «{nombre}»")
+                self.assertIn(f'>{plano._bloque(red["address"])}</text>', svg,
+                              f"falta el tramo de «{nombre}»")
                 self.assertIn(rol, xy, f"{rol} no tiene símbolo en el plano")
-                self.assertAlmostEqual(
-                    cx, xy[rol][0], delta=1.0,
-                    msg=f"«{salida['titulo']}» no cae sobre la vertical de {rol}")
-        self.assertEqual(len(set(centros)), len(centros),
-                         f"las dos salidas comparten x: {centros}")
+                self.assertIn(round(xy[rol][0], 1), arranques,
+                              f"el enlace de «{nombre}» no sale de {rol}")
 
-        # El tránsito (la nube sin `exit`) sigue centrado y por encima de la empresa: la
+        # El tránsito es la única nube y sigue centrado y por encima de la empresa: la
         # banda del techo, por donde se cruzan las dos sedes.
-        transito = next(a for a in areas if a["nube"] and not a["lema"])
+        self.assertEqual(len([a for a in areas if a["nube"]]), 1,
+                         "el plano dibuja más de una nube")
+        transito = next(a for a in areas if a["nube"])
         empresa = min((a for a in areas if not a["nube"] and a["hijas"]),
                       key=lambda a: a["y"])
         self.assertAlmostEqual(transito["x"] + transito["ancho"] / 2,

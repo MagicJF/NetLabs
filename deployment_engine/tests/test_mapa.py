@@ -455,28 +455,27 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                                      f"{nombre}: «{area['titulo']}» se fue al otro lado")
                 i += len(mapa.rotulos_de(area)[0])
 
-    def test_solo_la_nube_de_salida_lleva_la_leyenda_y_las_demas_su_bloque(self):
-        """La nube que es salida no lleva bloque: lleva lo que es.
+    def test_la_unica_nube_es_el_exterior_y_lleva_su_bloque(self):
+        """La nube que se dibuja es el exterior, y se identifica con su bloque.
 
-        «Internet (/24)» con su rango se leía como un segmento más de la casa, y una
-        salida es justo lo contrario: la salida a la red pública. Pero `shape: cloud` ya
-        no significa que la red dé acceso a internet —el tránsito del proveedor también
-        es una nube y no lo es—, así que sólo la red marcada con `exit: true` se anuncia
-        como la salida. Las demás nubes conservan su bloque, que sí las identifica.
+        La nube del proveedor llevaba un lema —«salida a la red pública»— cuando la salida
+        a internet era una nube más de la vista (ADR 0015). Desde el ADR 0022 una salida no
+        es un área: es el enlace rótulado de su router de borde hasta la nube, así que la
+        única nube que se dibuja es el tránsito del proveedor —con sus equipos dentro— y
+        ésa sí conserva su bloque, que es su tramo y la identifica. Ninguna salida aparece
+        como área, y ninguna área lleva ya leyenda.
         """
         for nombre in todos_los_laboratorios():
             redes = laboratorio(nombre)["networks"]
             titulos_de_salida = {n["title"] for n in redes if n.get("exit")}
-            for area in [a for a in mapa.disposicion(plano.plano(laboratorio(nombre), "topologia"))["areas"]
-                         if a["nube"]]:
-                if area["titulo"] in titulos_de_salida:
-                    self.assertEqual(area["subred"], "", f"{nombre}: {area['titulo']}")
-                    self.assertEqual(area["lema"], "salida a la red pública", f"{nombre}")
-                    self.assertEqual(mapa.rotulos_de(area)[0],
-                                     [area["titulo"], area["lema"]], f"{nombre}")
-                else:
-                    self.assertNotEqual(area["subred"], "", f"{nombre}: {area['titulo']}")
-                    self.assertEqual(area["lema"], "", f"{nombre}: {area['titulo']}")
+            areas = mapa.disposicion(plano.plano(laboratorio(nombre), "topologia"))["areas"]
+            for area in [a for a in areas if a["nube"]]:
+                with self.subTest(laboratorio=nombre, area=area["titulo"]):
+                    self.assertNotIn(area["titulo"], titulos_de_salida,
+                                     f"{nombre}: una salida a internet no es un área")
+                    self.assertNotEqual(area["subred"], "",
+                                        f"{nombre}: «{area['titulo']}» sin bloque")
+                    self.assertEqual(area["lema"], "", f"{nombre}: «{area['titulo']}»")
 
     def test_un_rotulo_mas_ancho_que_su_area_se_parte(self):
         """Si el texto no cabe a lo ancho, se parte y el grupo sigue cabiendo entero."""
