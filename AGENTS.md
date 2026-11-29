@@ -122,6 +122,9 @@ Si no puedes pegar esa salida, no lo cuentes como hecho.
   descubierta al ejecutar, en la prosa del laboratorio; la regla que debe cumplirse siempre, aquí.
 - **Empuja pronto.** Una rama corta por cambio, commits en imperativo y en castellano. Lo que no está
   en el remoto no existe para el resto.
+- **Recoge tu worktree.** Los worktrees viven bajo `~/wt/<rama>`, uno por rama, y el agente que los
+  crea los retira al terminar: no se deja ninguno atrás. `./netlabs limpia --simular` enseña lo que
+  quedó y `./netlabs limpia` lo recoge (nunca borra trabajo sin mezclar; lo dice y sigue).
 
 ## 7. Trampas ya pagadas
 
