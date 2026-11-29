@@ -1,0 +1,47 @@
+# PROPÓSITO:   leer, **dentro de un nodo final**, la huella del certificado con el que su
+#              agente de la vista se presenta. Es el dato que autoriza el cambio de
+#              confianza: la vista guarda el certificado que fijó y el que le ofrecieron, y
+#              ninguno de los dos dice qué certificado tiene de verdad la máquina.
+# INVARIANTES: se entra por la puerta de siempre (`interior_ssh.yml`), con la clave del
+#              motor, y es una lectura: no escribe nada (`interior_escribe: false`).
+#              Si no se puede leer —invitado apagado, agente sin estrenar— no se inventa
+#              nada: el nodo queda fuera de `netxms_huellas` y su nombre entra en
+#              `netxms_huella_sin_leer`, que quien incluye este fichero dice en voz alta.
+#              Un fallo de la lectura no es un fallo de la puerta (`interior_falla: false`):
+#              la puerta se abre lo mismo, y quien decide qué hacer con el silencio es el
+#              bucle que incluye este fichero.
+# LÍMITES:     no decide a quién se le mira la huella (lo trae `netxms_nodo`) ni escribe en
+#              la vista: sólo lee.
+# VER:         docs/diseno.md §7; docs/decisiones/0037-la-huella-vieja-del-agente-se-suelta.md
+
+- name: "SSH · leer el certificado del agente de {{ netxms_nodo.nombre }}"
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el certificado del agente de {{ netxms_nodo.nombre }}"
+    # El invitado de gestión es la única máquina a la que el túnel aterriza dentro; a los
+    # demás nodos se salta por él.
+    interior_salto: "{{ netxms_nodo.nombre != env.management.guest }}"
+    objetivo: "{{ netxms_nodo.direccion }}"
+    interior_escribe: false
+    interior_falla: false
+    interior_imprime: false
+    comando: "{{ netlabs_netxms_huella_cmd }}"
+
+# La huella se guarda por número de objeto y en mayúsculas, que es como la escribe la
+# vista: compararlas sin normalizar dejaría pasar el mismo certificado dos veces.
+- name: netxms · la huella del certificado del agente de {{ netxms_nodo.nombre }}
+  ansible.builtin.set_fact:
+    netxms_huellas: >-
+      {{ (netxms_huellas | default({}, true))
+         | combine({netxms_nodo.id | string: interior.stdout | default('', true) | trim | upper}) }}
+  when: >-
+    (interior.rc | default(1) | int) == 0
+    and (interior.stdout | default('', true) | trim | length) > 0
+
+- name: netxms · el certificado del agente de {{ netxms_nodo.nombre }} no se pudo leer
+  ansible.builtin.set_fact:
+    netxms_huella_sin_leer: >-
+      {{ (netxms_huella_sin_leer | default([], true)) + [netxms_nodo.nombre] }}
+  when: >-
+    (interior.rc | default(1) | int) != 0
+    or (interior.stdout | default('', true) | trim | length) == 0

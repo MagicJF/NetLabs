@@ -146,6 +146,14 @@ nodes:
         # SYS_AGENT_TLS_CERT_MISMATCH (185) —el 29-nov-2026, wsp2 y svs2—. El API de esta
         # versión no deja tocar ni la huella ni el modo TLS (grupo `agent` del openapi de
         # 7.0.4: ni un campo), y la consola lo resuelve con un botón; esto es ese botón.
+        #
+        # No se borra la fijación: se escribe la huella del certificado que el invitado
+        # TIENE, que el motor lee dentro de él por el camino autenticado. Borrarla dejaría
+        # que la vista aceptara al primero que se presentara en la dirección del equipo, y
+        # un fallo de huella —el evento 185— lo produce igual un certificado interceptado
+        # que un invitado rehecho: lo único que los distingue es el certificado de dentro.
+        # Si la fijada ya es la del invitado, el que falla es otro y no se toca.
+        #
         # No se suelta por «el agente no contesta» —un agente parado no ha fallado en la
         # huella— sino porque su último fallo de huella es MÁS NUEVO que su última
         # comunicación buena: eso es un certificado nuevo, no una máquina caída.
@@ -153,12 +161,16 @@ nodes:
           mode: '0755'
           content: |
             #!/usr/bin/env python3
-            """Suelta la huella del agente de los nodos cuya huella fijada ya no vale.
+            """Suelta la huella vieja del agente y fija la del certificado que el invitado tiene.
 
-            Uso: netlabs-netxms-suelta-huella <id> [<id>...]
-            Los ids son números de objeto de la vista. Sin ids no hace nada, y eso no
-            es un error. Con el servidor parado mientras se escribe: con el servidor en
-            marcha la ficha vive en memoria y volvería a escribir la huella vieja.
+            Uso: netlabs-netxms-suelta-huella <id>:<huella> [<id>:<huella>...]
+            Los ids son números de objeto de la vista y la huella es el SHA-256 del certificado
+            que el motor leyó dentro del propio invitado —en mayúsculas y sin dos puntos, como
+            la escribe la vista—. Sin pares no hace nada, y eso no es un error. Un id sin huella
+            no se toca: sin el certificado de verdad no hay cambio de confianza que autorizar.
+
+            Con el servidor parado mientras se escribe: con el servidor en marcha la ficha vive
+            en memoria y volvería a escribir la huella vieja.
             """
             import os, sqlite3, subprocess, sys
 
@@ -167,52 +179,95 @@ nodes:
             SERVICIO = os.environ.get("NETLABS_NETXMS_SERVICIO", "netxms-server")
             MISMATCH = 185          # SYS_AGENT_TLS_CERT_MISMATCH
 
-            def estorban(con, ids):
-                """Los ids cuya huella fijada es más vieja que su último fallo de huella."""
+            def pares(argv):
+                """Los (id, huella) de la línea de órdenes; un id sin huella no entra."""
                 fuera = []
-                for i in ids:
+                for trozo in argv:
+                    for par in trozo.replace(",", " ").split():
+                        idn, _, huella = par.partition(":")
+                        huella = huella.strip().upper()
+                        if idn.isdigit() and huella:
+                            fuera.append((int(idn), huella))
+                return fuera
+
+            def estorban(con, mirar):
+                """Los pares cuya huella fijada ya no es la del certificado del invitado.
+
+                Dos cosas dejan un par fuera, y las dos importan. Sin huella fijada no hay nada
+                que soltar: la vista aprende sola. Y si la fijada YA es la del certificado que
+                el invitado tiene, el fallo no viene de su certificado —alguien más está
+                presentando otro—, así que mover la fijación sería aceptar al que no es.
+                """
+                fuera = []
+                for i, huella in mirar:
                     fila = con.execute(
                         "select agent_cert_fingerprint, last_agent_comm_time "
                         "from nodes where id = ?", (i,)).fetchone()
                     if not fila or not fila[0]:
                         continue        # sin huella fijada: la vista aprende sola
+                    if fila[0].strip().upper() == huella:
+                        continue        # la fijada ya es la del invitado: el fallo es de otro
                     fallo = con.execute(
                         "select max(event_timestamp) from event_log "
                         "where event_source = ? and event_code = ?", (i, MISMATCH)).fetchone()[0]
                     if fallo and fallo > (fila[1] or 0):
-                        fuera.append(i)
+                        fuera.append((i, huella))
                 return fuera
 
-            def suelta(ids):
+            def fija(querer):
+                """Para el servicio, fija la huella verificada y lo vuelve a arrancar.
+
+                El arranque se hace pase lo que pase, también si lo que falla es abrir la base:
+                un disco lleno o una base de sólo lectura no pueden dejar la vista apagada para
+                todos los laboratorios. El fallo que lo provocó se conserva y se vuelve a lanzar
+                entero después de arrancar, para que no lo tape el del arranque.
+                """
                 subprocess.run([SYSTEMCTL, "stop", SERVICIO], check=True)
-                con = sqlite3.connect(DB)
+                fallo = None
                 try:
-                    con.executemany("update nodes set agent_cert_fingerprint = '' "
-                                    "where id = ?", [(i,) for i in ids])
-                    con.commit()
-                finally:
-                    con.close()
-                subprocess.run([SYSTEMCTL, "start", SERVICIO], check=True)
+                    con = sqlite3.connect(DB)
+                    try:
+                        con.executemany(
+                            "update nodes set agent_cert_fingerprint = ? where id = ?",
+                            [(huella, i) for i, huella in querer])
+                        con.commit()
+                    finally:
+                        con.close()
+                except BaseException as exc:   # también al interrumpir: el servicio se arranca
+                    fallo = exc
+                arranque = subprocess.run([SYSTEMCTL, "start", SERVICIO], check=False)
+                if fallo is not None:
+                    raise fallo
+                if arranque.returncode != 0:
+                    print("el servicio no volvió a arrancar", file=sys.stderr)
+                    return 1
+                return 0
 
             def main(argv):
-                ids = []
-                for trozo in argv:
-                    ids += [int(t) for t in trozo.replace(",", " ").split() if t.isdigit()]
-                if not ids:
+                mirar = pares(argv)
+                if not mirar:
+                    if argv:
+                        print("sin huella verificada: no se toca nada", file=sys.stderr)
+                        return 1
                     print("sin nodos que mirar")
                     return 0
                 con = sqlite3.connect(DB)
                 try:
-                    fuera = estorban(con, ids)
+                    fuera = estorban(con, mirar)
                 finally:
                     con.close()
                 if not fuera:
-                    print("nada que soltar: ninguna huella fijada es más vieja que su "
-                          "último fallo")
+                    print("nada que soltar: ninguna huella fijada difiere del certificado del "
+                          "invitado con un fallo más nuevo que su última comunicación")
                     return 0
-                print("suelto la huella de: " + ", ".join(str(i) for i in fuera))
-                suelta(fuera)
-                print("la vista volverá a fijarla en el primer contacto del agente")
+                print("fijo la huella de: " + ", ".join(str(i) for i, _ in fuera))
+                rc = fija(fuera)
+                if rc != 0:
+                    return rc
+                # La marca que lee el motor (`interior_cambia_salida`): sin ella, un apply que
+                # sí escribió se anunciaría como «sin cambios».
+                print("CAMBIO:1")
+                print("la vista aceptará el certificado del invitado en el primer contacto")
                 return 0
 
             if __name__ == "__main__":

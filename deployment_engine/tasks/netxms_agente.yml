@@ -35,6 +35,14 @@
     # corre y quien lo consume después no puede tropezar con una variable indefinida.
     netxms_agente_plan: []
     netxms_huella_plan: []
+    # Los nodos cuya huella se va a mirar y la dirección de cada uno: vacío por defecto
+    # para que las tareas de abajo no tropiecen con una variable indefinida.
+    netxms_huella_nodos: []
+    # Un par vacío por defecto: las huellas leídas de los invitados y los nodos cuyo
+    # certificado no se pudo leer. Quien los consume después los encuentra siempre.
+    netxms_huellas: {}
+    netxms_huella_sin_leer: []
+    netxms_huella_escrita: false
 
 # Números de objeto: el error se ve.
 - name: netxms · los que ya están en la vista, para leer su ficha
@@ -132,21 +140,51 @@
 # el agente se reinstala, su certificado es otro y la vista —que fijó el viejo en el primer
 # contacto— lo rechaza (`SYS_AGENT_TLS_CERT_MISMATCH`). El motor miraba sólo la ficha, así que
 # daba por bueno un nodo ciego: se quedó así el 29-nov-2026, con dos equipos en naranja en el
-# mapa y sin que ningún `apply` dijera nada. Aquí se suelta la huella; la vista fija la nueva
-# sola en el contacto siguiente (ADR 0037).
-- name: netxms · a quién hay que soltarle la huella del agente
+# mapa y sin que ningún `apply` dijera nada. Aquí se fija la huella; la vista la acepta en el
+# contacto siguiente (ADR 0037).
+#
+# Lo que se escribe es la huella del certificado que **el invitado tiene**, leída dentro de él
+# por la puerta de siempre, y no un borrado de la fijación: borrarla dejaría que la vista
+# aceptara al primero que se presentara en la dirección del equipo, que es justo lo que
+# consigue un certificado interceptado. Un fallo de huella no distingue un certificado nuevo
+# del agente de uno ajeno; la huella leída sí.
+- name: netxms · a quién hay que mirarle el certificado del agente
   ansible.builtin.set_fact:
-    netxms_huella_plan: >-
-      {{ netxms_agente_nodos | netlabs_netxms_huella_ops(
+    netxms_huella_nodos: >-
+      {{ netxms_agente_nodos | netlabs_netxms_huella_nodos(
            netxms_censo, netxms_agente_fichas | default([], true)) }}
   when: netxms_agente_nodos | length > 0
 
-- name: netxms · la huella que hay que soltar
+- name: netxms · leer el certificado del agente de cada nodo, dentro del nodo
+  include_tasks: netxms_huella_lee.yml
+  loop: "{{ netxms_huella_nodos }}"
+  loop_control: {loop_var: netxms_nodo, label: "{{ netxms_nodo.nombre }}"}
+  when: netxms_huella_nodos | length > 0
+
+# Un nodo cuyo certificado no se pudo leer queda como estaba, y se dice: dejarlo en silencio
+# sería volver al `apply` en verde con el equipo ciego en el mapa.
+- name: netxms · los nodos cuyo certificado no se pudo leer
+  ansible.builtin.debug:
+    msg: >-
+      la huella de {{ netxms_huella_sin_leer | join(', ') }} se queda como está: no se pudo
+      leer el certificado de su agente. Sin el certificado que el invitado tiene de verdad no
+      hay a quién autorizar, y soltar la fijación aceptaría a cualquiera que se ponga en su
+      dirección.
+  when: netxms_huella_sin_leer | length > 0
+
+- name: netxms · a quién se le fija la huella del agente
+  ansible.builtin.set_fact:
+    netxms_huella_plan: >-
+      {{ netxms_huella_nodos | netlabs_netxms_huella_ops(
+           netxms_huellas | default({}, true)) }}
+  when: netxms_huella_nodos | length > 0
+
+- name: netxms · la huella que hay que fijar
   ansible.builtin.debug:
     msg: "{{ netxms_huella_plan | map(attribute='effect') | list }}"
   when: netxms_huella_plan | length > 0
 
-- name: netxms · soltar la huella del agente que la vista se quedó vieja
+- name: netxms · fijar la huella del agente que la vista se quedó vieja
   include_tasks: interior_ssh.yml
   vars:
     interior_descripcion: "netxms · {{ netxms_op.effect }}"
@@ -158,3 +196,36 @@
   loop: "{{ netxms_huella_plan }}"
   loop_control: {loop_var: netxms_op, label: "{{ netxms_op.effect }}"}
   when: netxms_huella_plan | length > 0
+
+# El ayudante deja la vista parada para escribir la ficha y la vuelve a arrancar; que haya
+# llegado a escribir algo lo dice él con la marca `CAMBIO:1` (sin ella, nada se tocó). De ahí
+# sale si hay que esperar a que atienda: un servicio que vuelve a arrancar tarda en abrir su
+# puerto, y `netxms_mapa.yml` consulta el API en esta misma pasada, sin reintentos.
+- name: netxms · si la huella se llegó a escribir
+  ansible.builtin.set_fact:
+    netxms_huella_escrita: "{{ 'CAMBIO:1' in (interior.stdout | default('')) }}"
+  when: netxms_huella_plan | length > 0
+
+# El tope no se supone: `netlabs_netxms_espera_cmd` sondea el puerto del API hasta 60 veces con
+# tres segundos entre intentos, y agotarlo es un fallo que se dice, no un aviso.
+- name: netxms · esperar a que el servicio vuelva a atender tras fijar la huella
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · esperar a que el servicio vuelva a atender"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_falla: false
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_puerto_api | netlabs_netxms_espera_cmd }}"
+  when: netxms_huella_escrita | default(false) | bool
+
+- name: netxms · la huella se fijó, pero la vista no vuelve a atender
+  ansible.builtin.fail:
+    msg: >-
+      El servicio de gestión se reinició para fijar la huella del agente y no vuelve a atender
+      en su puerto: la vista se ha quedado en pie de barro y el mapa de este laboratorio no se
+      puede escribir. Mira el servicio dentro del invitado antes de seguir.
+  when: >-
+    netxms_huella_escrita | default(false) | bool
+    and 'LISTO' not in (interior.stdout | default(''))
