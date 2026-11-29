@@ -8,6 +8,10 @@
 #              que interpretar heredocs línea a línea.
 #              No se instala nada que necesite red para llegar hasta aquí: el túnel es
 #              lo primero que se abre.
+# LÍMITES:     el invitado de gestión tiene que existir ya y su consola estar viva: aquí no
+#              se crea —eso es `apply --site` y su site.yml—. Si el invitado no tiene salida
+#              hacia el nodo de control, el túnel no sube y no hay nada que esta vía pueda
+#              hacer; y sólo refresca el guion, no reinicia el servicio si no cambió.
 # VER:         docs/decisiones/0002-arranque-del-servicio-de-gestion.md
 
 from __future__ import annotations
