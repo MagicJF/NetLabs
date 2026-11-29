@@ -25,7 +25,9 @@ from dataclasses import dataclass, field
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # Un worktree recién creado puede ser de un agente que todavía está trabajando: el
-# aseo semanal no debe arrebatárselo a mitad. Una hora es de sobra para un `apply`.
+# aseo no debe arrebatárselo a mitad. Una hora es de sobra para un `apply`. Esta
+# gracia es lo que permite asear justo después de cada mezcla sin llevarse por
+# delante el worktree del agente que está corrigiendo el PR siguiente.
 GRACIA_MINUTOS = 60
 
 
