@@ -84,6 +84,10 @@ RAIZ_PERMITIDA = {
     # punto-directorio deja de revisar, su check obligatorio no se pronuncia y el PR se
     # queda cerrado sin que nada lo explique. Se queda aquí por eso, no por descuido.
     "greptile.json",
+    # Un artefacto de un tercero que el motor sirve **parcheado** (ADR 0029): su fuente,
+    # su receta de construcción y sus huellas. No vive dentro del motor porque no es
+    # motor —no converge nada— ni dentro de un laboratorio, porque no es de uno solo.
+    "parches",
 }
 MOTOR_PERMITIDO = {"playbooks", "tasks", "filter_plugins", "tools", "tests"}
 

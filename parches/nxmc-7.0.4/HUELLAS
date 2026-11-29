@@ -1,0 +1,12 @@
+# Huellas del parche de la consola (ADR 0029, adenda del 29-nov-2026).
+# Se leen con `cut -d' ' -f2`: una línea por artefacto, la etiqueta primero.
+#
+# El WAR de partida es el que publica NetXMS: 53 745 387 bytes.
+oficial 5f0641d40746dc383328ce015d1d0ec74de06495d358a37599a296ed97f8b4e5
+# El que sirve el laboratorio: el mismo con tres clases recompiladas. 53 744 562 bytes,
+# publicado como adjunto de la versión `nxmc-7.0.4-parche-1` de este repositorio.
+parcheado 56612f33ee5b26f048e0e99f9f1d37422abfa4bbfb3a48178337de23f5547d8a
+# Las tres clases que cambian, tal y como las produce `construye.sh` con javac 21.
+clase AgentExplorer.class 748e6481c808c769fa86cfe259edca81c726b267f199664f31e189230dd72fde
+clase AgentExplorer$2.class 14a6b31bf35520f9b6687f0dc65f63464d4fd57b9a69c9e27d451cbd1282aa18
+clase AgentExplorer$4.class 1475794fdb075499c50f512c13dc55ad4edae938fbaba578fc934bd6a63f98a1
