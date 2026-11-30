@@ -52,31 +52,16 @@
 # La ficha se lee de los que interesan —los nodos finales con agente—, y no de todo el
 # censo: leer las de todos los laboratorios para escribir uno sería leer de más.
 - name: netxms · leer la ficha de los nodos con agente
-  include_tasks: interior_ssh.yml
+  include_tasks: netxms_fichas.yml
   vars:
-    interior_descripcion: "netxms · leer {{ netxms_agente_ids | length }} ficha(s) de agente"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_agente_ids | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
-  when: netxms_agente_ids | length > 0
+    netxms_fichas_ids: "{{ netxms_agente_ids }}"
+    netxms_fichas_que: "netxms · leer {{ netxms_agente_ids | length }} ficha(s) de agente"
 
 - name: netxms · las fichas de los nodos con agente
-  block:
-    - name: netxms · las fichas de los nodos con agente
-      ansible.builtin.set_fact:
-        netxms_agente_fichas: "{{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}"
-      # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
-      no_log: true
-  rescue:
-    - name: netxms · no se pudieron leer las fichas de los nodos con agente
-      ansible.builtin.fail:
-        msg: >-
-          Falló «{{ ansible_failed_task.name }}»:
-          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
-  when: netxms_agente_ids | length > 0
+  ansible.builtin.set_fact:
+    netxms_agente_fichas: "{{ netxms_fichas_detalle }}"
+  # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
+  no_log: true
 
 # El tope de la espera no se supone: se **deriva** del intervalo real de sondeo de la
 # vista. Vive en la configuración del servicio (`Objects.ConfigurationPollingInterval`) y

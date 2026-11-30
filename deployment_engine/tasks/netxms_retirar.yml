@@ -60,24 +60,17 @@
          | map(attribute='id') | list }}
 
 - name: netxms · leer las fichas de los equipos de la vista
-  include_tasks: interior_ssh.yml
-  when: netxms_censo_ids | length > 0
+  include_tasks: netxms_fichas.yml
   vars:
-    interior_descripcion: "netxms · leer las fichas de los equipos"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_censo_ids | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
+    netxms_fichas_ids: "{{ netxms_censo_ids }}"
+    netxms_fichas_que: "netxms · leer las fichas de los equipos"
 
 - name: netxms · qué equipos de la vista son del laboratorio, y cuáles lo parecen
   ansible.builtin.set_fact:
     netxms_restos: >-
-      {{ {'suyos': [], 'dudosos': []} if netxms_censo_ids | length == 0
-         else interior.stdout | default('{}', true) | from_json
-              | netlabs_netxms_restos_de(lab.lab, lab.nodes | map(attribute='role') | list,
-                                         lab.address_spaces | default([])) }}
+      {{ netxms_fichas_detalle | netlabs_netxms_restos_de(lab.lab,
+           lab.nodes | map(attribute='role') | list,
+           lab.address_spaces | default([])) }}
 
 - name: netxms · los registros que se llaman como el laboratorio pero no llevan su marca
   ansible.builtin.debug:
@@ -142,21 +135,13 @@
 # equipo. Por eso no siempre lleva marca —las de antes del marcado no la llevan— y se
 # reconocen también por el espacio de direcciones del laboratorio, que es suyo por
 # contrato. Las que llevan la marca de otro se dicen y no se tocan.
-- name: netxms · leer el censo de subredes de la vista
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · leer el censo de subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+- name: netxms · leer el censo de subredes, con la marca de cada ficha
+  include_tasks: netxms_subredes_censo.yml
 
 - name: netxms · las subredes del laboratorio, y las ajenas que ocupan su espacio
   ansible.builtin.set_fact:
     netxms_subredes_restos: >-
-      {{ interior.stdout | default('[]', true) | from_json
+      {{ netxms_subredes_leidas | default([], true)
          | netlabs_netxms_subredes_borrar_ops(
               lab.address_spaces | default([]), lab.lab, netxms_api) }}
 
@@ -243,49 +228,25 @@
          | map(attribute='id') | list }}
 
 - name: netxms · releer las fichas de los equipos tras la retirada
-  include_tasks: interior_ssh.yml
-  when: netxms_censo_ids_tras | length > 0
+  include_tasks: netxms_fichas.yml
   vars:
-    interior_descripcion: "netxms · releer las fichas de los equipos"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_censo_ids_tras | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
+    netxms_fichas_ids: "{{ netxms_censo_ids_tras }}"
+    netxms_fichas_que: "netxms · releer las fichas de los equipos"
 
 - name: netxms · las fichas que devolvió la vista tras la retirada
-  block:
-    - name: netxms · las fichas que devolvió la vista tras la retirada
-      ansible.builtin.set_fact:
-        netxms_fichas_tras: >-
-          {{ {} if netxms_censo_ids_tras | length == 0
-             else interior.stdout | default('{}', true) | from_json }}
-      # La ficha trae `sshPassword`: esta relectura abarca TODOS los equipos que quedan —también
-      # los de otros laboratorios—, y con la salida detallada de Ansible esas claves acabarían en
-      # logs/. Se calla la tarea, como la lectura equivalente de `netlabs apply` (`netxms.yml`).
-      no_log: true
-  rescue:
-    - name: netxms · no se pudieron leer las fichas tras la retirada
-      ansible.builtin.fail:
-        msg: >-
-          Falló «{{ ansible_failed_task.name }}»:
-          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+  ansible.builtin.set_fact:
+    netxms_fichas_tras: "{{ netxms_fichas_detalle }}"
+  # La ficha trae `sshPassword`: esta relectura abarca TODOS los equipos que quedan —también
+  # los de otros laboratorios—, y con la salida detallada de Ansible esas claves acabarían en
+  # logs/. Se calla la tarea, como la lectura equivalente de `netlabs apply` (`netxms.yml`).
+  no_log: true
 
-- name: netxms · releer el censo de subredes tras la retirada
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · releer el censo de subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+- name: netxms · releer el censo de subredes tras la retirada, con su marca
+  include_tasks: netxms_subredes_censo.yml
 
 - name: netxms · las subredes que la vista sigue teniendo tras la retirada
   ansible.builtin.set_fact:
-    netxms_subredes_tras: "{{ interior.stdout | default('[]', true) | from_json }}"
+    netxms_subredes_tras: "{{ netxms_subredes_leidas | default([], true) }}"
 
 - name: netxms · releer los mapas de la raíz tras la retirada
   include_tasks: interior_ssh.yml

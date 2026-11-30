@@ -1,0 +1,31 @@
+# PROPÓSITO:   leer la ficha de un puñado de objetos de la vista, en tandas que el API
+#              admite. `/objects/details` da la ficha de hasta 500 objetos por petición
+#              (medido, ADR 0003), y por encima de ese tope falla la llamada entera: pedir
+#              el censo de un sitio grande de una vez dejaba al motor sin las fichas que
+#              `apply` y `destroy` necesitan, y el mismo laboratorio se comportaba distinto
+#              según cuántas subredes tuviera el sitio alrededor.
+# INVARIANTES: se entra con `netxms_fichas_ids` y se sale con `netxms_fichas_detalle`, la
+#              lista de fichas que devolvió el API —reunida de todas las tandas, en el
+#              orden en que se pidieron—, que es lista vacía si no había nada que leer. No
+#              se deja ninguna tanda a medias: si una falla, se dice y se para, porque una
+#              lectura incompleta haría que el motor tomara una subred marcada por «sin
+#              marca» y volviera a escribirla, o que diera por limpio un destroy que no lo
+#              está. Se llama con `curl` desde DENTRO del invitado de gestión, por la
+#              puerta de siempre; el testigo va por la entrada estándar y ninguna respuesta
+#              se imprime —la ficha trae la credencial del equipo—.
+# LÍMITES:     no decide qué objetos son del laboratorio —eso lo dice quien llama, con el
+#              censo— ni qué hacer con las fichas: sólo las reúne. No parte una tanda para
+#              reintentarla a medias: un fallo es un fallo.
+# VER:         docs/decisiones/0003-registrar-los-equipos-en-la-vista.md;
+#              deployment_engine/tools/converge.py (`netxms_fichas_tandas`)
+
+- name: netxms · las fichas, de cero
+  ansible.builtin.set_fact:
+    netxms_fichas_detalle: []
+
+- name: netxms · leer las fichas por tandas
+  include_tasks: netxms_fichas_tanda.yml
+  when: netxms_fichas_ids | length > 0
+  loop: "{{ netxms_fichas_ids | netlabs_netxms_fichas_tandas }}"
+  loop_control:
+    label: "{{ item | length }} objeto(s)"

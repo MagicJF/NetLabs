@@ -33,23 +33,15 @@
   # Números de objeto, no credenciales: el error se ve.
 
 - name: netxms · leer el detalle de las interfaces, con su vecina
-  include_tasks: interior_ssh.yml
-  when: netxms_interfaces_ids | length > 0
+  include_tasks: netxms_fichas.yml
   vars:
-    interior_descripcion: "netxms · leer {{ netxms_interfaces_ids | length }} interfaz(ces)"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_interfaces_ids | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
+    netxms_fichas_ids: "{{ netxms_interfaces_ids }}"
+    netxms_fichas_que: "netxms · leer {{ netxms_interfaces_ids | length }} interfaz(ces)"
 
+# Vecindad de interfaces —nombres, números y direcciones—, no credenciales: se ve.
 - name: netxms · el detalle de las interfaces que ve la vista
   ansible.builtin.set_fact:
-    netxms_interfaces_detalle: >-
-      {{ (interior.stdout | default('{}', true) | from_json).objects | default([], true) }}
-  # Vecindad de interfaces —nombres, números y direcciones—, no credenciales: se ve.
-  when: netxms_interfaces_ids | length > 0
+    netxms_interfaces_detalle: "{{ netxms_fichas_detalle }}"
 
 # --- el contraste con el plano ---------------------------------------------
 - name: netxms · la topología de capa 2 que ve la vista, contra el plano

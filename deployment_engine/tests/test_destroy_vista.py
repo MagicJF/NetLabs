@@ -247,5 +247,47 @@ class LosAvisosDeAnsible(unittest.TestCase):
         self.assertEqual(culpables, [], f"names templados con item en destroy.yml: {culpables}")
 
 
+class ElCensoTomaLaMarcaDeLaFicha(unittest.TestCase):
+    """El censo no trae el comentario; la marca se lee de la ficha.
+
+    Medido en la 7.0.4: `POST /objects/search` devuelve `comments: null` aunque la marca
+    esté puesta, y `GET /objects/{id}` —la ficha— la devuelve. Leer la marca del censo
+    hacía que el `apply` marcara las mismas siete subredes en cada pasada y que el
+    `destroy` no viera la marca de otro laboratorio.
+    """
+
+    def test_una_subred_marcada_que_el_censo_da_sin_comentario_no_se_vuelve_a_marcar(self):
+        censo = [subred(970, "10.71.0.0/28")]                       # comments: null
+        fichas = [subred(970, "10.71.0.0/28", comentario=f"netlabs lab={LAB}")]
+        leidas = converge.netxms_subredes_con_fichas(censo, fichas)
+        self.assertEqual(leidas[0]["comments"], f"netlabs lab={LAB}")
+        self.assertEqual(converge.netxms_subredes_ops(leidas, ESPACIOS, LAB, API)["ops"], [])
+
+    def test_la_marca_de_otro_se_ve_aunque_el_censo_no_la_traiga(self):
+        censo = [subred(900, "10.71.9.0/24")]
+        fichas = [subred(900, "10.71.9.0/24", comentario="netlabs lab=otro_lab")]
+        plan = converge.netxms_subredes_borrar_ops(
+            converge.netxms_subredes_con_fichas(censo, fichas), ESPACIOS, LAB, API)
+        self.assertEqual(plan["ops"], [])
+        self.assertEqual([s["id"] for s in plan["ajenas"]], [900])
+
+    def test_una_subred_sin_ficha_se_queda_como_la_dejó_el_censo(self):
+        censo = [subred(970, "10.71.0.0/28")]
+        self.assertIsNone(converge.netxms_subredes_con_fichas(censo, [])[0]["comments"])
+        self.assertIsNone(converge.netxms_subredes_con_fichas(censo, None)[0]["comments"])
+
+    def test_la_ficha_de_otro_objeto_no_pisa_la_subred(self):
+        censo = [subred(970, "10.71.0.0/28")]
+        fichas = [subred(971, "10.71.1.0/24", comentario="netlabs lab=otro_lab")]
+        self.assertIsNone(converge.netxms_subredes_con_fichas(censo, fichas)[0]["comments"])
+
+    def test_el_apply_y_el_destroy_leen_la_marca_de_la_ficha(self):
+        """Las tres lecturas del censo pasan por el mismo fichero de tareas."""
+        for fichero in ("netxms.yml", "netxms_retirar.yml"):
+            texto = (TAREAS / fichero).read_text(encoding="utf-8")
+            self.assertNotIn("netlabs_netxms_subredes_cmd", texto, fichero)
+            self.assertIn("netxms_subredes_censo.yml", texto, fichero)
+
+
 if __name__ == "__main__":
     unittest.main()
