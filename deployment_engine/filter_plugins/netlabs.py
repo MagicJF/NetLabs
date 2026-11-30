@@ -239,6 +239,8 @@ class FilterModule:
             "netlabs_netxms_marca_cmd": lambda api, id_objeto: converge.netxms_marca_cmd(api, id_objeto),
             "netlabs_netxms_comentario_marcado": lambda actual, lab: converge.netxms_comentario_marcado(actual, lab),
             "netlabs_netxms_subredes_de": lambda objetos, espacios=None, lab="": converge.netxms_subredes_de(objetos, espacios, lab),
+            "netlabs_netxms_subredes_con_fichas":
+                lambda censo=None, fichas=None: converge.netxms_subredes_con_fichas(censo, fichas),
             "netlabs_netxms_subredes_ops": lambda objetos, espacios, lab, api: converge.netxms_subredes_ops(objetos, espacios, lab, api),
             "netlabs_netxms_subredes_borrar_ops": lambda objetos, espacios, lab, api: converge.netxms_subredes_borrar_ops(objetos, espacios, lab, api),
             "netlabs_netxms_vestigios": lambda fichas_nodos, subredes, mapa, lab, equipos=None, espacios=None: converge.netxms_vestigios(fichas_nodos, subredes, mapa, lab, equipos, espacios),

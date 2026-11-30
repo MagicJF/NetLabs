@@ -169,20 +169,12 @@
 # demostrar que las dejó este laboratorio y el destroy tendría que adivinar. Se marca
 # sólo lo que cae en los espacios que el laboratorio declara —la red de gestión y la
 # salida del sitio quedan fuera— y nunca lo que ya lleva la marca de otro.
-- name: netxms · leer el censo de subredes de la vista
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · leer el censo de subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+- name: netxms · leer el censo de subredes, con la marca de cada ficha
+  include_tasks: netxms_subredes_censo.yml
 
 - name: netxms · las subredes que devolvió la vista
   ansible.builtin.set_fact:
-    netxms_subredes: "{{ interior.stdout | default('[]', true) | from_json }}"
+    netxms_subredes: "{{ netxms_subredes_leidas | default([], true) }}"
 
 - name: netxms · qué subredes del laboratorio están sin marcar
   ansible.builtin.set_fact:

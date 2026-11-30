@@ -1,0 +1,44 @@
+# --- el censo de subredes, con la marca que dice su ficha -------------------
+# El censo (`POST /objects/search`) devuelve `comments: null` aunque el objeto lleve su
+# comentario puesto: medido en la 7.0.4, con la marca escrita y `GET /objects/{id}`
+# devolviéndola. Leer la marca del censo tiene dos consecuencias, y las dos se vieron: el
+# `apply` vuelve a marcar cada subred en cada pasada —siete escrituras por pasada— y el
+# `destroy` no distingue «lleva la marca de otro» de «no lleva marca», que es justo la
+# subred que no se puede tocar. Por eso la marca se lee de la ficha, y el censo se queda
+# con lo que sólo él sabe: id, nombre y clase.
+#
+# Deja el resultado en `netxms_subredes_leidas`, ya con el comentario de su ficha.
+- name: netxms · leer el censo de subredes de la vista
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el censo de subredes"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+
+- name: netxms · el censo de subredes tal cual lo devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_subredes_crudo: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+- name: netxms · leer la ficha de las subredes del censo
+  include_tasks: interior_ssh.yml
+  when: netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0
+  vars:
+    interior_descripcion: "netxms · leer la ficha de las subredes"
+    interior_salto: false
+    objetivo: 127.0.0.1
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_subredes_crudo | map(attribute='id') | list | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
+
+- name: netxms · el censo de subredes con la marca que dice su ficha
+  ansible.builtin.set_fact:
+    netxms_subredes_leidas: >-
+      {{ netxms_subredes_crudo | netlabs_netxms_subredes_con_fichas(
+           ((interior.stdout | default('{}', true) | from_json).objects | default([], true))
+           if (netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0)
+           else []) }}

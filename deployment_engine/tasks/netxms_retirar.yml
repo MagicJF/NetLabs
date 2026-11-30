@@ -142,21 +142,13 @@
 # equipo. Por eso no siempre lleva marca —las de antes del marcado no la llevan— y se
 # reconocen también por el espacio de direcciones del laboratorio, que es suyo por
 # contrato. Las que llevan la marca de otro se dicen y no se tocan.
-- name: netxms · leer el censo de subredes de la vista
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · leer el censo de subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+- name: netxms · leer el censo de subredes, con la marca de cada ficha
+  include_tasks: netxms_subredes_censo.yml
 
 - name: netxms · las subredes del laboratorio, y las ajenas que ocupan su espacio
   ansible.builtin.set_fact:
     netxms_subredes_restos: >-
-      {{ interior.stdout | default('[]', true) | from_json
+      {{ netxms_subredes_leidas | default([], true)
          | netlabs_netxms_subredes_borrar_ops(
               lab.address_spaces | default([]), lab.lab, netxms_api) }}
 
@@ -272,20 +264,12 @@
           Falló «{{ ansible_failed_task.name }}»:
           {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
 
-- name: netxms · releer el censo de subredes tras la retirada
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · releer el censo de subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_subredes_cmd }}"
+- name: netxms · releer el censo de subredes tras la retirada, con su marca
+  include_tasks: netxms_subredes_censo.yml
 
 - name: netxms · las subredes que la vista sigue teniendo tras la retirada
   ansible.builtin.set_fact:
-    netxms_subredes_tras: "{{ interior.stdout | default('[]', true) | from_json }}"
+    netxms_subredes_tras: "{{ netxms_subredes_leidas | default([], true) }}"
 
 - name: netxms · releer los mapas de la raíz tras la retirada
   include_tasks: interior_ssh.yml

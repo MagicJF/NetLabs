@@ -3415,6 +3415,33 @@ def netxms_comentario_marcado(actual: str | None, lab: str) -> str:
     return f"{actual} {netxms_marca_de(lab)}".strip()
 
 
+def netxms_subredes_con_fichas(censo: list | None, fichas: list | None) -> list:
+    """Las subredes del censo con el comentario que trae su ficha.
+
+    El censo (`POST /objects/search`) devuelve `comments: null` aunque el objeto lo
+    tenga —medido en la 7.0.4, con la marca puesta y `GET /objects/{id}` devolviéndola—.
+    Leer la marca del censo hacía que una subred ya marcada se viera sin marca: el
+    `apply` la volvía a marcar en cada pasada (siete escrituras por pasada, medidas) y el
+    `destroy` no distinguía la marca de otro laboratorio de la ausencia de marca, que es
+    justo la que no se puede tocar. La ficha sí trae el comentario; el censo se queda con
+    lo que sólo él sabe (id, nombre, clase) y la marca la pone la ficha.
+    """
+    por_id = {}
+    for ficha in fichas or []:
+        if not isinstance(ficha, dict) or ficha.get("id") is None:
+            continue
+        if ficha.get("comments"):
+            por_id[int(ficha["id"])] = ficha["comments"]
+    subredes = []
+    for subred in censo or []:
+        if not isinstance(subred, dict):
+            continue
+        if subred.get("id") is not None and int(subred["id"]) in por_id:
+            subred = {**subred, "comments": por_id[int(subred["id"])]}
+        subredes.append(subred)
+    return subredes
+
+
 def netxms_subredes_ops(objetos: list | None, espacios: list | None, lab: str,
                         api: str) -> dict:
     """Lo que hay que escribir para que las subredes del laboratorio lleven su marca.
