@@ -1988,6 +1988,39 @@ class ElRegistroEnLaVista(unittest.TestCase):
         self.assertEqual(json.loads(converge.netxms_fichas_cuerpo(ids)), {"ids": [5, 7, 9]})
 
 
+class LasFichasSePidenPorTandas(unittest.TestCase):
+    """La lectura de fichas cabe en lo que el API admite por petición.
+
+    Demuestra que un sitio con más objetos que el tope no deja al motor sin las fichas: los
+    identificadores se parten en tandas de como mucho 500 —lo que `/objects/details` admite
+    de una vez (ADR 0003)— sin perder ni reordenar ninguno, y cada tanda se pide en su
+    propia petición. Sin esto, un laboratorio pequeño fallaba en un sitio grande, porque la
+    marca de cada subred se lee de su ficha y la lectura entera se caía con ella.
+    """
+
+    def test_parte_en_tandas_del_tope_y_no_pierde_ninguno(self):
+        ids = list(range(1, 1202))
+        tandas = converge.netxms_fichas_tandas(ids)
+        self.assertEqual([len(tanda) for tanda in tandas], [500, 500, 201])
+        self.assertEqual([numero for tanda in tandas for numero in tanda], ids)
+        for tanda in tandas:
+            self.assertLessEqual(len(json.loads(converge.netxms_fichas_cuerpo(tanda))["ids"]), 500)
+
+    def test_pasarse_del_tope_por_uno_ya_es_otra_tanda(self):
+        """501 identificadores son dos tandas: el tope es 500, no «hasta 501»."""
+        tandas = converge.netxms_fichas_tandas(list(range(1, 502)))
+        self.assertEqual([len(tanda) for tanda in tandas], [500, 1])
+
+    def test_sin_nada_que_leer_no_hay_ninguna_peticion(self):
+        """La lista vacía da cero tandas: sin objetos no se gasta ni una llamada al API."""
+        self.assertEqual(converge.netxms_fichas_tandas([]), [])
+        self.assertEqual(converge.netxms_fichas_tandas(None), [])
+
+    def test_un_identificador_repetido_se_pide_una_vez(self):
+        """El mismo objeto nombrado dos veces no gasta dos sitios de la tanda."""
+        self.assertEqual(converge.netxms_fichas_tandas([9, 5, 9, "5"]), [[9, 5]])
+
+
 class ElIconoQueLaVistaDibuja(unittest.TestCase):
     """La imagen con la que la vista dibuja cada equipo, y de dónde sale ese dato.
 

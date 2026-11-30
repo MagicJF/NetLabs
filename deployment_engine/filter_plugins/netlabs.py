@@ -246,6 +246,7 @@ class FilterModule:
             "netlabs_netxms_vestigios": lambda fichas_nodos, subredes, mapa, lab, equipos=None, espacios=None: converge.netxms_vestigios(fichas_nodos, subredes, mapa, lab, equipos, espacios),
             "netlabs_netxms_fichas_cmd": lambda api: converge.netxms_fichas_cmd(api),
             "netlabs_netxms_fichas_cuerpo": lambda ids=None, api=None: converge.netxms_fichas_cuerpo(ids),
+            "netlabs_netxms_fichas_tandas": lambda ids=None: converge.netxms_fichas_tandas(ids),
             "netlabs_netxms_ids": lambda nodes, encontrados: converge.netxms_ids(nodes, encontrados),
             # El agente de los nodos finales: el motor lo instala y espera con tope a que
             # la vista lo vea (ADR 0019, P2). El tope sale del intervalo de sondeo **leído
