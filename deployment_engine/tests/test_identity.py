@@ -511,10 +511,10 @@ class LaSalidaDeUnaSede(unittest.TestCase):
         promete que atiende consultas DNS por esa pata).
         """
         env = copy.deepcopy(entorno())
-        env["salida"]["prueba"] = "192.0.2.7"
-        self.assertNotIn("192.0.2.7", [str(s) for s in env["dns"]["servers"]])
+        env["salida"]["prueba"] = "8.8.4.4"
+        self.assertNotIn("8.8.4.4", [str(s) for s in env["dns"]["servers"]])
         plan = identity.plan(mundo(), laboratorio("f_acme_cuatro_departamentos"), env)
-        self.assertEqual({s["prueba"] for s in plan["salidas"]}, {"192.0.2.7"})
+        self.assertEqual({s["prueba"] for s in plan["salidas"]}, {"8.8.4.4"})
 
     def test_sin_salida_no_hay_nada_que_sonde(self):
         plan = identity.plan(mundo(), laboratorio("d_acme_dos_sedes"), entorno())
@@ -540,6 +540,23 @@ class LaSalidaDeUnaSede(unittest.TestCase):
         env["salida"]["prueba"] = "un-nombre"
         with self.assertRaisesRegex(identity.LabError, "no es una dirección"):
             identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+
+    def test_un_destino_de_sondeo_de_casa_no_demuestra_la_salida(self):
+        """El destino tiene que salir de casa, o el sondeo no prueba la traducción.
+
+        Una dirección interna contesta aunque el nodo no traduzca nada: la puerta del
+        tramo de salida responde al ping porque el filtro del nodo se lo permite a
+        propósito (ADR 0018), y la gestión y la LAN del hipervisor están a un salto. Elegir
+        una dejaría pasar el `apply` sin demostrar la salida que anuncia, que es justo lo
+        que el sondeo existe para no hacer.
+        """
+        for interna in ("172.30.10.1", "172.30.0.1", "10.30.0.1", "192.168.1.1",
+                        "127.0.0.1", "169.254.169.254", "100.64.0.1"):
+            with self.subTest(destino=interna):
+                env = copy.deepcopy(entorno())
+                env["salida"]["prueba"] = interna
+                with self.assertRaisesRegex(identity.LabError, "no es una dirección pública"):
+                    identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
 
 
 class ElSwitch(unittest.TestCase):

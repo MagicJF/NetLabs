@@ -816,12 +816,26 @@ def validate(lab: dict, env: dict) -> None:
                     "ella no hay con qué demostrar que la sede sale"
                 )
             try:
-                ipaddress.ip_address(str(prueba))
+                destino = ipaddress.ip_address(str(prueba))
             except ValueError as exc:
                 raise LabError(
                     f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
                     f"dirección: {exc}"
                 ) from exc
+            # Una dirección de casa contesta aunque el nodo no traduzca: la puerta del
+            # tramo de salida responde al ping porque el filtro del nodo se lo permite
+            # expresamente (ADR 0018), y la red de gestión y la LAN del hipervisor están a
+            # un salto. Elegir una de ellas deja pasar el `apply` sin demostrar la salida
+            # que el sitio anuncia —el silencio tiene que significar «no sale»—, así que el
+            # destino es público o no hay prueba.
+            if not destino.is_global:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
+                    "dirección pública: una dirección de casa contesta aunque el nodo no "
+                    "traduzca (la puerta del tramo responde al ping por el filtro del nodo, "
+                    "ADR 0018), así que desde ella no se prueba la salida. Declara una "
+                    "dirección de internet que conteste a ICMP por la pata de salida"
+                )
             salida = ipaddress.ip_network(salon, strict=False)
             if not cidr.subnet_of(salida):
                 raise LabError(
