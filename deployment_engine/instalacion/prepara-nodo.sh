@@ -78,10 +78,12 @@ lineas = [
     "    bridge-ports none",
     "    bridge-stp off",
     "    bridge-fd 0",
+    # El reenvío va SIEMPRE, también con `--sin-nat`: si el nodo enruta sin NAT, sin
+    # esta orden los invitados pierden la salida en el primer reinicio.
+    "    post-up echo 1 > /proc/sys/net/ipv4/ip_forward",
 ]
 if nat == "1":
     lineas += [
-        "    post-up echo 1 > /proc/sys/net/ipv4/ip_forward",
         f"    post-up sh -c 'iptables -t nat -C POSTROUTING -s {cidr} -o {salida} -j MASQUERADE "
         f"2>/dev/null || iptables -t nat -A POSTROUTING -s {cidr} -o {salida} -j MASQUERADE'",
         f"    post-down sh -c 'iptables -t nat -D POSTROUTING -s {cidr} -o {salida} -j MASQUERADE "

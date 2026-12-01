@@ -331,6 +331,9 @@ def _arreglos(env: dict, secrets: dict) -> None:
 def _descargar_plantilla(env: dict, secrets: dict) -> None:
     proxmox = env["proxmox"]
     deposito, _, fichero = str(proxmox["template_lxc"]).partition(":")
+    # `aplinfo` quiere el NOMBRE del fichero, no el volumen con su tipo delante: con
+    # `vztmpl/…` contesta 400 y la reparación deja el nodo sin plantilla.
+    fichero = pathlib.PurePosixPath(fichero).name
     print(f"descargando {fichero} en {deposito} por el API (aplinfo)…")
     upid = _api(secrets, f"/nodes/{proxmox['node']}/aplinfo", "POST",
                 {"storage": deposito, "template": fichero})
