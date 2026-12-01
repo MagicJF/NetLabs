@@ -59,9 +59,10 @@
 
 - name: "salida · lo que dijo el sondeo desde {{ salida.role }}"
   ansible.builtin.set_fact:
-    salida_recibidos: >-
-      {{ (salida_ping.json[0].received | default(0, true) | int)
-         if (salida_ping.json is defined and salida_ping.json | length > 0) else 0 }}
+    # `/tool/ping` contesta una fila por paquete y el contador vive en cada una: la
+    # primera todavía dice cero aunque las siguientes vuelvan. El filtro lee todas y se
+    # queda con el último contador; quedarse con la primera fila paraba una salida sana.
+    salida_recibidos: "{{ (salida_ping.json | default([])) | netlabs_ping_recibidos }}"
 
 - name: "salida · {{ salida.red }} no llega al mundo"
   ansible.builtin.assert:

@@ -47,6 +47,30 @@ class LasDireccionesVivas(unittest.TestCase):
             filtros.netlabs_direcciones_vivas([{"vmid": 100}], "10.30.0.0/24")
 
 
+class LasRespuestasDelSondeoDeSalida(unittest.TestCase):
+    """El sondeo cuenta lo que contó RouterOS en toda su lista, no sólo en la primera fila.
+
+    `/tool/ping` contesta una fila por paquete y el contador de recibidos va en cada una:
+    si el primer paquete se pierde y los siguientes vuelven, mirar sólo la primera fila
+    paraba un laboratorio cuya salida funcionaba, diciendo que no había vuelto ninguno.
+    """
+
+    def test_un_primer_paquete_perdido_no_esconde_los_que_vuelven(self):
+        respuesta = [{"seq": 0, "received": 0}, {"seq": 1, "received": 1},
+                     {"seq": 2, "received": 3, "sent": 3}]
+        self.assertEqual(filtros.netlabs_ping_recibidos(respuesta), 3)
+
+    def test_sin_filas_ni_con_el_error_del_api_hay_respuestas(self):
+        # Un sondeo agotado deja la respuesta sin la lista, y el API puede contestar con
+        # un mapa de error: las dos cosas son «no volvió ninguno», no una excepción que
+        # tape el mensaje del play.
+        self.assertEqual(filtros.netlabs_ping_recibidos(None), 0)
+        self.assertEqual(filtros.netlabs_ping_recibidos([]), 0)
+        self.assertEqual(
+            filtros.netlabs_ping_recibidos({"error": 400, "message": "no such host"}), 0)
+        self.assertEqual(filtros.netlabs_ping_recibidos([{"seq": 0}]), 0)
+
+
 class LosRecursosEscritos(unittest.TestCase):
     def test_pega_el_config_leido_y_respeta_el_que_no_lo_tiene(self):
         mundo = {"invitados": [{"vmid": 100, "cores": 1}, {"vmid": 101, "cores": 4}]}
