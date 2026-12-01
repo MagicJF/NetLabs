@@ -1,32 +1,29 @@
 #!/usr/bin/env bash
 # PROPÓSITO:   dejar un Proxmox recién instalado en condiciones de hospedar netlabs:
-#              la red de gestión con su dirección y su NAT, y las dos imágenes que el
-#              motor espera (la plantilla LXC y el disco del CHR).
-# INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red
-#              del nodo: sólo su bloque marcado dentro de /etc/network/interfaces (PVE no
-#              lee las interfaces declaradas en interfaces.d, así que el bloque va ahí).
-#              El puente lleva la marca `netlabs site=management` porque es la misma
-#              que escribe `apply --site`; si no la llevara, el motor creería que el
-#              puente es de otro y se pararía antes de desplegar nada.
+#              la salida hacia internet de la red de gestión (NAT y reenvío) y las dos
+#              imágenes que el motor espera (la plantilla LXC y el disco del CHR).
+# INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red del
+#              nodo: escribe UN fichero propio de systemd, marcado, y lo reemplaza entero.
+#              No crea el puente ni le pone dirección: eso lo hace `apply --site` por el
+#              API, que sí sabe (medido: `POST /nodes/<nodo>/network` con address/netmask).
 # LÍMITES:     lo ejecuta una persona con root en el nodo, UNA vez. No es una sexta vía
-#              del motor: el motor sigue hablando sólo por la API (AGENTS.md §3.1). Lo
-#              que la API no puede hacer —dar dirección y NAT a un puente— vive aquí.
-# VER:         docs/instalacion.md; docs/decisiones/0001
+#              del motor: el motor sigue hablando sólo por la API (AGENTS.md §3.1). Lo que
+#              la API no sabe hacer es NAT —ni descomprimir el .zip de MikroTik— y eso
+#              vive aquí. El puente puede no existir todavía: la regla de NAT va por
+#              subred, no por interfaz, así que se puede poner antes de crearlo.
+# VER:         docs/instalacion.md; docs/decisiones/0001, 0039
 
 set -euo pipefail
 
-PUENTE=vmbr30
 CIDR=10.30.0.0/16
 SALIDA=vmbr0
 NAT=1
 CHR=7.25.1
 PLANTILLA=debian-13-standard_13.6-1_amd64.tar.zst
-FICHERO=/etc/network/interfaces.d/netlabs-gestion
-MARCA="netlabs site=management"
+UNIDAD=/etc/systemd/system/netlabs-nat.service
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --puente) PUENTE=$2; shift 2 ;;
         --cidr) CIDR=$2; shift 2 ;;
         --salida) SALIDA=$2; shift 2 ;;
         --sin-nat) NAT=0; shift ;;
@@ -40,79 +37,34 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "hay que ejecutarlo como root, en el nodo" >&2; exit 1; }
 command -v pveversion >/dev/null || { echo "esto no parece un nodo Proxmox" >&2; exit 1; }
 
-# La dirección del puente es la puerta del espacio de gestión: la primera del tramo.
-leer() { python3 - "$1" <<'PY'
-import ipaddress, sys
-red = ipaddress.ip_network(sys.argv[1], strict=False)
-print(red[1])
-print(red.netmask)
-PY
-}
-DIRECCION=$(leer "$CIDR" | sed -n 1p)
-MASCARA=$(leer "$CIDR" | sed -n 2p)
-
-echo "== red de gestión =="
-# Si el puente ya está declarado y no es nuestro bloque, es de otro: adoptarlo sería
-# llevarse por delante una red que no pedimos. Se dice y se para.
-nuestro_bloque() { grep -qs "BEGIN netlabs" /etc/network/interfaces; }
-declarado() { grep -rqsE "^iface[[:space:]]+$PUENTE[[:space:]]" /etc/network/interfaces \
-                  /etc/network/interfaces.d/ 2>/dev/null; }
-if ! nuestro_bloque && { declarado || ip link show "$PUENTE" >/dev/null 2>&1; }; then
-    echo "  $PUENTE ya está declarado en este nodo y no es de netlabs." >&2
-    echo "  Elige otro puente (--puente) o retíralo a mano; no se toca una red ajena." >&2
-    exit 1
-fi
-# El bloque va en el fichero PRINCIPAL y no en interfaces.d: Proxmox lo dice en su
-# cabecera —«PVE ... will NOT read its network configuration from sourced files»— y
-# una interfaz declarada en interfaces.d no la ve ni `ifup` ni su propia API. El bloque
-# se reemplaza entero entre sus dos marcas, así que repetir la orden no lo duplica.
-python3 - "$PUENTE" "$DIRECCION" "$MASCARA" "$CIDR" "$SALIDA" "$NAT" "$MARCA" <<'PY'
-import pathlib, re, sys
-puente, direccion, mascara, cidr, salida, nat, marca = sys.argv[1:8]
-lineas = [
-    "# BEGIN netlabs — red de gestión. Generado por prepara-nodo.sh; no editar a mano.",
-    f"auto {puente}",
-    f"iface {puente} inet static",
-    f"    address {direccion}",
-    f"    netmask {mascara}",
-    "    bridge-ports none",
-    "    bridge-stp off",
-    "    bridge-fd 0",
-    # El reenvío va SIEMPRE, también con `--sin-nat`: si el nodo enruta sin NAT, sin
-    # esta orden los invitados pierden la salida en el primer reinicio.
-    "    post-up echo 1 > /proc/sys/net/ipv4/ip_forward",
-]
-if nat == "1":
-    lineas += [
-        f"    post-up sh -c 'iptables -t nat -C POSTROUTING -s {cidr} -o {salida} -j MASQUERADE "
-        f"2>/dev/null || iptables -t nat -A POSTROUTING -s {cidr} -o {salida} -j MASQUERADE'",
-        f"    post-down sh -c 'iptables -t nat -D POSTROUTING -s {cidr} -o {salida} -j MASQUERADE "
-        "2>/dev/null || true'",
-    ]
-lineas += [f"# {marca}", "# END netlabs"]
-bloque = "\n".join(lineas) + "\n"
-ruta = pathlib.Path("/etc/network/interfaces")
-texto = ruta.read_text()
-patron = re.compile(r"# BEGIN netlabs .*?# END netlabs\n", re.S)
-texto = patron.sub(bloque, texto, count=1) if patron.search(texto) else texto.rstrip("\n") + "\n\n" + bloque
-ruta.write_text(texto)
-PY
-if ip link show "$PUENTE" >/dev/null 2>&1; then
-    echo "  $PUENTE ya existe; se deja como está (el NAT se asegura abajo)"
-else
-    ifup "$PUENTE"
-fi
-# Nunca `ifreload -a`: recargar todas las interfaces de un nodo en producción puede
-# tumbar el puente por el que estás entrando. Sólo se toca el puente de gestión.
-if ! ip -4 addr show dev "$PUENTE" | grep -q "inet $DIRECCION/"; then
-    ip addr add "$DIRECCION/$MASCARA" dev "$PUENTE" 2>/dev/null || true
-fi
-echo 1 > /proc/sys/net/ipv4/ip_forward
+echo "== salida de la red de gestión =="
+# El reenvío y el NAT viven en una unidad de systemd y no en `post-up` de una interfaz:
+# el puente ya no lo crea este guion, y una regla que cuelga de una interfaz que otro
+# crea después no se ejecutaría nunca. Por subred, en cambio, vale aunque el puente no
+# exista todavía: los invitados salen en cuanto el motor lo levanta.
+REGLAS=""
 if [ "$NAT" -eq 1 ]; then
-    iptables -t nat -C POSTROUTING -s "$CIDR" -o "$SALIDA" -j MASQUERADE 2>/dev/null ||
-        iptables -t nat -A POSTROUTING -s "$CIDR" -o "$SALIDA" -j MASQUERADE
+    REGLAS="ExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE'"
 fi
-echo "  $PUENTE = $DIRECCION/$MASCARA, NAT por $SALIDA -> $([ "$NAT" -eq 1 ] && echo sí || echo no)"
+cat > "$UNIDAD" <<EOF
+# netlabs — salida de la red de gestión. Generado por prepara-nodo.sh; no editar a mano.
+[Unit]
+Description=netlabs: reenvío y NAT de la red de gestión ($CIDR)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
+$REGLAS
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now netlabs-nat.service >/dev/null
+echo "  NAT por $SALIDA para $CIDR -> $([ "$NAT" -eq 1 ] && echo sí || echo no) (netlabs-nat.service)"
 
 echo "== plantilla LXC =="
 CACHE=/var/lib/vz/template/cache
@@ -145,4 +97,5 @@ else
 fi
 
 echo
-echo "nodo listo. Lo que falta por API lo comprueba: ./netlabs prepara"
+echo "nodo listo. El puente y su dirección los pone: ./netlabs --sitio <carpeta> apply --site"
+echo "lo demás lo comprueba: ./netlabs --sitio <carpeta> prepara"

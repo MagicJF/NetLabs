@@ -36,6 +36,10 @@
       ansible.builtin.set_fact:
         sitio: "{{ world | netlabs_site(env) }}"
         puente: "{{ world.bridges | selectattr('iface', 'equalto', env.management.bridge) | list }}"
+        # La puerta la deriva el motor del espacio de gestión: el API sí sabe ponerle
+        # dirección a un puente (`address`/`netmask` en /nodes/<nodo>/network, medido);
+        # lo único que no sabe es el NAT, y eso vive en `instalacion/prepara-nodo.sh`.
+        puerta: "{{ env.management.address_space | netlabs_puerta_del_espacio }}"
 
     - name: "sitio · {{ sitio.name }} {{ sitio.vmid }} en {{ sitio.mgmt_address }}"
       ansible.builtin.debug:
@@ -56,7 +60,14 @@
       vars:
         pve_method: POST
         pve_path: "/nodes/{{ env.proxmox.node }}/network"
-        pve_body: {iface: "{{ env.management.bridge }}", type: bridge, autostart: 1, comments: "{{ marca }}"}
+        pve_body:
+          iface: "{{ env.management.bridge }}"
+          type: bridge
+          bridge_ports: ""
+          autostart: 1
+          comments: "{{ marca }}"
+          address: "{{ puerta.address }}"
+          netmask: "{{ puerta.netmask }}"
         pve_do: "crear el puente de gestión"
         pve_status: [200]
       when: puente | length == 0
@@ -74,6 +85,43 @@
         upid: "{{ pve_r.json.data }}"
         pve_do: "aplicar las redes del nodo"
       when: puente | length == 0
+
+    # Un puente que ya existe puede venir de una versión anterior del motor, cuando la
+    # dirección la ponía `prepara-nodo.sh` a mano. Se le da la puerta aquí, y sólo si le
+    # falta: un puente con la dirección puesta no se reescribe en cada pasada.
+    - name: sitio · el puente existe pero no tiene la puerta del espacio
+      ansible.builtin.set_fact:
+        falta_puerta: >-
+          {{ puente | length > 0 and
+             (puente[0].address | default('')) != puerta.address }}
+
+    - include_tasks: ../tasks/pve.yml
+      vars:
+        pve_method: PUT
+        pve_path: "/nodes/{{ env.proxmox.node }}/network/{{ env.management.bridge }}"
+        # La API pide el `type` otra vez al modificar una interfaz existente («type is
+        # missing and it is not optional», medido).
+        pve_body:
+          type: bridge
+          address: "{{ puerta.address }}"
+          netmask: "{{ puerta.netmask }}"
+        pve_do: "dar la puerta {{ puerta.address }} al puente"
+        pve_status: [200]
+      when: falta_puerta | bool
+
+    - include_tasks: ../tasks/pve.yml
+      vars:
+        pve_method: PUT
+        pve_path: "/nodes/{{ env.proxmox.node }}/network"
+        pve_do: "aplicar las redes del nodo"
+        pve_status: [200]
+      when: falta_puerta | bool
+
+    - include_tasks: ../tasks/wait_task.yml
+      vars:
+        upid: "{{ pve_r.json.data }}"
+        pve_do: "aplicar las redes del nodo"
+      when: falta_puerta | bool
 
     - include_tasks: ../tasks/pve.yml
       vars:

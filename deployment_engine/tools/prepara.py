@@ -217,8 +217,8 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     if not puente:
         anota(MAL, f"no existe el puente {gestion['bridge']}",
               f"redes: {', '.join(sorted(redes))}",
-              "lo crea `./netlabs apply --site`, pero con dirección y NAT lo deja "
-              "prepara-nodo.sh (el API no sabe dárselos)")
+              "lo crea `./netlabs apply --site` (con su dirección, por el API); "
+              "el NAT lo pone prepara-nodo.sh")
     else:
         comentario = puente.get("comments") or ""
         if MARCA in comentario:
@@ -237,7 +237,7 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
         else:
             anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta}",
                   f"address: {puente.get('address') or 'ninguna'}",
-                  "la pone prepara-nodo.sh en el nodo (el API no da dirección a un puente)")
+                  "la pone `./netlabs apply --site` al crear el puente")
 
     if env.get("salida", {}).get("uplink"):
         salida = env["salida"]["uplink"]

@@ -155,5 +155,21 @@ class LasBocasSinCableNacenCaidas(unittest.TestCase):
         self.assertNotIn("link_down", cuerpo["net2"])
 
 
+class LaPuertaDelEspacio(unittest.TestCase):
+    """El puente lleva la primera dirección del tramo, con su máscara en puntos."""
+
+    def test_un_slash_16(self):
+        filtros = __import__("deployment_engine.filter_plugins.netlabs",
+                             fromlist=["FilterModule"]).FilterModule().filters()
+        self.assertEqual(filtros["netlabs_puerta_del_espacio"]("10.30.0.0/16"),
+                         {"address": "10.30.0.1", "netmask": "255.255.0.0"})
+
+    def test_un_slash_24_y_una_base_sin_ceros(self):
+        filtros = __import__("deployment_engine.filter_plugins.netlabs",
+                             fromlist=["FilterModule"]).FilterModule().filters()
+        self.assertEqual(filtros["netlabs_puerta_del_espacio"]("192.168.50.0/24"),
+                         {"address": "192.168.50.1", "netmask": "255.255.255.0"})
+
+
 if __name__ == "__main__":
     unittest.main()

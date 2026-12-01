@@ -1,15 +1,16 @@
 # Poner netlabs en un Proxmox recién instalado
 
-El motor no supone nada del hipervisor: pregunta. Pero hay cuatro cosas que un Proxmox de
-fábrica no tiene y que no se pueden pedir por su API sin que alguien las siembre: un
-almacén con **import**, un puente de gestión **con dirección**, un **token** y las dos
-**imágenes** (la plantilla LXC y el disco del CHR). Esta página las deja puestas, en orden,
-y `./netlabs prepara` comprueba todas al final.
+El motor no supone nada del hipervisor: pregunta. De un Proxmox de fábrica le faltan un
+**token**, un almacén con **import**, los **contenidos** de los depósitos, el puente de
+gestión y las dos **imágenes** (la plantilla LXC y el disco del CHR). Todas esas cosas las
+pone el propio motor por el API —token incluido—, salvo dos que el API no sabe hacer: el
+**NAT** de la red de gestión y **descomprimir** el `.zip` del CHR. Para eso está el guion
+`deployment_engine/instalacion/prepara-nodo.sh`, que se ejecuta una vez con `root`.
 
 > Lo que el motor **no** hace: entrar por SSH al nodo. Sigue hablando sólo por la API
-> (AGENTS.md §3.1). Lo que la API no sabe hacer —dar dirección y NAT a un puente, o
-> descomprimir el `.zip` del CHR— lo hace una persona con `root`, una vez, con el guion
-> `deployment_engine/instalacion/prepara-nodo.sh`. El motor no lo llama nunca.
+> (AGENTS.md §3.1). El guion es de la persona que instala el nodo; el motor no lo llama
+> nunca. Y el puente **sí** lo crea el motor: el API acepta `address` y `netmask` en
+> `/nodes/<nodo>/network` (medido).
 
 ## 1. El token del motor
 
@@ -50,28 +51,27 @@ es el privilegio con el que se crea un puente —y el motor crea uno por cable d
 El síntoma es un `403 Permission check failed (/nodes/<nodo>, Sys.Modify)` en el primer puente, no
 al empezar. No hace falta `root@pam`.
 
-## 2. La red de gestión y las imágenes, en el nodo
+## 2. Lo que el API no sabe: el guion del nodo
 
 ```
 scp deployment_engine/instalacion/prepara-nodo.sh root@<nodo>:/root/
 ssh root@<nodo> bash /root/prepara-nodo.sh
 ```
 
-El guion es idempotente y sólo toca su propio bloque (marcado) en
-`/etc/network/interfaces`:
+Es idempotente y escribe un solo fichero propio, marcado: la unidad
+`netlabs-nat.service`. Nada más del nodo se toca.
 
-- crea `vmbr30` con la **puerta** del espacio de gestión (`10.30.0.1/16` por defecto) y la
-  marca `netlabs site=management` que `apply --site` exige para reconocer el puente como
-  suyo;
-- enciende `ip_forward` y el `MASQUERADE` de ese espacio hacia la pata pública (`vmbr0`
-  por defecto), que es lo que deja a los invitados salir a instalar sus paquetes;
+- enciende `ip_forward` y el `MASQUERADE` del espacio de gestión hacia la pata pública
+  (`vmbr0` por defecto), que es lo que deja a los invitados salir a instalar sus paquetes;
 - deja `debian-13-standard_13.6-1_amd64.tar.zst` en `/var/lib/vz/template/cache`;
 - baja el CHR de MikroTik, lo descomprime y lo deja en `/var/lib/vz/import/chr-7.25.1.raw`
   (el API importa `local:import/…`, y no sabe descomprimir).
 
-Opciones: `--puente`, `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un
-nodo que ya rutea ese espacio por otra vía). Nunca hace `ifreload -a`: recargar todas las
-interfaces de un nodo en producción puede tumbar la que te está dejando entrar.
+No crea el puente ni le pone dirección: eso lo hace `apply --site`, y el NAT va por subred,
+así que puede estar puesto antes de que el puente exista.
+
+Opciones: `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un nodo que ya
+rutea ese espacio por otra vía).
 
 ## 3. El sitio: una carpeta con dos ficheros
 
