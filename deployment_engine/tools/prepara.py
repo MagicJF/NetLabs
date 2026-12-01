@@ -166,6 +166,38 @@ def desvio_de_hora(reloj_del_nodo: float, reloj_local: float) -> float:
     return abs(float(reloj_del_nodo) - float(reloj_local))
 
 
+def es_pool_ausente(exc: BaseException) -> bool:
+    """¿El fallo al leer el pool dice que no está, o dice otra cosa?
+
+    Sólo el 404 es inexistencia. Un 403 es un permiso que falta —y AGENTS.md §7 manda
+    decir la ruta y parar, no presentarlo como un pool que aún no se ha creado—, y una
+    caída de red tampoco es lo mismo: contarlos todos como «no existe» dejaba el parte
+    en verde con el token sin permiso.
+    """
+    return isinstance(exc, urllib.error.HTTPError) and exc.code == 404
+
+
+def invitados_del_pool(miembros) -> list[int]:
+    """Los vmid de los INVITADOS del pool, en orden y sin duplicados.
+
+    Un pool admite almacenes entre sus miembros y ésos no tienen `vmid`: pasarlos a
+    entero reventaba el parte antes de pintarlo, con una traza en vez del diagnóstico.
+    También se aceptan vmid sueltos, porque el API no siempre contesta lo mismo.
+    """
+    vistos: list[int] = []
+    for miembro in miembros or []:
+        vmid = miembro.get("vmid") if isinstance(miembro, dict) else miembro
+        if vmid is None:
+            continue
+        try:
+            numero = int(vmid)
+        except (TypeError, ValueError):
+            continue
+        if numero not in vistos:
+            vistos.append(numero)
+    return vistos
+
+
 def _volumenes(secrets: dict, nodo: str, deposito: str, tipo: str) -> list[str]:
     datos = _api(secrets, f"/nodes/{nodo}/storage/{deposito}/content?content={tipo}")
     return [item.get("volid", "") for item in datos or []]
@@ -353,31 +385,49 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     # gestión, es que alguien metió algo a mano y el motor no debe borrarlo ni contarlo.
     pool = gestion.get("pool")
     if pool:
+        ruta_pool = f"/pools/{pool}"
+        # `/pools/<pool>` contesta un objeto con `members` (no una lista), 404 si el pool
+        # aún no existe y 403 si al token le falta el permiso. Sólo el 404 es ausencia:
+        # los demás se dicen con su ruta y paran, porque un parte que llama «inexistente»
+        # a lo que no pudo leer recomienda la reparación equivocada.
+        datos_pool = None
+        ausente = False
         try:
-            # `/pools/<pool>` contesta un objeto con `members` (no una lista), y 404 si el
-            # pool aún no existe: las dos cosas se leen aquí, no en el sitio que llama.
-            datos_pool = _api(secrets, f"/pools/{pool}") or {}
-        except (urllib.error.URLError, OSError, ValueError):
-            datos_pool = {}
-        miembros = (datos_pool.get("members") if isinstance(datos_pool, dict)
-                    else datos_pool) or []
-        if not miembros:
+            datos_pool = _api(secrets, ruta_pool)
+        except urllib.error.HTTPError as exc:
+            if es_pool_ausente(exc):
+                ausente = True
+            else:
+                anota(MAL, f"no se pudo leer el pool {pool}: {exc}", ruta_pool,
+                      f"da al token el privilegio Pool.Audit sobre {ruta_pool}; "
+                      "un permiso que falta no se rodea")
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            anota(MAL, f"no se pudo leer el pool {pool}", str(exc),
+                  "revisa la conexión con el nodo antes de desplegar")
+        if ausente:
             anota(AVISO, f"el pool {pool} aún no existe",
+                  f"{ruta_pool} contesta 404",
                   "lo crea `./netlabs apply --site`")
-        else:
+        elif datos_pool is not None:
+            miembros = (datos_pool.get("members") if isinstance(datos_pool, dict)
+                        else datos_pool) or []
+            # Sólo los invitados tienen nombre en `/cluster/resources`; un almacén del
+            # pool no aparece ahí y su vmid no existe.
+            vmids = invitados_del_pool(miembros)
             nombres = {g["vmid"]: g["name"] for g in
                        (_api(secrets, "/cluster/resources?type=vm") or [])}
-            # `/pools/<pool>` devuelve los miembros como vmid sueltos (a veces como
-            # objetos): se aceptan las dos formas o el parte revienta en la primera.
-            vmids = [(m.get("vmid") if isinstance(m, dict) else m) for m in miembros]
-            ajenos = sorted(nombres.get(int(v), str(v)) for v in vmids
-                            if nombres.get(int(v)) != gestion["guest"])
+            ajenos = sorted(nombres.get(v, str(v)) for v in vmids
+                            if nombres.get(v) != gestion["guest"])
             if ajenos:
                 anota(AVISO, f"el pool {pool} tiene invitados que no son del motor",
                       ", ".join(ajenos),
                       "se dejan como están; el motor no borra lo que no declaró")
-            else:
+            elif vmids:
                 anota(BIEN, f"el pool {pool} sólo tiene su invitado de gestión")
+            else:
+                anota(AVISO, f"el pool {pool} existe y está vacío",
+                      "no hay ningún invitado dentro",
+                      "lo llena `./netlabs apply --site`, no hace falta crearlo")
 
     credencial = (secrets.get("credenciales") or {}).get(gestion["guest"]) or {}
     if isinstance(credencial, str):
