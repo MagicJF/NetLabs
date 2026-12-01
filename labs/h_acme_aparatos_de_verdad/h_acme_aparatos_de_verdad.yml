@@ -1,0 +1,584 @@
+# ACME, Inc. — el mismo plan de cuatro departamentos, con aparatos de verdad.
+#
+# Es el plano de `f_acme_cuatro_departamentos`: dos sedes, dos departamentos en cada una,
+# dos puestos y un servidor por departamento, y cada sede saliendo al proveedor por su
+# cuenta. Lo que cambia es el APARATO de cada equipo de red: aquí ninguno es el pequeño
+# de cinco bocas que bastaba allí.
+#
+#   Internet (192.0.2.0/24, la nube)            <- la nube no está dentro de ACME:
+#     swc3 · rtp1                                  es el exterior, y se dibuja fuera.
+#      |                     |
+#     rte1                 rte2
+#      |                     |
+#   swc1 (red de la sede)  swc2
+#    |     |                 |     |
+#  rta1  rta2              rta3  rta4               4 routers de departamento: cada uno
+#    |     |                 |     |                 a caballo entre la red de su sede
+#  swa1  swa2              swa3  swa4                y su departamento
+#   | | |  | | |            | | |  | | |
+#   w w s  w w s            w w s  w w s             Sales y Engineering en cada sede, y
+#   1 2 1  3 4 2            5 6 3  7 8 4             en cada uno dos puestos (wsp) y un
+#                                                    servidor (svs)
+#
+# Las áreas de red, más la nube: ACME (10.80.0.0/15, que el plano deduce de las dos
+# sedes), Nueva York (10.80.0.0/16), Tokio (10.81.0.0/16) y los cuatro departamentos. La
+# jerarquía es la del plano: el /24 dentro del /16 dentro del /15, como capas de cebolla.
+#
+# El tramo del proveedor y los de salida son PROPIOS de este laboratorio —192.0.2.0/24 es
+# el TEST-NET-1 y 172.30.30.0/24 y 172.30.40.0/24 dos tramos del espacio de salida del
+# sitio—: `d` usa 203.0.113.0/24 y `f` usa 198.51.100.0/24 con 172.30.10.0/24 y
+# 172.30.20.0/24, así que los tres pueden estar desplegados a la vez sin que dos sedes
+# compartan un cable ni un espacio de traducción (ADR 0018).
+#
+# Dentro de cada sede, la red de la sede —`ny`, 10.80.0.0/16— es el segmento donde se
+# juntan el router de borde y los dos routers de departamento, y por eso lleva su switch,
+# `swc1`. Las interfaces de ese segmento van con máscara /28: si llevaran el /16 del área,
+# cada router creería que el departamento de al lado cuelga de su mismo cable y no
+# enrutaría nada. El área dice cuánto espacio hay; la máscara, qué hay en el cable.
+#
+# El direccionamiento se reparte igual que en `f`: .1 el borde, .11 y .12 los routers de
+# departamento, .10 el servidor de cada departamento —dirección propia, no de DHCP— y
+# .100-199 el DHCP del departamento, que sirve el router del departamento. Los puestos
+# piden por DHCP con reserva (.50 y .51): siguen siendo clientes DHCP, pero siempre
+# reciben la misma dirección, que es lo que permite verlos en el mapa de la vista.
+#
+# LOS APARATOS SON MÁS GRANDES, Y SÓLO CON COBRE.
+#
+#   - Todo switch es un CRS310-8G+2S+IN: ocho bocas 2.5G de cobre y dos jaulas de 10G.
+#   - Todo router es un RB5009UG+S+IN: ocho bocas de cobre (siete de 1G y una de 2.5G),
+#     una jaula de 10G, cuad-core ARM a 1.4 GHz y 1 GB de RAM.
+#   - En lugar del CRS305-1G-4S+IN de `f` —una sola boca de cobre y cuatro jaulas— aquí
+#     hay ocho de cobre: el cableado entero cabe por cobre y no se toca ni una jaula.
+#
+# Y el cableado NO USA NINGUNA BOCA DE FIBRA: cada punta de cada cable va a un `etherN`.
+# Las jaulas existen en el aparato —el modelo las declara, y un CRS310 las tiene— pero
+# ninguna lleva cable, así que aquí no hay ni un enlace óptico que emular.
+#
+# Por eso cada equipo de red declara `bocas: cableadas`. Un aparato de ocho o nueve bocas
+# de cobre más dos jaulas puesto ENTERO en un invitado son once o doce tarjetas virtio, y
+# este nodo no arranca eso: `qm start` cobra 30 s más 5 s por tarjeta y aquí cada tarjeta
+# cuesta unos 9 s (medido en `g_bocas_del_aparato`, con la tabla y la causa). Emulando
+# sólo las bocas que llevan cable —el router de tres cables son tres tarjetas, el switch
+# de cuatro son cuatro— cada invitado se queda en cinco tarjetas como mucho, que es lo que
+# `f` ya demostró que arranca. El aparato sigue siendo el que dice el modelo; lo que no se
+# emula son sus bocas vacías, y el plan lo dice en voz alta al desplegar.
+#
+# Los recursos de cada equipo tampoco los pone el modelo: el catálogo sólo le da la forma
+# —las bocas— y quien dimensiona el invitado es `resources`, como en `f`. Cada router
+# lleva 2 núcleos y 512 MB y cada switch 1 núcleo y 256 MB: lo que pide RouterOS con sus
+# tarjetas, no lo que dice la ficha del aparato. Y lo que NO se emula es el silicio: la
+# conmutación en hardware, el 2.5G o el caudal no existen aquí. Es un aparato de verdad
+# por su forma, no por su motor (docs/decisiones/0034).
+
+lab: h_acme_aparatos_de_verdad
+
+address_spaces:
+  # ACME, inc. no se declara como espacio: la caja 10.80.0.0/15 la deduce el plano de las
+  # dos sedes que la comparten, y declararla no se puede —contendría a las dos, y el
+  # laboratorio rechaza espacios que se solapen entre sí—. Es un número derivado, y lo
+  # derivado se calcula, no se declara (docs/diseno.md §2.3).
+  - 10.80.0.0/16        # la sede de Nueva York
+  - 10.81.0.0/16        # la sede de Tokio
+  - 192.0.2.0/24        # Internet: la nube pública; un tramo con proveedor (TEST-NET-1)
+
+networks:
+  # `shape: cloud` no cambia nada del despliegue: es un puente como los demás. Cambia
+  # cómo se dibuja —una nube, fuera de las áreas del cliente— porque no es un segmento
+  # de ACME sino el exterior, al que cada sede se asoma por su cuenta.
+  - {name: transito, address: 192.0.2.0/24, title: Transito del proveedor, shape: cloud}
+  # La salida a la red pública: `exit: true` la saca del plan de direcciones de ACME y su
+  # puente lo pone el entorno, uno por sede, con la primera dirección de su tramo
+  # (172.30.30.1 y 172.30.40.1) como puerta del hipervisor. Dos tramos distintos de los
+  # de `f`, para que los dos laboratorios puedan vivir a la vez.
+  - {name: ny_salida, address: 172.30.30.0/24, title: Salida de New York, shape: cloud, exit: true}
+  - {name: tk_salida, address: 172.30.40.0/24, title: Salida de Tokyo, shape: cloud, exit: true}
+  # El área de la sede: el segmento donde se juntan el router de borde y los dos routers
+  # de departamento. Las interfaces van con máscara /28 (10.80.0.0/28) y no con el /16.
+  - {name: ny, address: 10.80.0.0/16, title: New York}
+  - {name: ny_ventas, address: 10.80.55.0/24, title: Sales}
+  - {name: ny_ingenieria, address: 10.80.66.0/24, title: Engineering}
+  - {name: tk, address: 10.81.0.0/16, title: Tokyo}
+  - {name: tk_ventas, address: 10.81.55.0/24, title: Sales}
+  - {name: tk_ingenieria, address: 10.81.66.0/24, title: Engineering}
+
+nodes:
+  # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
+  # `swc3` junta tres cables de cobre: el router del proveedor y los dos de borde, y le
+  # quedan cinco bocas de cobre y las dos jaulas libres, que es lo que enseña un armario
+  # de proveedor de verdad.
+  - role: swc3
+    type: switch
+    stage: 1
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: transito, ether2: transito, ether3: transito}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  # El router del proveedor con una sola pata de laboratorio. Aquí sí es un router de
+  # operador: el RB5009 le da ocho bocas de cobre y un cuad-core, no el trasto de cinco
+  # bocas de `f`.
+  - role: rtp1
+    type: router
+    stage: 1
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: transito}
+    address: 192.0.2.1/26
+    configure:
+      addresses:
+        - {network: transito, address: 192.0.2.1/26}
+      # Sabe volver a cada sede, y nada más: el cliente no le anuncia rutas.
+      routes:
+        - {destination: 10.80.0.0/16, gateway: 192.0.2.2}
+        - {destination: 10.81.0.0/16, gateway: 192.0.2.3}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # --- los dos routers de borde: entre Internet y la red de su sede -----------------
+  # Tres patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
+  # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene ocho bocas de
+  # cobre.
+  - role: rte1
+    type: router
+    stage: 1
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: transito, ether2: ny, ether3: ny_salida}
+    address: 192.0.2.2/26
+    configure:
+      addresses:
+        - {network: transito, address: 192.0.2.2/26}
+        - {network: ny, address: 10.80.0.1/28}
+        - {network: ny_salida, address: 172.30.30.2/24}
+      # Los dos departamentos están detrás de su router: el de borde sólo aprende por
+      # dónde salir. Lo que no es su sede ni la otra sede sale a internet por su propia
+      # pata; la otra sede va por el proveedor, que es quien tiene el tránsito.
+      routes:
+        - {destination: 10.80.55.0/24, gateway: 10.80.0.11}
+        - {destination: 10.80.66.0/24, gateway: 10.80.0.12}
+        - {destination: 10.81.0.0/16, gateway: 192.0.2.1}
+        - {destination: 0.0.0.0/0, gateway: 172.30.30.1}
+      # Lo de dentro sale traducido: el mundo no sabe volver a 10.80.0.0/16.
+      nat:
+        - {out: ny_salida, action: masquerade}
+      # Resuelve y reenvía por la salida de su sede, y atiende a los suyos: los puestos
+      # que sirve su DHCP lo aprenden como servidor y no hay que tocarles nada. Con qué
+      # resolutor aguas arriba lo hace es del entorno (`dns.servers`).
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  - role: rte2
+    type: router
+    stage: 1
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: transito, ether2: tk, ether3: tk_salida}
+    address: 192.0.2.3/26
+    configure:
+      addresses:
+        - {network: transito, address: 192.0.2.3/26}
+        - {network: tk, address: 10.81.0.1/28}
+        - {network: tk_salida, address: 172.30.40.2/24}
+      routes:
+        - {destination: 10.81.55.0/24, gateway: 10.81.0.11}
+        - {destination: 10.81.66.0/24, gateway: 10.81.0.12}
+        - {destination: 10.80.0.0/16, gateway: 192.0.2.1}
+        - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
+      nat:
+        - {out: tk_salida, action: masquerade}
+      # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
+      # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # --- el switch de la red de cada sede: aquí se juntan el borde y los dos routers --
+  # Un switch no enruta: conmuta. Tres cables de cobre —el borde y los dos routers de
+  # departamento— sobre ocho bocas: el troncal de la sede ya no gasta jaulas.
+  - role: swc1
+    type: switch
+    stage: 2
+    after: [rte1]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: ny, ether2: ny, ether3: ny}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: swc2
+    type: switch
+    stage: 2
+    after: [rte2]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: tk, ether2: tk, ether3: tk}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  # --- los cuatro routers de departamento: entre la red de la sede y su departamento -
+  # Dos patas de cobre y un cuad-core: el de `f` era el pequeño de cinco bocas.
+  - role: rta1
+    type: router
+    stage: 2
+    after: [swc1]
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: ny, ether2: ny_ventas}
+    address: 10.80.0.11/28
+    configure:
+      addresses:
+        - {network: ny, address: 10.80.0.11/28}
+        - {network: ny_ventas, address: 10.80.55.1/24}
+      # Todo lo que no es su departamento sale por el router de la sede.
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.80.0.1}
+      dhcp_server:
+        - {network: ny_ventas, pool: 10.80.55.100-10.80.55.199, gateway: 10.80.55.1}
+      # Resuelve hacia fuera: es lo que hace que un puesto resuelva nombres.
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  - role: rta2
+    type: router
+    stage: 2
+    after: [swc1]
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: ny, ether2: ny_ingenieria}
+    address: 10.80.0.12/28
+    configure:
+      addresses:
+        - {network: ny, address: 10.80.0.12/28}
+        - {network: ny_ingenieria, address: 10.80.66.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.80.0.1}
+      dhcp_server:
+        - {network: ny_ingenieria, pool: 10.80.66.100-10.80.66.199, gateway: 10.80.66.1}
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  - role: rta3
+    type: router
+    stage: 2
+    after: [swc2]
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: tk, ether2: tk_ventas}
+    address: 10.81.0.11/28
+    configure:
+      addresses:
+        - {network: tk, address: 10.81.0.11/28}
+        - {network: tk_ventas, address: 10.81.55.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.81.0.1}
+      dhcp_server:
+        - {network: tk_ventas, pool: 10.81.55.100-10.81.55.199, gateway: 10.81.55.1}
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  - role: rta4
+    type: router
+    stage: 2
+    after: [swc2]
+    model: RB5009UG+S+IN
+    bocas: cableadas
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: tk, ether2: tk_ingenieria}
+    address: 10.81.0.12/28
+    configure:
+      addresses:
+        - {network: tk, address: 10.81.0.12/28}
+        - {network: tk_ingenieria, address: 10.81.66.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.81.0.1}
+      dhcp_server:
+        - {network: tk_ingenieria, pool: 10.81.66.100-10.81.66.199, gateway: 10.81.66.1}
+      dns: {enabled: true}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # --- el switch de cada departamento: es quien conecta los clientes al router ------
+  # Cuatro cables de cobre —el router, los dos puestos y el servidor— sobre las ocho
+  # bocas 2.5G: el armario de departamento ya no tiene nada de fibra, y le sobran cuatro
+  # bocas para lo que venga.
+  - role: swa1
+    type: switch
+    stage: 3
+    after: [rta1]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, ether4: ny_ventas}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: swa2
+    type: switch
+    stage: 3
+    after: [rta2]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, ether4: ny_ingenieria}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: swa3
+    type: switch
+    stage: 3
+    after: [rta3]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas, ether4: tk_ventas}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: swa4
+    type: switch
+    stage: 3
+    after: [rta4]
+    model: CRS310-8G+2S+IN
+    bocas: cableadas
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria, ether4: tk_ingenieria}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  # --- los puestos: piden dirección al router de su departamento --------------------
+  # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
+  # dirección, así que se les puede ver en el mapa sin adivinar dónde han caído.
+  #
+  # Llevan la misma memoria que en `f` —256 MB—: el agente de la vista no está en el
+  # repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra está medida,
+  # no supuesta.
+  - role: wsp1
+    type: workstation
+    stage: 4
+    after: [swa1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [ny_ventas]
+    address: dhcp
+    reserve: 10.80.55.50
+    # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
+    # agente de la vista, no un simple «responde / no responde».
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp2
+    type: workstation
+    stage: 4
+    after: [swa1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [ny_ventas]
+    address: dhcp
+    reserve: 10.80.55.51
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp3
+    type: workstation
+    stage: 4
+    after: [swa2]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [ny_ingenieria]
+    address: dhcp
+    reserve: 10.80.66.50
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp4
+    type: workstation
+    stage: 4
+    after: [swa2]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [ny_ingenieria]
+    address: dhcp
+    reserve: 10.80.66.51
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp5
+    type: workstation
+    stage: 4
+    after: [swa3]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [tk_ventas]
+    address: dhcp
+    reserve: 10.81.55.50
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp6
+    type: workstation
+    stage: 4
+    after: [swa3]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [tk_ventas]
+    address: dhcp
+    reserve: 10.81.55.51
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp7
+    type: workstation
+    stage: 4
+    after: [swa4]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [tk_ingenieria]
+    address: dhcp
+    reserve: 10.81.66.50
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp8
+    type: workstation
+    stage: 4
+    after: [swa4]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [tk_ingenieria]
+    address: dhcp
+    reserve: 10.81.66.51
+    configure:
+      agente: {enabled: true}
+
+  # --- los servidores: un servicio por departamento, con dirección propia -----------
+  - role: svs1                    # el servidor de Sales en Nueva York
+    type: server
+    stage: 4
+    after: [swa1]
+    resources: {cores: 1, memory: 256, disk: 4}
+    networks: [ny_ventas]
+    address: 10.80.55.10/24
+    configure:
+      agente: {enabled: true}
+
+  - role: svs2                    # el servidor de Engineering en Nueva York
+    type: server
+    stage: 4
+    after: [swa2]
+    resources: {cores: 1, memory: 256, disk: 4}
+    networks: [ny_ingenieria]
+    address: 10.80.66.10/24
+    configure:
+      agente: {enabled: true}
+
+  - role: svs3                    # el servidor de Sales en Tokio
+    type: server
+    stage: 4
+    after: [swa3]
+    resources: {cores: 1, memory: 256, disk: 4}
+    networks: [tk_ventas]
+    address: 10.81.55.10/24
+    configure:
+      agente: {enabled: true}
+
+  - role: svs4                    # el servidor de Engineering en Tokio
+    type: server
+    stage: 4
+    after: [swa4]
+    resources: {cores: 1, memory: 256, disk: 4}
+    networks: [tk_ingenieria]
+    address: 10.81.66.10/24
+    configure:
+      agente: {enabled: true}
+
+links:
+  # Cada punta dice la BOCA de su aparato, no un número, y todas son de cobre: ni una
+  # jaula (`sfp*`) lleva cable en este laboratorio. Un cable a una boca que el aparato
+  # no tiene es un error de validación.
+  # Internet: el proveedor y su switch; no hay cable directo entre routers.
+  - a: {node: swc3, port: ether1}
+    z: {node: rtp1, port: ether1}
+  - a: {node: swc3, port: ether2}
+    z: {node: rte1, port: ether1}
+  - a: {node: swc3, port: ether3}
+    z: {node: rte2, port: ether1}
+  # La red de cada sede, con su switch en medio.
+  - a: {node: rte1, port: ether2}
+    z: {node: swc1, port: ether1}
+  - a: {node: swc1, port: ether2}
+    z: {node: rta1, port: ether1}
+  - a: {node: swc1, port: ether3}
+    z: {node: rta2, port: ether1}
+  - a: {node: rte2, port: ether2}
+    z: {node: swc2, port: ether1}
+  - a: {node: swc2, port: ether2}
+    z: {node: rta3, port: ether1}
+  - a: {node: swc2, port: ether3}
+    z: {node: rta4, port: ether1}
+  # Cada departamento: router, switch de acceso, dos puestos y un servidor.
+  - a: {node: rta1, port: ether2}
+    z: {node: swa1, port: ether1}
+  - a: {node: swa1, port: ether2}
+    z: {node: wsp1, port: 1}
+  - a: {node: swa1, port: ether3}
+    z: {node: wsp2, port: 1}
+  - a: {node: swa1, port: ether4}
+    z: {node: svs1, port: 1}
+  - a: {node: rta2, port: ether2}
+    z: {node: swa2, port: ether1}
+  - a: {node: swa2, port: ether2}
+    z: {node: wsp3, port: 1}
+  - a: {node: swa2, port: ether3}
+    z: {node: wsp4, port: 1}
+  - a: {node: swa2, port: ether4}
+    z: {node: svs2, port: 1}
+  - a: {node: rta3, port: ether2}
+    z: {node: swa3, port: ether1}
+  - a: {node: swa3, port: ether2}
+    z: {node: wsp5, port: 1}
+  - a: {node: swa3, port: ether3}
+    z: {node: wsp6, port: 1}
+  - a: {node: swa3, port: ether4}
+    z: {node: svs3, port: 1}
+  - a: {node: rta4, port: ether2}
+    z: {node: swa4, port: ether1}
+  - a: {node: swa4, port: ether2}
+    z: {node: wsp7, port: 1}
+  - a: {node: swa4, port: ether3}
+    z: {node: wsp8, port: 1}
+  - a: {node: swa4, port: ether4}
+    z: {node: svs4, port: 1}
