@@ -92,6 +92,29 @@ class ElParteDistingueLoQueImpideDesplegar(unittest.TestCase):
         self.assertIn("prepara-nodo.sh", texto)
 
 
+class LoQuePreparaMide(unittest.TestCase):
+    """Las cuentas del parte, con números inventados: sin hipervisor."""
+
+    def test_la_version_se_compara_por_numeros(self):
+        self.assertTrue(prepara.version_suficiente("8.4.21", "8.0"))
+        self.assertTrue(prepara.version_suficiente("8.0.0", "8.0"))
+        # Comparar texto daría «8.10» < «8.9», que es el error que esto evita.
+        self.assertTrue(prepara.version_suficiente("8.10.1", "8.9"))
+        self.assertFalse(prepara.version_suficiente("7.4-6", "8.0"))
+        self.assertFalse(prepara.version_suficiente("", "8.0"))
+
+    def test_el_desvio_de_hora_se_mide_en_segundos(self):
+        self.assertEqual(prepara.desvio_de_hora(1000, 1000), 0)
+        self.assertEqual(prepara.desvio_de_hora(1000, 1300), 300)
+        self.assertEqual(prepara.desvio_de_hora(1300, 1000), 300)
+
+    def test_la_mascara_en_bits_se_dice_en_puntos(self):
+        self.assertEqual(prepara._mascara_en_puntos("16"), "255.255.0.0")
+        self.assertEqual(prepara._mascara_en_puntos("24"), "255.255.255.0")
+        self.assertEqual(prepara._mascara_en_puntos("255.255.0.0"), "255.255.0.0")
+        self.assertEqual(prepara._mascara_en_puntos(""), "")
+
+
 class ElAccesoSePideConLoQueHay(unittest.TestCase):
     """Sin credenciales de superusuario no se intenta crear nada: se dice qué falta."""
 

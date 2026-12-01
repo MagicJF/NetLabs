@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import pathlib
 import secrets as _azar
@@ -132,6 +133,39 @@ def _apunta(anfitrion: str, puerto) -> bool:
         return False
 
 
+def version_suficiente(instalada: str, minima: str) -> bool:
+    """¿La versión del nodo sirve para el motor? Se comparan números, no textos.
+
+    Se exige al menos `mayor.menor`: el motor usa `/nodes/<nodo>/network` con cuerpo
+    JSON y tareas, y `aplinfo`, que están desde la 8.0. Comparar cadenas daría
+    «8.10» < «8.9», que es justo el error que se quiere evitar.
+    """
+    def trozos(texto: str) -> tuple[int, int]:
+        partes = str(texto).strip().split(".")
+        try:
+            return int(partes[0]), int(partes[1] if len(partes) > 1 else 0)
+        except (ValueError, IndexError):
+            return (0, 0)
+
+    return trozos(instalada) >= trozos(minima)
+
+
+def _mascara_en_puntos(mascara: str) -> str:
+    """'16' o '255.255.0.0' → '255.255.0.0'. Lo que no se entiende, se deja igual."""
+    texto = str(mascara).strip()
+    if texto.isdigit():
+        try:
+            return str(ipaddress.ip_network(f"0.0.0.0/{int(texto)}").netmask)
+        except ValueError:
+            return texto
+    return texto
+
+
+def desvio_de_hora(reloj_del_nodo: float, reloj_local: float) -> float:
+    """Cuántos segundos se separan los dos relojes, en valor absoluto."""
+    return abs(float(reloj_del_nodo) - float(reloj_local))
+
+
 def _volumenes(secrets: dict, nodo: str, deposito: str, tipo: str) -> list[str]:
     datos = _api(secrets, f"/nodes/{nodo}/storage/{deposito}/content?content={tipo}")
     return [item.get("volid", "") for item in datos or []]
@@ -155,6 +189,11 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
         version = _api(secrets, "/version", verify_tls=proxmox.get("verify_tls", False))
         anota(BIEN, f"API en https://{secrets['pve_nodo']}:{secrets['pve_puerto']}",
               f"Proxmox VE {version.get('version')} ({version.get('release')})")
+        minima = str(proxmox.get("min_version", "8.0"))
+        if not version_suficiente(version.get("version", ""), minima):
+            anota(MAL, f"el nodo es {version.get('version')} y el motor pide {minima} o más",
+                  "las llamadas que usa (red con cuerpo JSON, aplinfo) existen desde la 8.0",
+                  "actualiza el nodo antes de desplegar")
     except (urllib.error.URLError, OSError, ValueError) as exc:
         anota(MAL, "la API del nodo no responde con este token", str(exc),
               "revisa pve_nodo/pve_puerto y el token (PVEAdmin en /)")
@@ -241,7 +280,8 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
         else:
             direccion = str(puente.get("address") or "")
             mascara = str(puente.get("netmask") or "")
-            if direccion == puerta["address"] and mascara == puerta["netmask"]:
+            # El API devuelve la máscara en bits ('16'); `puerta` la lleva en puntos.
+            if direccion == puerta["address"] and _mascara_en_puntos(mascara) == puerta["netmask"]:
                 anota(BIEN, f"{gestion['bridge']} tiene la puerta "
                             f"{puerta['address']}/{puerta['netmask']}")
             else:
@@ -251,10 +291,41 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
                       f"netmask: {mascara or 'ninguna'}",
                       "la pone `./netlabs apply --site` al crear el puente")
 
+    # La hora del nodo: un reloj desviado caduca los testigos del API y descoloca las
+    # marcas de tiempo de los informes, y el síntoma no se parece a «la hora».
+    try:
+        reloj = _api(secrets, f"/nodes/{nodo}/time") or {}
+        desvio = desvio_de_hora(reloj.get("time", 0), time.time())
+        if desvio > 120:
+            anota(MAL, f"la hora del nodo va {int(desvio)} s desviada",
+                  f"{reloj.get('localtime', '?')} ({reloj.get('timezone') or 'sin zona'})",
+                  "pon en hora el nodo (chrony/systemd-timesyncd) antes de desplegar")
+        elif not (reloj.get("timezone") or "").strip():
+            anota(AVISO, "el nodo no declara zona horaria",
+                  reloj.get("localtime", ""), "no impide desplegar; los informes salen en UTC")
+        else:
+            anota(BIEN, f"la hora del nodo cuadra (desvío {int(desvio)} s)",
+                  f"{reloj.get('localtime', '')} {reloj.get('timezone', '')}")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        anota(AVISO, "no se pudo leer la hora del nodo", str(exc))
+
     if env.get("salida", {}).get("uplink"):
         salida = env["salida"]["uplink"]
         if salida in redes:
-            anota(BIEN, f"la pata pública declarada existe: {salida}")
+            # Una pata sin puerta declarada no enruta nada: el NAT se queda sin salida y
+            # el invitado de gestión no alcanza el nodo de control. Es el fallo que más
+            # caro sale, porque el mensaje que aparece luego habla de internet, no de esto.
+            # El API del nodo no publica la puerta de una interfaz (medido: `vmbr0` sale
+            # sin `gateway` aunque la tenga), así que aquí no se puede demostrar. Se dice
+            # lo que sí consta y se avisa de lo que queda por confirmar, en vez de dar por
+            # bueno un NAT que puede no tener salida.
+            if (redes[salida].get("gateway") or "").strip():
+                anota(BIEN, f"la pata pública declarada existe: {salida}",
+                      f"puerta {redes[salida]['gateway']}")
+            else:
+                anota(AVISO, f"la pata pública declarada existe: {salida}",
+                      "su puerta no la publica el API: el NAT no se puede confirmar por aquí",
+                      "si el invitado de gestión no sale a internet, mira la puerta de esa pata")
         else:
             anota(AVISO, f"la pata pública {salida} no aparece en las redes del nodo",
                   ", ".join(sorted(redes)), "revísalo si el laboratorio declara salida")
@@ -277,6 +348,36 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
               "el invitado de gestión abre ahí su túnel inverso",
               "revisa pve_tunnel_salida_host/puerto y que el sshd de esa máquina acepte "
               "la clave del túnel")
+
+    # El pool del sitio es del sitio: si hay dentro invitados que no son su invitado de
+    # gestión, es que alguien metió algo a mano y el motor no debe borrarlo ni contarlo.
+    pool = gestion.get("pool")
+    if pool:
+        try:
+            # `/pools/<pool>` contesta un objeto con `members` (no una lista), y 404 si el
+            # pool aún no existe: las dos cosas se leen aquí, no en el sitio que llama.
+            datos_pool = _api(secrets, f"/pools/{pool}") or {}
+        except (urllib.error.URLError, OSError, ValueError):
+            datos_pool = {}
+        miembros = (datos_pool.get("members") if isinstance(datos_pool, dict)
+                    else datos_pool) or []
+        if not miembros:
+            anota(AVISO, f"el pool {pool} aún no existe",
+                  "lo crea `./netlabs apply --site`")
+        else:
+            nombres = {g["vmid"]: g["name"] for g in
+                       (_api(secrets, "/cluster/resources?type=vm") or [])}
+            # `/pools/<pool>` devuelve los miembros como vmid sueltos (a veces como
+            # objetos): se aceptan las dos formas o el parte revienta en la primera.
+            vmids = [(m.get("vmid") if isinstance(m, dict) else m) for m in miembros]
+            ajenos = sorted(nombres.get(int(v), str(v)) for v in vmids
+                            if nombres.get(int(v)) != gestion["guest"])
+            if ajenos:
+                anota(AVISO, f"el pool {pool} tiene invitados que no son del motor",
+                      ", ".join(ajenos),
+                      "se dejan como están; el motor no borra lo que no declaró")
+            else:
+                anota(BIEN, f"el pool {pool} sólo tiene su invitado de gestión")
 
     credencial = (secrets.get("credenciales") or {}).get(gestion["guest"]) or {}
     if isinstance(credencial, str):
