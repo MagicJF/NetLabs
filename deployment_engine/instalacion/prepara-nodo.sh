@@ -5,6 +5,10 @@
 #              que el motor espera (la plantilla LXC y el disco del CHR).
 # INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red del
 #              nodo: escribe UN fichero propio de systemd, marcado, y lo reemplaza entero.
+#              Sus reglas viven en cadenas propias (`NETLABS-NAT`, `NETLABS-FWD`,
+#              `NETLABS-IN`), que la unidad VACÍA en cada arranque: cambiar `--aislado`,
+#              `--cidr` o `--sin-nat` y repetir el guion retira de verdad lo anterior, en
+#              vez de sumar un bloque nuevo al que ya cortaba otro espacio.
 #              No crea el puente ni le pone dirección: eso lo hace `apply --site` por el
 #              API, que sí sabe (medido: `POST /nodes/<nodo>/network` con address/netmask).
 #              Los DOS espacios van en la misma unidad y no en dos pasadas: una unidad por
@@ -96,6 +100,32 @@ echo "== salida de la red de gestión y del espacio de salida =="
 #
 # Cada orden comprueba antes de escribir (`-C ... || -A ...`): repetir el guion no cambia
 # el nodo, y una unidad activa que se reinicia tampoco duplica reglas.
+# Cada familia tiene SU cadena (`NETLABS-*`), y cada arranque la vacía antes de
+# rellenarla. Es lo que hace que sustituir la configuración —otro `--aislado`, otro
+# `--cidr`, `--sin-nat`— no deje vivo el filtro anterior: una regla escrita a pelo en
+# `FORWARD`/`INPUT`/`POSTROUTING` sobrevive a la unidad y sigue cortando un espacio que ya
+# nadie ha declarado, y este guion no podría distinguirla de las del cortafuegos del nodo
+# para retirarla. Vaciar lo propio sí: la cadena es toda nuestra.
+CADENA_NAT=NETLABS-NAT
+CADENA_FWD=NETLABS-FWD
+CADENA_IN=NETLABS-IN
+
+VACIADO=""
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -N %s 2>/dev/null || true; iptables -t nat -F %s'" \
+    "$CADENA_NAT" "$CADENA_NAT")
+# La cadena se engancha la primera de su cadena: sus reglas deciden por subred, y detrás
+# de una regla más ancha del nodo no llegarían a mirarse.
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -j %s 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j %s'" \
+    "$CADENA_NAT" "$CADENA_NAT")
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -N %s 2>/dev/null || true; iptables -F %s'" \
+    "$CADENA_FWD" "$CADENA_FWD")
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -C FORWARD -j %s 2>/dev/null || iptables -I FORWARD 1 -j %s'" \
+    "$CADENA_FWD" "$CADENA_FWD")
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -N %s 2>/dev/null || true; iptables -F %s'" \
+    "$CADENA_IN" "$CADENA_IN")
+VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -C INPUT -j %s 2>/dev/null || iptables -I INPUT 1 -j %s'" \
+    "$CADENA_IN" "$CADENA_IN")
+
 regla() {
     # tabla, cadena y regla -> una línea más de la unidad, que se aplica si no estaba. La
     # línea llega con su salto DELANTE porque la substitución de órdenes se come los saltos
@@ -109,10 +139,11 @@ regla() {
 REGLAS=""
 for CIDR in "${CIDRS[@]}"; do
     if [ "$NAT" -eq 1 ]; then
-        REGLAS+=$(regla nat POSTROUTING -s "$CIDR" -o "$SALIDA" -j MASQUERADE)
+        REGLAS+=$(regla nat "$CADENA_NAT" -s "$CIDR" -o "$SALIDA" -j MASQUERADE)
     else
-        # Con `--sin-nat` la regla se RETIRA, no se deja: si una ejecución anterior la puso,
-        # quedarse con ella haría mentira el «no» que anuncia la última línea.
+        # Con `--sin-nat` la regla se RETIRA, no se deja: la cadena se vacía en cada
+        # arranque, pero un nodo preparado por una versión anterior escribía la regla
+        # directa en `POSTROUTING`, y esas no las vacía nadie.
         REGLAS+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s %s -o %s -j MASQUERADE 2>/dev/null || true'" \
             "$CIDR" "$SALIDA")
     fi
@@ -131,16 +162,16 @@ done
 # para ping; ningún servicio de la casa queda a tiro.
 FILTROS=""
 for CIDR in "${AISLADOS[@]}"; do
-    FILTROS+=$(regla filter FORWARD -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_FWD" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
     for PRIVADO in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
-        FILTROS+=$(regla filter FORWARD -s "$CIDR" -d "$PRIVADO" -j DROP)
+        FILTROS+=$(regla filter "$CADENA_FWD" -s "$CIDR" -d "$PRIVADO" -j DROP)
     done
     # Y lo que va al propio nodo —la puerta del puente, la gestión, el hipervisor— se
     # decide en INPUT, que es otra cadena: sin esto, `MASQUERADE` sólo cierra el camino a
     # través del nodo, no el camino hacia él.
-    FILTROS+=$(regla filter INPUT -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
-    FILTROS+=$(regla filter INPUT -s "$CIDR" -d "$CIDR" -p icmp --icmp-type echo-request -j ACCEPT)
-    FILTROS+=$(regla filter INPUT -s "$CIDR" -j DROP)
+    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -d "$CIDR" -p icmp --icmp-type echo-request -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -j DROP)
 done
 ESPACIOS="${CIDRS[*]}"
 AISLADOS_TEXTO="${AISLADOS[*]}"
@@ -156,6 +187,7 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
+$VACIADO
 $REGLAS
 $FILTROS
 
