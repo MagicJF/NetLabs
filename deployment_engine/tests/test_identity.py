@@ -480,6 +480,41 @@ class ElPlan(unittest.TestCase):
                          ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
 
 
+class LaSalidaDeUnaSede(unittest.TestCase):
+    """La calle se prueba desde el router, y la prueba se anuncia en el plan.
+
+    La traducción del espacio de salida vive en el nodo y no se puede leer por el API: si
+    el plan no lo dice, el primer síntoma es un `apt` que no resuelve veinte minutos más
+    abajo, y que nadie relaciona con el NAT del hipervisor.
+    """
+
+    def test_un_laboratorio_con_salida_produce_un_sondeo_por_router(self):
+        env = entorno()
+        plan = identity.plan(mundo(), laboratorio("h_acme_aparatos_de_verdad"), env)
+        salidas = plan["salidas"]
+        self.assertEqual({s["red"] for s in salidas}, {"ny_salida", "tk_salida"})
+        for salida in salidas:
+            # Se sondea un resolutor del sitio: el entorno los declara alcanzables desde la
+            # pata de salida, y preguntar por la calle es lo que distingue salir de enrutar.
+            self.assertEqual(salida["prueba"], env["dns"]["servers"][0])
+            self.assertTrue(salida["space"].startswith("172.30."))
+            self.assertEqual(salida["role"], f"rte{1 if salida['red'].startswith('ny') else 2}")
+        # Y el plan lo dice en voz alta, con su puerta de salida.
+        self.assertTrue(any("la sede llega al mundo" in e for e in plan["effects"]))
+
+    def test_sin_salida_no_hay_nada_que_sonde(self):
+        plan = identity.plan(mundo(), laboratorio("d_acme_dos_sedes"), entorno())
+        self.assertEqual(plan["salidas"], [])
+        self.assertFalse(any(e.startswith("salida ") for e in plan["effects"]))
+
+    def test_un_sitio_sin_resolutores_no_promete_una_prueba(self):
+        # Sin resolutor no hay a qué preguntar: la derivación no inventa un sondeo que no
+        # se podría hacer —y el plan, con un entorno sin `dns`, ni siquiera valida (ADR 0024).
+        lab = laboratorio("h_acme_aparatos_de_verdad")
+        plan = identity.plan(mundo(), lab, entorno())
+        self.assertEqual(identity._salidas(lab, plan["nodes"], {}), [])
+
+
 class ElSwitch(unittest.TestCase):
     """Un switch reparte el cable dentro de UN dominio; no enruta ni lleva IP de laboratorio."""
 

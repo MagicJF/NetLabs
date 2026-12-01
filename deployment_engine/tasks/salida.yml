@@ -1,0 +1,69 @@
+# PROPÓSITO:   comprobar que la sede de un laboratorio llega de verdad al mundo: un paquete
+#              que sale del router por su pata de salida y vuelve con respuesta. Es la única
+#              prueba posible de la traducción del espacio de salida, que vive en el nodo
+#              (`instalacion/prepara-nodo.sh`) y que la API no sabe leer ni escribir.
+# INVARIANTES: se pregunta por RouterOS (la segunda vía), nunca por la shell del nodo. Un
+#              silencio no es un verde: cero respuestas para el play con el motivo escrito,
+#              y el motivo nombra la pieza que falta y dónde se pone.
+#              La clave de RouterOS no se escribe aquí: se resuelve del nombre que declara
+#              el laboratorio (`password_from`) contra secrets.yml, y con `no_log`.
+# VER:         docs/decisiones/0018, 0024; deployment_engine/instalacion/prepara-nodo.sh
+
+- name: "salida · el router de {{ salida.red }}"
+  ansible.builtin.set_fact:
+    salida_router: "{{ plan.nodes | selectattr('role', 'equalto', salida.role) | first }}"
+
+- name: "salida · resolver la clave de {{ salida.role }}"
+  block:
+    - name: "salida · resolver la clave de {{ salida.role }}"
+      ansible.builtin.set_fact:
+        salida_clave: "{{ salida_router | netlabs_ros_clave(secrets) }}"
+      no_log: true
+  rescue:
+    - name: "salida · la clave de {{ salida.role }} no se pudo resolver"
+      ansible.builtin.fail:
+        msg: >-
+          {{ salida.role }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
+
+# `/tool/ping` de RouterOS: responde al instante con lo que contó, no con una promesa. Se
+# sondea un resolutor del sitio (el entorno los declara alcanzables desde la pata de
+# salida, ADR 0024): preguntar por la calle y no por el vecino es lo que distingue «la
+# sede enruta» de «la sede sale».
+- name: "salida · {{ salida.prueba }} desde {{ salida.role }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ salida.vmid | netlabs_tunnel_port }}/rest/tool/ping"
+    method: POST
+    url_username: "{{ (salida_router.configure.users | default([{'name': 'admin'}]))[0].name }}"
+    url_password: "{{ salida_clave }}"
+    force_basic_auth: true
+    body_format: json
+    body: {address: "{{ salida.prueba }}", count: 3, interval: "0.3"}
+    status_code: [200]
+    timeout: 60
+  register: salida_ping
+  changed_when: false
+  failed_when: false
+  # Un sondeo agotado no puede parar el play antes de la aserción, que es la que dice qué
+  # pasó y por dónde mirar. Mismo criterio que en `ros.yml` y en `cruce.yml`.
+  ignore_errors: true
+
+- name: "salida · lo que dijo el sondeo desde {{ salida.role }}"
+  ansible.builtin.set_fact:
+    salida_recibidos: >-
+      {{ (salida_ping.json[0].received | default(0, true) | int)
+         if (salida_ping.json is defined and salida_ping.json | length > 0) else 0 }}
+
+- name: "salida · {{ salida.red }} no llega al mundo"
+  ansible.builtin.assert:
+    that: salida_recibidos | int > 0
+    fail_msg: >-
+      {{ salida.role }} no sale por {{ salida.red }} ({{ salida.space }}): de tres paquetes
+      hacia {{ salida.prueba }} no volvió ninguno ({{ salida_ping.status | default('sin respuesta') }}).
+      La pata, su dirección, su ruta por defecto y su traducción en el router están puestas
+      —lo acaba de converger el motor—, así que lo que falta es la del NODO: la traducción
+      de {{ salida.space }} por su enlace público (MASQUERADE). Sin ella el tráfico se queda
+      en el hipervisor y el laboratorio se despliega sin salir a la calle. Se pone una vez
+      en el nodo con `deployment_engine/instalacion/prepara-nodo.sh` (root, en el nodo), que
+      ya cubre los dos espacios del sitio; después se relanza el apply.
+      {{ salida_ping.msg | default('') }}

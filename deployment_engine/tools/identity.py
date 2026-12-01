@@ -1701,6 +1701,48 @@ def _rutas(lab: dict, nodes: list[dict]) -> list[dict]:
     return rutas
 
 
+def _salidas(lab: dict, nodes: list[dict], env: dict) -> list[dict]:
+    """Un sondeo por sede asomada a la calle: que su router llegue más allá del nodo.
+
+    La pata de un router en una red `exit: true` no es un cable: es la frontera, y su
+    puente lo pone el entorno con la primera dirección del tramo como puerta. Que el
+    router tenga esa pata y su ruta por defecto no prueba nada: entre su paquete y la
+    calle está la traducción de ESE tramo en el nodo, que la API no sabe leer ni
+    escribir (`instalacion/prepara-nodo.sh`). Sin ella el laboratorio se despliega
+    entero, los puestos no resuelven un nombre y el síntoma no se parece a su causa.
+
+    Se sondea lo único que demuestra la cadena completa: un resolutor del sitio —el
+    entorno declara los suyos como alcanzables desde la pata de salida (ADR 0024)—,
+    preguntado desde el router. Un router sin salida declarada, o un sitio sin
+    resolutores, no producen sondeo: no hay nada que prometer.
+
+    Devuelve `[{role, vmid, red, space, puerto, prueba}]`, uno por router y salida.
+    """
+    salidas_red = {n["name"]: n for n in lab.get("networks") or [] if n.get("exit")}
+    if not salidas_red:
+        return []
+    resolutores = (env.get("dns") or {}).get("servers") or []
+    if not resolutores:
+        return []
+    vistas: set[tuple] = set()
+    salidas = []
+    for router in (n for n in nodes if n["type"] == "router" and n.get("management")):
+        for iface in router.get("interfaces") or []:
+            red = iface.get("network")
+            if red not in salidas_red or (router["role"], red) in vistas:
+                continue
+            vistas.add((router["role"], red))
+            salidas.append({
+                "role": router["role"],
+                "vmid": int(router["vmid"]),
+                "red": red,
+                "space": str(ipaddress.ip_network(salidas_red[red]["address"], strict=False)),
+                "puerto": iface["name"],
+                "prueba": str(resolutores[0]),
+            })
+    return salidas
+
+
 def _misma_mascara(declarada: str | None, puesta: str | None) -> bool:
     """Si las dos máscaras dicen lo mismo, aunque se escriban distinto.
 
@@ -2054,6 +2096,19 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             "con cada equipo donde lo pone el plano y las redes del plano entre ellos"
         )
 
+    # La salida de cada sede se prueba desde su router, y esta vez no es una ruta: es la
+    # calle. La traducción del tramo de salida vive en el nodo y el motor no la puede leer
+    # ni escribir, así que el único modo de saber que está es salir de verdad —un paquete
+    # del router hasta un resolutor del sitio—. Va aquí y no en un paso: no escribe nada,
+    # y meterlo en `steps` dejaría el segundo apply sin poder decir «nada que hacer».
+    salidas = [] if control else _salidas(lab, nodes, env)
+    for salida in salidas:
+        effects.append(
+            f"salida {salida['space']} por {salida['role']} ({salida['puerto']}): probar que "
+            f"la sede llega al mundo ({salida['prueba']}) — prueba la traducción del espacio "
+            "de salida en el nodo"
+        )
+
     return {
         "lab": name,
         "pool": pool,
@@ -2063,6 +2118,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
         "stages": sorted({n["stage"] for n in nodes}),
         "surplus": [int(g["vmid"]) for g in sobra],
         "rutas": rutas,
+        "salidas": salidas,
         "tunnel_forwards": [
             {"vmid": n["vmid"], "role": n["role"], "address": n["mgmt_address"]}
             for n in nodes

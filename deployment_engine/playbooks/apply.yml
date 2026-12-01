@@ -257,6 +257,17 @@
         router: "{{ item }}"
         ros_user: "{{ (item.configure.users | default([{'name': 'admin'}]))[0].name }}"
 
+    # --- la salida de cada sede, probada desde su router -------------------
+    # Va en cuanto el router tiene su interior escrito, y antes de tocar un nodo final:
+    # si la sede no sale a la calle, el laboratorio no resuelve ni un nombre, y descubrirlo
+    # en el instalador del agente cuesta veinte minutos y deja un `Killed` que no dice de
+    # qué hablaba. La traducción del espacio de salida vive en el nodo y no se puede leer
+    # por el API: la única prueba es un paquete que salga de verdad.
+    - name: apply · la salida de cada sede llega al mundo
+      include_tasks: ../tasks/salida.yml
+      loop: "{{ plan.salidas | default([]) }}"
+      loop_control: {loop_var: salida, label: "{{ salida.red }}"}
+
     # --- las rutas hacia las redes del laboratorio -------------------------
     # Van después de que los routers tengan su dirección de gestión: el salto de
     # una ruta es esa dirección, y una ruta hacia un salto que no responde no es
