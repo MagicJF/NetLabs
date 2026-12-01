@@ -47,6 +47,10 @@ management:
     local_web_port: 8443
     local_nxcp_port: 4701
     key: ~/.ssh/netlabs_tunnel   # la clave con la que el servicio vuelve a casa
+    # Si el sitio publica estos puertos en una máquina de su red (un proxy que pone
+    # el nombre), `bind: <dirección>` los hace escuchar ahí. Exige
+    # `GatewayPorts clientspecified` en el sshd que recibe el túnel; sin declararlo,
+    # escuchan sólo en el localhost de esa máquina, que es lo prudente.
   # El API del servicio de gestión, tal y como se ve **desde dentro de su invitado**:
   # ahí aterriza el túnel y por ahí entra el motor para registrar cada equipo del
   # laboratorio con su credencial (la quinta vía, docs/diseno.md §2.8). El usuario y la

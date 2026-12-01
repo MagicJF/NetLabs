@@ -56,13 +56,21 @@ def contenido_de_tunel(env: dict, secrets: dict) -> str:
     web_port = tunel["local_web_port"]
     puerto_nxcp = tunel["local_nxcp_port"]
     destino = f"{secrets['pve_tunnel_usuario']}@{secrets['pve_tunnel_salida_host']}"
+    # De fábrica el túnel escucha sólo en el `localhost` del nodo de control, que es lo
+    # prudente. Un sitio que quiera publicar esos puertos a una máquina de su red —un
+    # proxy que pone el nombre— declara `bind: <su dirección>` y el reenvío escucha ahí;
+    # eso exige `GatewayPorts clientspecified` en el sshd que recibe el túnel, y por eso
+    # NO es lo de fábrica.
+    enlace = str(tunel.get("bind") or "").strip()
+    def publicar(puerto: int) -> str:
+        return f"{enlace}:{puerto}" if enlace else str(puerto)
     return f"""#!/bin/sh
 exec ssh -N -T -i /root/.ssh/netlabs_tunnel \\
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \\
   -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \\
   -o TCPKeepAlive=yes \\
-  -R {ssh_port}:localhost:22 -R {web_port}:localhost:8080 \\
-  -R {puerto_nxcp}:localhost:4701 \\
+  -R {publicar(ssh_port)}:localhost:22 -R {publicar(web_port)}:localhost:8080 \\
+  -R {publicar(puerto_nxcp)}:localhost:4701 \\
   -p {secrets['pve_tunnel_salida_puerto']} {destino}
 """
 
@@ -154,9 +162,14 @@ echo NETLABS-TUNEL-LISTO
 """
 
 
-def main(sitio_json: str) -> int:
-    env = __import__("yaml").safe_load((RAIZ / "netlabs.yml").read_text())
-    secrets = __import__("yaml").safe_load((RAIZ / "secrets.yml").read_text())
+def main(sitio_json: str, sitio_dir: str | None = None) -> int:
+    # El sitio puede no ser el del repositorio: `./netlabs --sitio <carpeta>` despliega
+    # contra otro hipervisor y esta puerta tiene que escribir en SU invitado el túnel
+    # hacia SU nodo de control. Leyendo siempre el `netlabs.yml` del repositorio, un
+    # sitio apuntaba a otro y la consola abría el túnel del que no era —sin decirlo—.
+    base = pathlib.Path(sitio_dir).expanduser() if sitio_dir else RAIZ
+    env = __import__("yaml").safe_load((base / "netlabs.yml").read_text())
+    secrets = __import__("yaml").safe_load((base / "secrets.yml").read_text())
     sitio = json.loads(pathlib.Path(sitio_json).read_text())
     clave = pathlib.Path(env["management"]["tunnel"]["key"]).expanduser().read_text()
     apis = console.Apis(
