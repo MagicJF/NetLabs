@@ -75,3 +75,23 @@ es de cada router.
 Una configuración del nodo que no vive en el repositorio —igual que el NAT de `vmbr30`— y que se
 paga con este ADR. El motor, por su parte, no sabe nada del nodo: crea el puente que el laboratorio
 declara y lo retira con él.
+
+## Adenda — la traducción vive en el guion del nodo, y se prueba desde el router
+
+Lo de arriba decía «lo que hay que hacer una vez en el nodo» y lo dejaba como una nota: se hacía a
+mano y no quedaba escrito en ninguna parte. Con `prepara-nodo.sh` cubriendo sólo la red de gestión
+—una unidad, un espacio—, un nodo preparado con la herramienta del repositorio no traducía el
+espacio de salida: el laboratorio se desplegaba entero, el router enrutaba, y el primer `apt-get`
+de dentro del laboratorio moría sin resolver un nombre. El síntoma no se parece a su causa y cuesta
+un despliegue entero encontrarlo.
+
+Dos cambios, y ninguno afloja el reparto de responsabilidades:
+
+- **El guion del nodo cubre los dos espacios.** `prepara-nodo.sh` acepta `--cidr` repetido y, sin
+  ninguno, pone los dos de fábrica (gestión y salida) en **la misma** unidad. Sigue siendo lo único
+  del nodo que toca el NAT, se ejecuta a mano una vez y el motor no lo llama (AGENTS §3.1).
+- **El motor lo prueba, no lo supone.** El plan deriva un sondeo por router con pata de salida
+  (`plan.salidas`) y el apply pregunta desde ese router, por su REST, a un resolutor del sitio. Cero
+  respuestas paran el despliegue en ese punto, con el nombre de la pieza que falta. Es la esencia de
+  este ADR llevada a la práctica: la traducción no se puede leer por la API, así que la única prueba
+  honesta es un paquete que salga de verdad —y decirlo cuando no sale—.

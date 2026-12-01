@@ -362,6 +362,37 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
             anota(AVISO, f"la pata pública {salida} no aparece en las redes del nodo",
                   ", ".join(sorted(redes)), "revísalo si el laboratorio declara salida")
 
+    # La traducción de los DOS espacios es del nodo y no se puede leer por el API —no hay
+    # API para `iptables`—, así que aquí no se da por buena: se dice qué tiene que haber y
+    # que lo pone el guion del nodo, y el apply lo prueba saliendo de verdad desde el router
+    # de cada sede. Un nodo preparado a medias (sólo la gestión) despliega laboratorios que
+    # no resuelven un nombre, y el síntoma no se parece a su causa.
+    espacios_nat = [gestion["address_space"]]
+    if env.get("salida", {}).get("address_space"):
+        espacios_nat.append(env["salida"]["address_space"])
+    anota(AVISO, "el NAT de los dos espacios no se comprueba por el API",
+          f"espacios: {', '.join(espacios_nat)}",
+          "los pone `deployment_engine/instalacion/prepara-nodo.sh` en el nodo, en la misma "
+          "unidad; el apply prueba la salida desde el router de cada sede (plan.salidas)")
+
+    # El filtro que separa la salida de la casa tampoco se lee por el API, y es la mitad
+    # del ADR 0018 que no se puede dar por hecha porque el NAT esté puesto: sin él el
+    # laboratorio alcanza la red de gestión y la LAN del nodo. Lo pone el mismo guion.
+    if env.get("salida", {}).get("address_space"):
+        anota(AVISO, "el filtro de la salida no se comprueba por el API",
+              f"espacio aislado: {env['salida']['address_space']}",
+              "lo pone el mismo `prepara-nodo.sh` en la unidad `netlabs-nat.service`; si "
+              "alguien reescribe la unidad a mano, la salida vuelve a la casa")
+
+    # El destino del sondeo de salida lo declara el sitio (no se deriva de `dns.servers`):
+    # sin él no hay paquete con el que demostrar que una sede sale, y el `check` lo
+    # rechaza antes de que nadie despliegue.
+    if env.get("salida") and not env["salida"].get("prueba"):
+        anota(AVISO, "el sitio declara salida y no declara su destino de sondeo",
+              "falta `salida.prueba` en netlabs.yml",
+              "una dirección pública que conteste a ICMP por la pata de salida; el apply "
+              "pregunta por la calle a ese destino y sin él una sede no se puede probar")
+
     # El camino del túnel: la clave la crea el primer `apply --site`; lo que se
     # comprueba aquí es que hay a dónde llegar y que la entrada está instalada.
     tunel = gestion["tunnel"]

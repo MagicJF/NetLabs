@@ -802,6 +802,52 @@ def validate(lab: dict, env: dict) -> None:
                     f"la red {net['name']!r} declara exit, y el entorno no tiene salida: "
                     "no hay 'salida' en netlabs.yml de la que sacar su espacio"
                 )
+            # La salida se prueba con un paquete que salga y vuelva, y para que su silencio
+            # signifique algo el destino tiene que contestar a ICMP. Eso no se puede deducir
+            # de ninguna otra clave —un resolutor sirve consultas y puede descartar ping—, así
+            # que lo declara el sitio, que es quien lo sabe, y aquí se exige antes de
+            # desplegar: sin destino no hay prueba, y una salida sin prueba es una promesa.
+            prueba = (env.get("salida") or {}).get("prueba")
+            if not prueba:
+                raise LabError(
+                    f"la red {net['name']!r} declara exit, y el entorno no declara "
+                    "'salida.prueba': el sondeo de salida pregunta desde el router a una "
+                    "dirección que el sitio garantice que contesta a ICMP por esa pata; sin "
+                    "ella no hay con qué demostrar que la sede sale"
+                )
+            try:
+                destino = ipaddress.ip_address(str(prueba))
+            except ValueError as exc:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
+                    f"dirección: {exc}"
+                ) from exc
+            # La salida que se prueba es IPv4: el guion del nodo enciende el reenvío y pone
+            # `MASQUERADE` de esa familia, y el motor escribe las rutas de la pata en
+            # `/rest/ip/route`. Un destino IPv6 pasaría aquí y reventaría al desplegar, con
+            # un mensaje que manda revisar una traducción que no tiene nada que ver.
+            if destino.version != 4:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso es una dirección "
+                    "IPv6: la salida que se prueba es IPv4 —el nodo traduce con "
+                    "`MASQUERADE` y su reenvío, y el router pone sus rutas en "
+                    "`/rest/ip/route`—, así que ese destino no se alcanza desde la pata de "
+                    "salida. Declara una dirección IPv4 pública"
+                )
+            # Una dirección de casa contesta aunque el nodo no traduzca: la puerta del
+            # tramo de salida responde al ping porque el filtro del nodo se lo permite
+            # expresamente (ADR 0018), y la red de gestión y la LAN del hipervisor están a
+            # un salto. Elegir una de ellas deja pasar el `apply` sin demostrar la salida
+            # que el sitio anuncia —el silencio tiene que significar «no sale»—, así que el
+            # destino es público o no hay prueba.
+            if not destino.is_global:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
+                    "dirección pública: una dirección de casa contesta aunque el nodo no "
+                    "traduzca (la puerta del tramo responde al ping por el filtro del nodo, "
+                    "ADR 0018), así que desde ella no se prueba la salida. Declara una "
+                    "dirección de internet que conteste a ICMP por la pata de salida"
+                )
             salida = ipaddress.ip_network(salon, strict=False)
             if not cidr.subnet_of(salida):
                 raise LabError(
@@ -1701,6 +1747,51 @@ def _rutas(lab: dict, nodes: list[dict]) -> list[dict]:
     return rutas
 
 
+def _salidas(lab: dict, nodes: list[dict], env: dict) -> list[dict]:
+    """Un sondeo por sede asomada a la calle: que su router llegue más allá del nodo.
+
+    La pata de un router en una red `exit: true` no es un cable: es la frontera, y su
+    puente lo pone el entorno con la primera dirección del tramo como puerta. Que el
+    router tenga esa pata y su ruta por defecto no prueba nada: entre su paquete y la
+    calle está la traducción de ESE tramo en el nodo, que la API no sabe leer ni
+    escribir (`instalacion/prepara-nodo.sh`). Sin ella el laboratorio se despliega
+    entero, los puestos no resuelven un nombre y el síntoma no se parece a su causa.
+
+    Se sondea un paquete que sale y vuelve, hacia el destino que el sitio declara para
+    esto (`salida.prueba`). No hacia el resolutor de `dns.servers`: de un resolutor el
+    sitio sólo promete que contesta consultas DNS por esa pata (ADR 0024), y uno que sirva
+    consultas y descarte ICMP pararía un laboratorio que sale bien. Que el destino conteste
+    a un ping es, justo, lo que lo hace servir de prueba —y por eso lo declara el sitio,
+    que es quien lo sabe, en vez de deducirlo el motor de otra clave. Un router sin salida
+    declarada no produce sondeo: no hay nada que prometer.
+
+    Devuelve `[{role, vmid, red, space, puerto, prueba}]`, uno por router y salida.
+    """
+    salidas_red = {n["name"]: n for n in lab.get("networks") or [] if n.get("exit")}
+    if not salidas_red:
+        return []
+    prueba = (env.get("salida") or {}).get("prueba")
+    if not prueba:
+        return []
+    vistas: set[tuple] = set()
+    salidas = []
+    for router in (n for n in nodes if n["type"] == "router" and n.get("management")):
+        for iface in router.get("interfaces") or []:
+            red = iface.get("network")
+            if red not in salidas_red or (router["role"], red) in vistas:
+                continue
+            vistas.add((router["role"], red))
+            salidas.append({
+                "role": router["role"],
+                "vmid": int(router["vmid"]),
+                "red": red,
+                "space": str(ipaddress.ip_network(salidas_red[red]["address"], strict=False)),
+                "puerto": iface["name"],
+                "prueba": str(prueba),
+            })
+    return salidas
+
+
 def _misma_mascara(declarada: str | None, puesta: str | None) -> bool:
     """Si las dos máscaras dicen lo mismo, aunque se escriban distinto.
 
@@ -2054,6 +2145,19 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             "con cada equipo donde lo pone el plano y las redes del plano entre ellos"
         )
 
+    # La salida de cada sede se prueba desde su router, y esta vez no es una ruta: es la
+    # calle. La traducción del tramo de salida vive en el nodo y el motor no la puede leer
+    # ni escribir, así que el único modo de saber que está es salir de verdad —un paquete
+    # del router hasta un resolutor del sitio—. Va aquí y no en un paso: no escribe nada,
+    # y meterlo en `steps` dejaría el segundo apply sin poder decir «nada que hacer».
+    salidas = [] if control else _salidas(lab, nodes, env)
+    for salida in salidas:
+        effects.append(
+            f"salida {salida['space']} por {salida['role']} ({salida['puerto']}): probar que "
+            f"la sede llega al mundo ({salida['prueba']}) — prueba la traducción del espacio "
+            "de salida en el nodo"
+        )
+
     return {
         "lab": name,
         "pool": pool,
@@ -2063,6 +2167,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
         "stages": sorted({n["stage"] for n in nodes}),
         "surplus": [int(g["vmid"]) for g in sobra],
         "rutas": rutas,
+        "salidas": salidas,
         "tunnel_forwards": [
             {"vmid": n["vmid"], "role": n["role"], "address": n["mgmt_address"]}
             for n in nodes

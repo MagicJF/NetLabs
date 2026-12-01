@@ -72,6 +72,21 @@ def netlabs_direcciones_vivas(invitados, espacio: str) -> list:
             if g.get("vmid") and identity.cabe_management(int(g["vmid"]), espacio)]
 
 
+def netlabs_ping_recibidos(respuesta) -> int:
+    """Las respuestas que contó un `/tool/ping` de RouterOS, mirando toda su lista.
+
+    El REST contesta una fila por paquete y el contador de recibidos vive en cada una: la
+    primera fila todavía dice cero aunque los paquetes siguientes vuelvan, así que
+    quedarse con ella paraba un laboratorio cuya salida funcionaba, con el mensaje de que
+    no había vuelto ninguno. Se toma el mayor de todos los contadores —el último— y una
+    respuesta sin filas, o el error con el que contesta el API, valen cero.
+    """
+    filas = respuesta if isinstance(respuesta, list) else []
+    contadores = [int(fila["received"]) for fila in filas
+                  if isinstance(fila, dict) and str(fila.get("received", "")).strip().isdigit()]
+    return max(contadores, default=0)
+
+
 def netlabs_tunel_de_la_consola(env: dict, secrets: dict) -> str:
     """El guion del túnel del invitado de gestión, tal y como se declara dentro.
 
@@ -208,6 +223,9 @@ class FilterModule:
             "netlabs_resumen_de_fallos": lambda resultado, secretos=None, por_defecto="escritura":
                 fallos.resumen_de_fallos(resultado, secretos, por_defecto),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
+            # El contador de un `/tool/ping`: la lista trae una fila por paquete, y la
+            # primera todavía no cuenta las respuestas de las siguientes.
+            "netlabs_ping_recibidos": netlabs_ping_recibidos,
             "netlabs_puerta_de_gestion": netlabs_puerta_de_gestion,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
             # La misma puerta que abre `plan`, para los verbos que escriben o borran sin

@@ -67,6 +67,14 @@ salida:
   address_space: 172.30.0.0/16
   # La pata pública del nodo: por aquí sale la traducción. El motor sólo la mira.
   uplink: vmbr0
+  # El destino del sondeo de salida: una dirección que el sitio GARANTIZA que contesta a
+  # ICMP desde la pata de salida —la prueba es un ping desde el router de cada sede, y su
+  # silencio se lee como «la sede no sale»—. No se deriva de `dns.servers`: de un resolutor
+  # sólo se promete que contesta consultas DNS por esa pata (ADR 0024), y uno que sirva
+  # consultas y descarte ping pararía un laboratorio que sale bien. Tiene que ser pública
+  # —por la salida no se vuelve a casa (ADR 0018)— y no la red de gestión ni el hipervisor.
+  # El porqué completo está en el ADR 0040.
+  prueba: 1.1.1.1
 
 # El resolutor del sitio: a quién preguntan los routers de cada sede por lo que no saben.
 # Es una decisión del ENTORNO, no de un laboratorio: un sitio resuelve de una manera y un

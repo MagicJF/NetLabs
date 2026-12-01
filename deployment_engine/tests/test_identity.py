@@ -480,6 +480,98 @@ class ElPlan(unittest.TestCase):
                          ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
 
 
+class LaSalidaDeUnaSede(unittest.TestCase):
+    """La calle se prueba desde el router, y la prueba se anuncia en el plan.
+
+    La traducción del espacio de salida vive en el nodo y no se puede leer por el API: si
+    el plan no lo dice, el primer síntoma es un `apt` que no resuelve veinte minutos más
+    abajo, y que nadie relaciona con el NAT del hipervisor.
+    """
+
+    def test_un_laboratorio_con_salida_produce_un_sondeo_por_router(self):
+        env = entorno()
+        plan = identity.plan(mundo(), laboratorio("f_acme_cuatro_departamentos"), env)
+        salidas = plan["salidas"]
+        self.assertEqual({s["red"] for s in salidas}, {"ny_salida", "tk_salida"})
+        for salida in salidas:
+            # Se sondea el destino que el sitio declara para esto, y no su resolutor: de un
+            # resolutor sólo se promete que atiende consultas DNS por esa pata (ADR 0024), y
+            # uno que las atienda y descarte ICMP pararía un laboratorio que sale bien.
+            self.assertEqual(salida["prueba"], str(env["salida"]["prueba"]))
+            self.assertTrue(salida["space"].startswith("172.30."))
+            self.assertEqual(salida["role"], f"rte{1 if salida['red'].startswith('ny') else 2}")
+        # Y el plan lo dice en voz alta, con su puerta de salida.
+        self.assertTrue(any("la sede llega al mundo" in e for e in plan["effects"]))
+
+    def test_el_destino_del_sondeo_lo_declara_el_sitio_y_no_sale_de_los_resolutores(self):
+        """Un destino que no es ningún resolutor del sitio se usa tal cual.
+
+        Demuestra de dónde sale la prueba: si el motor lo dedujera de `dns.servers`, un
+        resolutor que descarta ICMP pararía un laboratorio que sale bien (ADR 0024 sólo
+        promete que atiende consultas DNS por esa pata).
+        """
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "8.8.4.4"
+        self.assertNotIn("8.8.4.4", [str(s) for s in env["dns"]["servers"]])
+        plan = identity.plan(mundo(), laboratorio("f_acme_cuatro_departamentos"), env)
+        self.assertEqual({s["prueba"] for s in plan["salidas"]}, {"8.8.4.4"})
+
+    def test_sin_salida_no_hay_nada_que_sonde(self):
+        plan = identity.plan(mundo(), laboratorio("d_acme_dos_sedes"), entorno())
+        self.assertEqual(plan["salidas"], [])
+        self.assertFalse(any(e.startswith("salida ") for e in plan["effects"]))
+
+    def test_una_salida_sin_destino_de_sondeo_no_se_declara(self):
+        # Sin destino no hay paquete que demuestre nada, y una salida sin prueba es una
+        # promesa: se para en la declaración en vez de desplegar y callar.
+        env = copy.deepcopy(entorno())
+        del env["salida"]["prueba"]
+        with self.assertRaisesRegex(identity.LabError, "salida.prueba"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+        # Y sin destino no se anuncia un sondeo que no se podría hacer.
+        lab = laboratorio("f_acme_cuatro_departamentos")
+        plan = identity.plan(mundo(), lab, entorno())
+        self.assertEqual(identity._salidas(lab, plan["nodes"], {}), [])
+
+    def test_un_destino_de_sondeo_que_no_es_una_direccion_se_rechaza(self):
+        # Un nombre no se puede pingear: el sondeo pregunta con `/tool/ping`, que quiere una
+        # dirección, y el error aparece al desplegar si no se dice aquí.
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "un-nombre"
+        with self.assertRaisesRegex(identity.LabError, "no es una dirección"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+
+    def test_un_destino_de_sondeo_de_casa_no_demuestra_la_salida(self):
+        """El destino tiene que salir de casa, o el sondeo no prueba la traducción.
+
+        Una dirección interna contesta aunque el nodo no traduzca nada: la puerta del
+        tramo de salida responde al ping porque el filtro del nodo se lo permite a
+        propósito (ADR 0018), y la gestión y la LAN del hipervisor están a un salto. Elegir
+        una dejaría pasar el `apply` sin demostrar la salida que anuncia, que es justo lo
+        que el sondeo existe para no hacer.
+        """
+        for interna in ("172.30.10.1", "172.30.0.1", "10.30.0.1", "192.168.1.1",
+                        "127.0.0.1", "169.254.169.254", "100.64.0.1"):
+            with self.subTest(destino=interna):
+                env = copy.deepcopy(entorno())
+                env["salida"]["prueba"] = interna
+                with self.assertRaisesRegex(identity.LabError, "no es una dirección pública"):
+                    identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+
+    def test_un_destino_de_sondeo_de_otra_familia_no_se_puede_alcanzar(self):
+        """El destino tiene que ser IPv4, que es la única familia que el nodo traduce.
+
+        Demuestra que el error se descubre al declarar y no al desplegar: el guion del
+        nodo pone `MASQUERADE` y reenvío IPv4 y el motor escribe las rutas en
+        `/rest/ip/route`, así que un destino IPv6 público pasaría la comprobación de
+        «es pública» y se pararía más tarde culpando a la traducción del nodo.
+        """
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "2606:4700:4700::1111"
+        with self.assertRaisesRegex(identity.LabError, "es una dirección IPv6"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+
+
 class ElSwitch(unittest.TestCase):
     """Un switch reparte el cable dentro de UN dominio; no enruta ni lleva IP de laboratorio."""
 

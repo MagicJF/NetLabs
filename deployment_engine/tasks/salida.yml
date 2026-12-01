@@ -1,0 +1,81 @@
+# PROPÓSITO:   comprobar que la sede de un laboratorio llega de verdad al mundo: un paquete
+#              que sale del router por su pata de salida y vuelve con respuesta. Es la única
+#              prueba posible de la traducción del espacio de salida, que vive en el nodo
+#              (`instalacion/prepara-nodo.sh`) y que la API no sabe leer ni escribir.
+# INVARIANTES: se pregunta por RouterOS (la segunda vía), nunca por la shell del nodo. Un
+#              silencio no es un verde: cero respuestas para el play con el motivo escrito,
+#              y el motivo nombra las piezas donde puede faltar y dónde se pone cada una.
+#              La clave de RouterOS no se escribe aquí: se resuelve del nombre que declara
+#              el laboratorio (`password_from`) contra secrets.yml, y con `no_log`.
+# LÍMITES:     demuestra que un paquete originado en el router sale por su pata y vuelve
+#              hacia el destino que el sitio declara (`salida.prueba`), que es justo lo que
+#              prueba la traducción del nodo. NO prueba que la sede resuelva nombres —no se
+#              pregunta al resolutor, porque de él sólo se promete que atienda consultas DNS
+#              y podría descartar ICMP (ADR 0024)—, ni el aislamiento de la salida —que no se
+#              vuelve a casa lo pone el filtro del guion del nodo (ADR 0018)—, ni que el resto
+#              de equipos del laboratorio salgan: se sondea desde el router, que es donde está
+#              la traducción que se quiere demostrar.
+# VER:         docs/decisiones/0018, 0024, 0040; deployment_engine/instalacion/prepara-nodo.sh
+
+- name: "salida · el router de {{ salida.red }}"
+  ansible.builtin.set_fact:
+    salida_router: "{{ plan.nodes | selectattr('role', 'equalto', salida.role) | first }}"
+
+- name: "salida · resolver la clave de {{ salida.role }}"
+  block:
+    - name: "salida · resolver la clave de {{ salida.role }}"
+      ansible.builtin.set_fact:
+        salida_clave: "{{ salida_router | netlabs_ros_clave(secrets) }}"
+      no_log: true
+  rescue:
+    - name: "salida · la clave de {{ salida.role }} no se pudo resolver"
+      ansible.builtin.fail:
+        msg: >-
+          {{ salida.role }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
+
+# `/tool/ping` de RouterOS: responde al instante con lo que contó, no con una promesa. Se
+# sondea el destino que el sitio declara en `salida.prueba`, no un resolutor: de un resolutor
+# sólo se promete que atiende consultas DNS por esa pata (ADR 0024), y uno que las atienda y
+# descarte ICMP pararía un laboratorio que sale bien. Preguntar por la calle y no por el
+# vecino es lo que distingue «la sede enruta» de «la sede sale».
+- name: "salida · {{ salida.prueba }} desde {{ salida.role }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ salida.vmid | netlabs_tunnel_port }}/rest/tool/ping"
+    method: POST
+    url_username: "{{ (salida_router.configure.users | default([{'name': 'admin'}]))[0].name }}"
+    url_password: "{{ salida_clave }}"
+    force_basic_auth: true
+    body_format: json
+    body: {address: "{{ salida.prueba }}", count: 3, interval: "0.3"}
+    status_code: [200]
+    timeout: 60
+  register: salida_ping
+  changed_when: false
+  failed_when: false
+  # Un sondeo agotado no puede parar el play antes de la aserción, que es la que dice qué
+  # pasó y por dónde mirar. Mismo criterio que en `ros.yml` y en `cruce.yml`.
+  ignore_errors: true
+
+- name: "salida · lo que dijo el sondeo desde {{ salida.role }}"
+  ansible.builtin.set_fact:
+    # `/tool/ping` contesta una fila por paquete y el contador vive en cada una: la
+    # primera todavía dice cero aunque las siguientes vuelvan. El filtro lee todas y se
+    # queda con el último contador; quedarse con la primera fila paraba una salida sana.
+    salida_recibidos: "{{ (salida_ping.json | default([])) | netlabs_ping_recibidos }}"
+
+- name: "salida · {{ salida.red }} no llega al mundo"
+  ansible.builtin.assert:
+    that: salida_recibidos | int > 0
+    fail_msg: >-
+      {{ salida.role }} no sale por {{ salida.red }} ({{ salida.space }}): de tres paquetes
+      hacia {{ salida.prueba }} no volvió ninguno ({{ salida_ping.status | default('sin respuesta') }}).
+      La pata, su dirección y su ruta por defecto las acaba de converger el motor, así que
+      el silencio viene de una de dos: la traducción del nodo para {{ salida.space }} —su
+      `MASQUERADE` o el filtro que la separa de la casa; los dos los pone
+      `deployment_engine/instalacion/prepara-nodo.sh`, en el nodo, y por eso la salida no se
+      despliega «sólo para la gestión»—, o que {{ salida.prueba }}, el destino declarado en
+      `salida.prueba`, no conteste a ICMP desde fuera: compruébalo con un ping desde otra
+      máquina y, si tampoco contesta, cambia ese destino en `netlabs.yml` antes de tocar el
+      nodo. Después se relanza el apply.
+      {{ salida_ping.msg | default('') }}
