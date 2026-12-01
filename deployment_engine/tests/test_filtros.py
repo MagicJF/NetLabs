@@ -155,20 +155,51 @@ class LasBocasSinCableNacenCaidas(unittest.TestCase):
         self.assertNotIn("link_down", cuerpo["net2"])
 
 
-class LaPuertaDelEspacio(unittest.TestCase):
-    """El puente lleva la primera dirección del tramo, con su máscara en puntos."""
+class LaPuertaDeGestion(unittest.TestCase):
+    """El puente lleva la puerta DECLARADA por el sitio, con la máscara de su espacio.
+
+    La dirección es la misma que el plan da como puerta a los invitados: si el puente
+    llevara la primera del tramo y el sitio declarara otra, los invitados saldrían por
+    una puerta que no existe.
+    """
+
+    def puerta(self, gestion):
+        return filtros.FilterModule().filters()["netlabs_puerta_de_gestion"](gestion)
 
     def test_un_slash_16(self):
-        filtros = __import__("deployment_engine.filter_plugins.netlabs",
-                             fromlist=["FilterModule"]).FilterModule().filters()
-        self.assertEqual(filtros["netlabs_puerta_del_espacio"]("10.30.0.0/16"),
+        self.assertEqual(self.puerta({"address_space": "10.30.0.0/16",
+                                      "gateway": "10.30.0.1"}),
                          {"address": "10.30.0.1", "netmask": "255.255.0.0"})
 
-    def test_un_slash_24_y_una_base_sin_ceros(self):
-        filtros = __import__("deployment_engine.filter_plugins.netlabs",
-                             fromlist=["FilterModule"]).FilterModule().filters()
-        self.assertEqual(filtros["netlabs_puerta_del_espacio"]("192.168.50.0/24"),
-                         {"address": "192.168.50.1", "netmask": "255.255.255.0"})
+    def test_una_puerta_que_no_es_la_primera_del_tramo_se_respeta(self):
+        """Demuestra que no se cambia una puerta válida por la primera del espacio.
+
+        Con `gateway: 10.30.0.254`, el puente tiene que llevar esa misma dirección: los
+        invitados la reciben como puerta, y ponerles la primera del tramo los dejaba sin
+        salida.
+        """
+        self.assertEqual(self.puerta({"address_space": "10.30.0.0/16",
+                                      "gateway": "10.30.0.254"}),
+                         {"address": "10.30.0.254", "netmask": "255.255.0.0"})
+
+    def test_un_slash_16_con_base_sin_ceros(self):
+        self.assertEqual(self.puerta({"address_space": "172.20.0.0/16",
+                                      "gateway": "172.20.0.1"}),
+                         {"address": "172.20.0.1", "netmask": "255.255.0.0"})
+
+    def test_un_espacio_que_no_es_un_slash_16_se_rechaza(self):
+        """El plano de gestión es un /16: de él sale la dirección de cada equipo.
+
+        Demuestra que el puente no acepta una máscara que el resto del motor no sabe
+        interpretar, en vez de escribirla y descubrirlo al derivar la primera dirección.
+        """
+        with self.assertRaisesRegex(identity.LabError, "/16"):
+            self.puerta({"address_space": "192.168.50.0/24",
+                         "gateway": "192.168.50.1"})
+
+    def test_una_puerta_fuera_del_espacio_se_rechaza(self):
+        with self.assertRaises(identity.LabError):
+            self.puerta({"address_space": "10.30.0.0/16", "gateway": "10.31.0.1"})
 
 
 if __name__ == "__main__":

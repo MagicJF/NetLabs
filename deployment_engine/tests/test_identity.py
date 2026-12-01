@@ -90,6 +90,41 @@ class Identidad(unittest.TestCase):
             identity.cabe_management(100, "10.30.0.0/24")
 
 
+class LaPuertaDelPuenteDeGestion(unittest.TestCase):
+    """El puente de gestión lleva la puerta que el sitio declara, con la máscara del espacio.
+
+    La dirección no se deriva: es la que el plan da a los invitados, y una distinta los
+    dejaría sin salida aunque el puente respondiera.
+    """
+
+    def test_la_puerta_es_la_declarada_y_no_la_primera_del_tramo(self):
+        self.assertEqual(
+            identity.puerta_de_gestion({"address_space": "10.30.0.0/16",
+                                        "gateway": "10.30.0.254"}),
+            {"address": "10.30.0.254", "netmask": "255.255.0.0"})
+
+    def test_la_mascara_sale_del_espacio(self):
+        self.assertEqual(
+            identity.puerta_de_gestion({"address_space": "10.30.0.0/16",
+                                        "gateway": "10.30.0.1"})["netmask"],
+            "255.255.0.0")
+
+    def test_una_puerta_fuera_del_espacio_se_rechaza_por_su_motivo(self):
+        with self.assertRaisesRegex(identity.LabError, "address_space"):
+            identity.puerta_de_gestion({"address_space": "10.30.0.0/16",
+                                        "gateway": "10.31.0.1"})
+
+    def test_una_puerta_que_no_es_de_ningun_equipo_se_rechaza(self):
+        for sin_equipo in ("10.30.0.0", "10.30.255.255"):
+            with self.assertRaisesRegex(identity.LabError, "dirección de equipo"):
+                identity.puerta_de_gestion({"address_space": "10.30.0.0/16",
+                                            "gateway": sin_equipo})
+
+    def test_sin_puerta_declarada_se_para_en_vez_de_inventarla(self):
+        with self.assertRaisesRegex(identity.LabError, "management.gateway"):
+            identity.puerta_de_gestion({"address_space": "10.30.0.0/16"})
+
+
 class ElNombreCabeConDosCifras(unittest.TestCase):
     """El nombre del puente cabe en 15 aunque un puerto tenga dos cifras (ADR 0034 / §3.9).
 

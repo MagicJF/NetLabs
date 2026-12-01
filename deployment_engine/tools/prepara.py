@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import pathlib
 import secrets as _azar
@@ -27,6 +26,8 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+
+import identity
 
 MARCA = "netlabs site=management"
 
@@ -227,17 +228,22 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
             anota(MAL, f"el puente {gestion['bridge']} existe y no lleva «{MARCA}»",
                   comentario or "sin comentario",
                   "es de otro: elige otro puente o retíralo a mano")
-        puerta = ipaddress.ip_network(gestion["address_space"], strict=False)[1]
+        # La puerta del puente es la que el sitio DECLARA, no la primera del tramo: es la
+        # misma que el plan da a los invitados, y una distinta los dejaría sin salida.
         try:
-            tiene = ipaddress.ip_address(str(puente.get("address") or "")) == puerta
-        except ValueError:
-            tiene = False
-        if tiene:
-            anota(BIEN, f"{gestion['bridge']} tiene la puerta {puerta}")
+            puerta = identity.puerta_de_gestion(gestion)
+        except identity.LabError as exc:
+            anota(MAL, "netlabs.yml: la puerta de gestión no vale", str(exc),
+                  "corrige `management.gateway` para que sea una dirección de equipo "
+                  "de `management.address_space`")
         else:
-            anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta}",
-                  f"address: {puente.get('address') or 'ninguna'}",
-                  "la pone `./netlabs apply --site` al crear el puente")
+            direccion = str(puente.get("address") or "")
+            if direccion == puerta["address"]:
+                anota(BIEN, f"{gestion['bridge']} tiene la puerta {puerta['address']}")
+            else:
+                anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta['address']}",
+                      f"address: {direccion or 'ninguna'}",
+                      "la pone `./netlabs apply --site` al crear el puente")
 
     if env.get("salida", {}).get("uplink"):
         salida = env["salida"]["uplink"]

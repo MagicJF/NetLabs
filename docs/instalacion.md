@@ -68,7 +68,9 @@ Es idempotente y escribe un solo fichero propio, marcado: la unidad
   (el API importa `local:import/…`, y no sabe descomprimir).
 
 No crea el puente ni le pone dirección: eso lo hace `apply --site`, y el NAT va por subred,
-así que puede estar puesto antes de que el puente exista.
+así que puede estar puesto antes de que el puente exista. El puente lleva la dirección que el
+sitio declara en `management.gateway` —la misma que reciben como puerta sus invitados— y la
+máscara de `management.address_space`.
 
 Opciones: `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un nodo que ya
 rutea ese espacio por otra vía).

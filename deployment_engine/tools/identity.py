@@ -371,6 +371,43 @@ def derive_management(vmid: int, address_space: str) -> ipaddress.IPv4Address:
     return ipaddress.ip_address(base + (vmid // 254) * 256 + (vmid % 254 + 1))
 
 
+def puerta_de_gestion(management: dict) -> dict:
+    """La dirección y la máscara que lleva el puente de gestión.
+
+    La dirección es la que el sitio DECLARA en `management.gateway`, no la primera del
+    tramo: es la misma que el plan da como puerta a cada invitado de gestión, así que el
+    puente tiene que ser esa o los invitados pierden su salida en cuanto la declarada no
+    sea la primera dirección del espacio. Del espacio sólo se deriva la máscara, que el
+    API del hipervisor pide en puntos.
+
+    Una puerta que no cae dentro del espacio —o que es la dirección de red o la de
+    difusión, que no son de ningún equipo— se rechaza aquí, antes de que nadie escriba
+    nada: un puente con esa dirección no sería la puerta de sus invitados.
+    """
+    espacio = str(management.get("address_space") or "")
+    try:
+        red = _red_de_gestion(espacio)
+    except ValueError as exc:
+        raise LabError(
+            f"management.address_space no es un CIDR válido: {espacio!r}"
+        ) from exc
+    declarada = str(management.get("gateway") or "")
+    try:
+        direccion = ipaddress.ip_address(declarada)
+    except ValueError as exc:
+        raise LabError(
+            f"management.gateway tiene que ser una dirección IPv4 y es {declarada!r}"
+        ) from exc
+    if (direccion.version != 4 or direccion not in red
+            or direccion in (red.network_address, red.broadcast_address)):
+        raise LabError(
+            f"management.gateway ({direccion}) no es una dirección de equipo de "
+            f"management.address_space ({red}): el puente no podría ser la puerta que "
+            "reciben los invitados"
+        )
+    return {"address": str(direccion), "netmask": str(red.netmask)}
+
+
 def _check_vmid(vmid: int) -> None:
     if not isinstance(vmid, int) or isinstance(vmid, bool) or vmid <= 0:
         raise LabError(f"no se puede derivar identidad de un vmid inválido: {vmid!r}")

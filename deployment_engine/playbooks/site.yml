@@ -36,10 +36,13 @@
       ansible.builtin.set_fact:
         sitio: "{{ world | netlabs_site(env) }}"
         puente: "{{ world.bridges | selectattr('iface', 'equalto', env.management.bridge) | list }}"
-        # La puerta la deriva el motor del espacio de gestión: el API sí sabe ponerle
-        # dirección a un puente (`address`/`netmask` en /nodes/<nodo>/network, medido);
-        # lo único que no sabe es el NAT, y eso vive en `instalacion/prepara-nodo.sh`.
-        puerta: "{{ env.management.address_space | netlabs_puerta_del_espacio }}"
+        # La puerta del puente es la que el sitio DECLARA (`management.gateway`), no la
+        # primera del tramo: es la misma que el plan da a cada invitado, así que un
+        # puente con otra los dejaría sin salida. Del espacio sólo se deriva la máscara.
+        # El API sí sabe poner las dos (`address`/`netmask` en /nodes/<nodo>/network,
+        # medido); lo único que no sabe es el NAT, y eso vive en
+        # `instalacion/prepara-nodo.sh`.
+        puerta: "{{ env.management | netlabs_puerta_de_gestion }}"
 
     - name: "sitio · {{ sitio.name }} {{ sitio.vmid }} en {{ sitio.mgmt_address }}"
       ansible.builtin.debug:

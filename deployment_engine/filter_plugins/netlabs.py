@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import pathlib
 import sys
 
@@ -46,16 +45,15 @@ def netlabs_con_config(mundo: dict, configuraciones: dict) -> dict:
     return salida
 
 
-def netlabs_puerta_del_espacio(espacio: str) -> dict:
-    """La dirección y la máscara que lleva el puente de gestión.
+def netlabs_puerta_de_gestion(management: dict) -> dict:
+    """La dirección y la máscara que lleva el puente de gestión del sitio.
 
-    El API del hipervisor SÍ sabe dar dirección a un puente (`POST /nodes/<nodo>/network`
-    con `address` y `netmask`, medido): lo que no sabe es el NAT. Por eso la puerta la
-    pone el motor al crear el puente y en `prepara-nodo.sh` sólo queda lo que el API no
-    puede hacer.
+    La dirección es la DECLARADA en `management.gateway` —la misma que el plan da como
+    puerta a cada invitado— y sólo la máscara se deriva del espacio. El API del
+    hipervisor sí sabe ponerlas (`address`/`netmask` en `/nodes/<nodo>/network`, medido);
+    lo que no sabe es el NAT, y eso vive en `instalacion/prepara-nodo.sh`.
     """
-    red = ipaddress.ip_network(espacio, strict=False)
-    return {"address": str(red[1]), "netmask": str(red.netmask)}
+    return identity.puerta_de_gestion(management)
 
 
 def netlabs_direcciones_vivas(invitados, espacio: str) -> list:
@@ -210,7 +208,7 @@ class FilterModule:
             "netlabs_resumen_de_fallos": lambda resultado, secretos=None, por_defecto="escritura":
                 fallos.resumen_de_fallos(resultado, secretos, por_defecto),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
-            "netlabs_puerta_del_espacio": netlabs_puerta_del_espacio,
+            "netlabs_puerta_de_gestion": netlabs_puerta_de_gestion,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
             # La misma puerta que abre `plan`, para los verbos que escriben o borran sin
             # pasar por él: `destroy` borra subredes por espacio de direcciones.
