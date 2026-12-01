@@ -59,7 +59,7 @@
       ansible.builtin.command:
         argv: [ssh, -i, "{{ clave }}", -p, "{{ puerto }}", -o, BatchMode=yes,
                -o, StrictHostKeyChecking=no, -o, "UserKnownHostsFile=/dev/null",
-               -o, ConnectTimeout=8, root@127.0.0.1, "true"]
+               -o, ConnectTimeout=8, "{{ 'root@' ~ aterriza_el_tunel }}", "true"]
       register: camino
       changed_when: false
       failed_when: false
@@ -67,7 +67,7 @@
     - name: apply · no hay camino hacia la red de gestión
       ansible.builtin.fail:
         msg: >-
-          No hay camino hacia la red de gestión por 127.0.0.1:{{ puerto }}
+          No hay camino hacia la red de gestión por {{ aterriza_el_tunel }}:{{ puerto }}
           ({{ camino.stderr | trim }}). El servicio de gestión no está en pie:
           ejecuta `./netlabs apply --site` y vuelve.
       when: camino.rc != 0
