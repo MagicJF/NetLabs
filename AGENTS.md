@@ -152,21 +152,27 @@ primero y este quedaría invisible, con lo que las reglas dejarían de aplicarse
 ## 9. La puerta del merge
 
 Un PR no entra en `main` porque esté verde en local: entra cuando lo dicen los checks. La
-protección de `main` exige tres cosas y ninguna se puede saltar desde la interfaz:
+protección de `main` exige dos contextos y ninguno se puede saltar desde la interfaz:
 
 - **`netlabs check`** — el mismo comando de §5, corriendo en CI (`.github/workflows/verificar.yml`).
-- **`CodeRabbit`** — el check de CodeRabbit (`.coderabbit.yaml`), en español y en perfil `assertive`.
 - **`Greptile Review`** — el check de Greptile (`greptile.json` en la raíz, `strictness: 3`).
   Va en la raíz y no en un punto-directorio porque es ahí donde Greptile lo busca: movido a
   `.greptile/`, deja de revisar y su check obligatorio no se pronuncia, con lo que el PR se
   queda cerrado sin decir por qué.
 
-Y además que **no quede ninguna conversación sin resolver**: los dos revisores comentan en el PR,
-y un comentario abierto bloquea el merge aunque los checks estén en verde.
+**CodeRabbit es consejero, no portero.** Se le deja revisar —`.coderabbit.yaml`, en español y en
+perfil `assertive`— y lo que diga se atiende, pero su check **no** es un contexto obligatorio:
+en este repositorio contesta `skipped` («manual review required for this OSS repository») sin que
+nadie pueda desbloquearlo desde el PR, y un aviso que a veces no llega no puede decidir si un
+cambio entra. Si revisa y deja hallazgos, valen como los de Greptile: sus conversaciones abiertas
+también bloquean.
 
-Cómo se itera: se corrigen los hallazgos en la misma rama, se empuja, y los dos revisores vuelven
-a mirar el commit nuevo —Greptile en cada push, CodeRabbit con `@coderabbitai full review` si hizo
-falta pedirlo. Se repite hasta que los dos quedan en verde y sin conversaciones abiertas.
+Y además que **no quede ninguna conversación sin resolver**: los revisores que hayan comentado en
+el PR dejan hilos, y un comentario abierto bloquea el merge aunque los checks estén en verde.
+
+Cómo se itera: se corrigen los hallazgos en la misma rama, se empuja, y los revisores vuelven a
+mirar el commit nuevo —Greptile en cada push; CodeRabbit, si está disponible, con
+`@coderabbitai full review`.
 
 Si un check se queda colgado por una caída de la herramienta, no se desactiva la protección: se
 arregla el check o se quita ese contexto de la lista (`gh api -X PATCH .../protection/required_status_checks`),
