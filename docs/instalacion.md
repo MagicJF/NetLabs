@@ -70,7 +70,9 @@ Es idempotente y escribe un solo fichero propio, marcado: la unidad
 No crea el puente ni le pone dirección: eso lo hace `apply --site`, y el NAT va por subred,
 así que puede estar puesto antes de que el puente exista. El puente lleva la dirección que el
 sitio declara en `management.gateway` —la misma que reciben como puerta sus invitados— y la
-máscara de `management.address_space`.
+máscara de `management.address_space`; si un puente anterior tiene otra dirección u otra
+máscara, `apply --site` se las corrige. Repetir el guion sí reaplica las reglas de NAT (la
+unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se nota en el nodo.
 
 Opciones: `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un nodo que ya
 rutea ese espacio por otra vía).

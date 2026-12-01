@@ -45,6 +45,10 @@ echo "== salida de la red de gestión =="
 REGLAS=""
 if [ "$NAT" -eq 1 ]; then
     REGLAS="ExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE'"
+else
+    # Con `--sin-nat` la regla se RETIRA, no se deja: si una ejecución anterior la puso,
+    # quedarse con ella haría mentira el «no» que anuncia la última línea.
+    REGLAS="ExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || true'"
 fi
 cat > "$UNIDAD" <<EOF
 # netlabs — salida de la red de gestión. Generado por prepara-nodo.sh; no editar a mano.
@@ -63,7 +67,12 @@ $REGLAS
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now netlabs-nat.service >/dev/null
+systemctl enable netlabs-nat.service >/dev/null
+# `enable --now` no basta: con `RemainAfterExit=yes` la unidad queda activa y no vuelve a
+# ejecutar sus `ExecStart`, así que un cambio de reglas —o pasar de `--sin-nat` a NAT—
+# no se aplicaría nunca. Se reinicia siempre; sus órdenes comprueban antes de tocar nada,
+# de modo que repetir el guion no cambia el nodo.
+systemctl restart netlabs-nat.service
 echo "  NAT por $SALIDA para $CIDR -> $([ "$NAT" -eq 1 ] && echo sí || echo no) (netlabs-nat.service)"
 
 echo "== plantilla LXC =="
