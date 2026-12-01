@@ -558,6 +558,19 @@ class LaSalidaDeUnaSede(unittest.TestCase):
                 with self.assertRaisesRegex(identity.LabError, "no es una dirección pública"):
                     identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
 
+    def test_un_destino_de_sondeo_de_otra_familia_no_se_puede_alcanzar(self):
+        """El destino tiene que ser IPv4, que es la única familia que el nodo traduce.
+
+        Demuestra que el error se descubre al declarar y no al desplegar: el guion del
+        nodo pone `MASQUERADE` y reenvío IPv4 y el motor escribe las rutas en
+        `/rest/ip/route`, así que un destino IPv6 público pasaría la comprobación de
+        «es pública» y se pararía más tarde culpando a la traducción del nodo.
+        """
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "2606:4700:4700::1111"
+        with self.assertRaisesRegex(identity.LabError, "es una dirección IPv6"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+
 
 class ElSwitch(unittest.TestCase):
     """Un switch reparte el cable dentro de UN dominio; no enruta ni lleva IP de laboratorio."""

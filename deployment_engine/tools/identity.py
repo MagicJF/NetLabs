@@ -822,6 +822,18 @@ def validate(lab: dict, env: dict) -> None:
                     f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
                     f"dirección: {exc}"
                 ) from exc
+            # La salida que se prueba es IPv4: el guion del nodo enciende el reenvío y pone
+            # `MASQUERADE` de esa familia, y el motor escribe las rutas de la pata en
+            # `/rest/ip/route`. Un destino IPv6 pasaría aquí y reventaría al desplegar, con
+            # un mensaje que manda revisar una traducción que no tiene nada que ver.
+            if destino.version != 4:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso es una dirección "
+                    "IPv6: la salida que se prueba es IPv4 —el nodo traduce con "
+                    "`MASQUERADE` y su reenvío, y el router pone sus rutas en "
+                    "`/rest/ip/route`—, así que ese destino no se alcanza desde la pata de "
+                    "salida. Declara una dirección IPv4 pública"
+                )
             # Una dirección de casa contesta aunque el nodo no traduzca: la puerta del
             # tramo de salida responde al ping porque el filtro del nodo se lo permite
             # expresamente (ADR 0018), y la red de gestión y la LAN del hipervisor están a
