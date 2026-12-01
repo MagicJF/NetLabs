@@ -21,7 +21,10 @@
 #              salida, porque este guion no sabe cuál es el tramo de cada laboratorio antes
 #              de que `apply --site` cree su puente—, pero a la casa no se entra por
 #              ningún servicio. Lo que este guion no puede distinguir lo dice el ADR 0018:
-#              la salida es frontera, no un atajo hacia dentro.
+#              la salida es frontera, no un atajo hacia dentro. Los espacios los declara
+#              quien lo ejecuta: de fábrica traduce y aísla la salida de fábrica, y en
+#              cuanto hay un `--cidr` propio el aislado también se declara —no puede
+#              adivinar cuál de los traducidos es la salida y cuál la gestión—.
 # VER:         docs/instalacion.md; docs/decisiones/0001, 0018, 0039
 
 set -euo pipefail
@@ -31,10 +34,12 @@ set -euo pipefail
 # calle). Salen del `netlabs.yml` del sitio; aquí están sus valores de fábrica, porque
 # este guion se ejecuta a mano y en el nodo no hay repositorio que leer.
 CIDRS=()
+CIDRS_DECLARADOS=0
 # Los espacios que por la salida no pueden volver a casa (ADR 0018). Se separan de los
 # traducidos porque son dos preguntas distintas: un nodo que ya rutea ese espacio por otra
-# vía (con `--sin-nat`) sigue teniendo algo que separar.
-AISLADOS=(172.30.0.0/16)
+# vía (con `--sin-nat`) sigue teniendo algo que separar. Empiezan vacíos y el de fábrica
+# sólo se pone más abajo, cuando de verdad es el de este sitio.
+AISLADOS=()
 SALIDA=vmbr0
 NAT=1
 CHR=7.25.1
@@ -44,7 +49,7 @@ UNIDAD=/etc/systemd/system/netlabs-nat.service
 while [ $# -gt 0 ]; do
     case "$1" in
         # Repetible: cada `--cidr` añade un espacio a la misma unidad.
-        --cidr) CIDRS+=("$2"); shift 2 ;;
+        --cidr) CIDRS+=("$2"); CIDRS_DECLARADOS=1; shift 2 ;;
         # Repetible: cada `--aislado` añade un espacio que no puede volver a la casa.
         --aislado) AISLADOS+=("$2"); shift 2 ;;
         --salida) SALIDA=$2; shift 2 ;;
@@ -61,6 +66,23 @@ done
 # a «falta el NAT del nodo» —se parece a que el DNS del laboratorio no funciona—.
 if [ ${#CIDRS[@]} -eq 0 ]; then
     CIDRS=(10.30.0.0/16 172.30.0.0/16)
+fi
+
+# El espacio aislado de fábrica es el de salida de fábrica, y sólo entonces. En cuanto el
+# sitio trae sus propios `--cidr`, este guion no puede saber cuál de ellos es la salida
+# —uno de ellos es la gestión, y por la gestión SÍ se vuelve a casa—, así que quedarse con
+# el de fábrica es cómo se rompe una de las dos mitades: o el laboratorio entra en una LAN
+# que vive en `172.30.0.0/16`, o una salida en otro rango se traduce sin filtro. Se pregunta
+# en vez de suponer (ADR 0018: por la salida no se vuelve a casa).
+if [ ${#AISLADOS[@]} -eq 0 ]; then
+    if [ "$CIDRS_DECLARADOS" -eq 1 ]; then
+        echo "con --cidr hay que declarar también --aislado: cuál de los espacios que se" >&2
+        echo "traducen es la salida, y por tanto no vuelve a casa. El de fábrica" >&2
+        echo "(172.30.0.0/16) puede ser la LAN de este sitio, y la gestión se traduce sin" >&2
+        echo "aislarse. Di el espacio de salida con --aislado (ADR 0018)." >&2
+        exit 2
+    fi
+    AISLADOS=(172.30.0.0/16)
 fi
 
 [ "$(id -u)" -eq 0 ] || { echo "hay que ejecutarlo como root, en el nodo" >&2; exit 1; }

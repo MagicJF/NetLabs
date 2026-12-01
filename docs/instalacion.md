@@ -87,10 +87,18 @@ unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se
 
 Opciones: `--cidr` (**repetible**: cada uno añade un espacio a la misma unidad; sin ninguno,
 los dos de fábrica, `10.30.0.0/16` y `172.30.0.0/16`), `--aislado` (**repetible**: cada uno
-añade un espacio que no puede volver a la casa; sin ninguno, `172.30.0.0/16`, y se declara
-además cuando el sitio cambia `salida.address_space`), `--salida`, `--chr`, `--plantilla`,
+añade un espacio que no puede volver a la casa; sin ninguno, y sólo si no se ha pasado ningún
+`--cidr`, `172.30.0.0/16`), `--salida`, `--chr`, `--plantilla`,
 `--sin-nat` (para un nodo que ya rutea esos espacios por otra vía: retira la traducción, no
 el filtro).
+
+Los dos espacios se declaran a la vez o ninguno: en cuanto se pasan `--cidr` propios, el
+guion no puede saber cuál de ellos es la salida —la gestión se traduce y sí vuelve a casa—,
+así que exige el `--aislado` que lo dice en vez de quedarse con el de fábrica. Quedarse con
+él rompe una de las dos mitades: o una LAN que viva en `172.30.0.0/16` pierde el acceso al
+hipervisor, o una salida en otro rango se traduce sin filtro y el laboratorio entra en la
+casa. Si el sitio cambia `salida.address_space`, se declara con `--aislado` junto a los dos
+`--cidr`.
 
 El NAT vive en `netlabs-nat.service`. Si alguien borra el puente de gestión a mano, la regla
 puede caerse con él: se re-ejecuta la unidad (`systemctl restart netlabs-nat`) antes de
