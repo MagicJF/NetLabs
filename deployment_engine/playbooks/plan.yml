@@ -9,8 +9,12 @@
   gather_facts: false
   vars:
     raiz: "{{ playbook_dir | dirname | dirname }}"
-    env: "{{ lookup('file', raiz ~ '/netlabs.yml') | from_yaml }}"
-    secrets: "{{ lookup('file', raiz ~ '/secrets.yml') | from_yaml }}"
+    # El sitio contra el que se despliega: el repositorio por defecto, o la
+    # carpeta que `./netlabs --sitio` señaló. Los laboratorios son siempre
+    # los del repositorio.
+    sitio_dir: "{{ netlabs_sitio_dir | default(raiz) }}"
+    env: "{{ lookup('file', sitio_dir ~ '/netlabs.yml') | from_yaml }}"
+    secrets: "{{ lookup('file', sitio_dir ~ '/secrets.yml') | from_yaml }}"
     lab: "{{ lookup('file', raiz ~ '/labs/' ~ netlabs_lab ~ '/' ~ netlabs_lab ~ '.yml') | from_yaml }}"
   tasks:
     - include_tasks: ../tasks/puerta_de_secrets.yml

@@ -30,18 +30,31 @@ import checks  # noqa: E402
 import aseo  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
+import prepara  # noqa: E402
+import sitio as sitio_mod  # noqa: E402
+
+# El sitio contra el que se despliega: el repositorio mismo, salvo que se señale otro
+# con `--sitio <carpeta>` o `NETLABS_SITIO`. Un sitio es un directorio con SU
+# `netlabs.yml` y SU `secrets.yml` —los laboratorios siguen siendo los del repositorio—,
+# y así el mismo motor apunta a otro hipervisor sin editar ni un fichero versionado.
+SITIO = RAIZ
 
 
 def entorno():
     import yaml
 
-    return yaml.safe_load((RAIZ / "netlabs.yml").read_text())
+    return yaml.safe_load((SITIO / "netlabs.yml").read_text())
 
 
 def log_de(verbo: str, lab: str | None) -> pathlib.Path:
     # Un solo sitio para la ejecución: `logs/<lab>/` o `logs/site/`. Ni el motor ni
     # los laboratorios guardan nada suyo: lo que se ejecuta no es estado declarado.
-    carpeta = RAIZ / "logs" / (lab or "site")
+    # Con un sitio señalado, el informe va bajo su nombre para que dos hipervisores no
+    # mezclen su historia en la misma carpeta.
+    carpeta = RAIZ / "logs"
+    if SITIO != RAIZ:
+        carpeta = carpeta / SITIO.name
+    carpeta = carpeta / (lab or "site")
     carpeta.mkdir(parents=True, exist_ok=True)
     sello = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
     return carpeta / f"{verbo}-{sello}.log"
@@ -62,6 +75,9 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
         print("no encuentro ansible-playbook en el PATH: el motor lo necesita para ejecutar.")
         return 127
     orden = [binario, "-i", "localhost,", "-c", "local", str(MOTOR / "playbooks" / playbook)]
+    # El sitio viaja como variable y los libros lo leen por ahí: así el mismo motor
+    # apunta a otro hipervisor sin que nadie edite el repositorio.
+    extra = {"netlabs_sitio_dir": str(SITIO), **extra}
     for clave, valor in extra.items():
         orden += ["-e", f"{clave}={valor}"]
     os.environ["ANSIBLE_FILTER_PLUGINS"] = str(MOTOR / "filter_plugins")
@@ -272,7 +288,13 @@ def verbo_limpia(simular: bool) -> int:
 
 
 def verbo_docs(comprobar: bool) -> int:
-    env = entorno()
+    # La documentación de un laboratorio se genera SIEMPRE con el entorno del
+    # repositorio —el que se versiona—, no con el del sitio al que se apunte: la página
+    # y el plano describen el laboratorio, y un `--sitio` no puede cambiar lo que se
+    # commitea.
+    import yaml
+
+    env = yaml.safe_load((RAIZ / "netlabs.yml").read_text())
     codigo = 0
     for ruta in sorted((RAIZ / "labs").glob("*/*.yml")):
         codigo |= docs_mod.escribir(ruta.parent.name, env, comprobar)
@@ -429,7 +451,8 @@ def verbo_apply_site() -> int:
         # La consola es la única puerta que existe antes de que haya red: se usa una sola
         # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
-        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
+        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"),
+                                  str(destino), str(SITIO)])
         if codigo != 0:
             print("la consola no dejó el túnel en pie: mira el informe.")
             return codigo
@@ -446,7 +469,17 @@ def verbo_apply_site() -> int:
     return 0
 
 
+def verbo_prepara(arregla: bool) -> int:
+    import yaml
+
+    env = yaml.safe_load((SITIO / "netlabs.yml").read_text())
+    secrets = yaml.safe_load((SITIO / "secrets.yml").read_text())
+    return prepara.ejecutar(env, secrets, arregla=arregla)
+
+
 USO = """uso:
+  ./netlabs [--sitio <carpeta>] <verbo> …
+  ./netlabs prepara [--arregla]      ¿puede este nodo hospedar laboratorios?
   ./netlabs check
   ./netlabs docs [--check]
   ./netlabs plan <laboratorio>
@@ -454,6 +487,10 @@ USO = """uso:
   ./netlabs apply --site
   ./netlabs destroy <laboratorio>
   ./netlabs limpia [--simular]
+
+  --sitio <carpeta>  despliega contra otro hipervisor: una carpeta con SU netlabs.yml
+                     y SU secrets.yml (los laboratorios son los del repositorio).
+                     También se puede fijar con la variable NETLABS_SITIO.
 """
 
 
@@ -464,14 +501,17 @@ BANDERAS = {
     "check": frozenset(),
     "docs": frozenset({"--check"}),
     "limpia": frozenset({"--simular"}),
+    "prepara": frozenset({"--arregla"}),
 }
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
+    global SITIO
+    argv, SITIO = sitio_mod.saca_sitio(argv[1:], RAIZ)
+    if len(argv) < 1:
         print(USO)
         return 2
-    verbo, resto = argv[1], argv[2:]
+    verbo, resto = argv[0], argv[1:]
     if verbo in BANDERAS:
         desconocidos = [argumento for argumento in resto if argumento not in BANDERAS[verbo]]
         if desconocidos:
@@ -480,6 +520,8 @@ def main(argv: list[str]) -> int:
             return 2
     if verbo == "check":
         return verbo_check()
+    if verbo == "prepara":
+        return verbo_prepara("--arregla" in resto)
     if verbo == "limpia":
         return verbo_limpia("--simular" in resto)
     if verbo == "docs":
