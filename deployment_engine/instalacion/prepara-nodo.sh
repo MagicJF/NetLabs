@@ -3,7 +3,8 @@
 #              la red de gestión con su dirección y su NAT, y las dos imágenes que el
 #              motor espera (la plantilla LXC y el disco del CHR).
 # INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red
-#              del nodo: sólo su propio fichero en /etc/network/interfaces.d.
+#              del nodo: sólo su bloque marcado dentro de /etc/network/interfaces (PVE no
+#              lee las interfaces declaradas en interfaces.d, así que el bloque va ahí).
 #              El puente lleva la marca `netlabs site=management` porque es la misma
 #              que escribe `apply --site`; si no la llevara, el motor creería que el
 #              puente es de otro y se pararía antes de desplegar nada.
@@ -53,9 +54,10 @@ MASCARA=$(leer "$CIDR" | sed -n 2p)
 echo "== red de gestión =="
 # Si el puente ya está declarado y no es nuestro bloque, es de otro: adoptarlo sería
 # llevarse por delante una red que no pedimos. Se dice y se para.
-if grep -rqsE "^iface[[:space:]]+$PUENTE[[:space:]]" /etc/network/interfaces \
-        /etc/network/interfaces.d/ 2>/dev/null &&
-        ! grep -qs "BEGIN netlabs" /etc/network/interfaces; then
+nuestro_bloque() { grep -qs "BEGIN netlabs" /etc/network/interfaces; }
+declarado() { grep -rqsE "^iface[[:space:]]+$PUENTE[[:space:]]" /etc/network/interfaces \
+                  /etc/network/interfaces.d/ 2>/dev/null; }
+if ! nuestro_bloque && { declarado || ip link show "$PUENTE" >/dev/null 2>&1; }; then
     echo "  $PUENTE ya está declarado en este nodo y no es de netlabs." >&2
     echo "  Elige otro puente (--puente) o retíralo a mano; no se toca una red ajena." >&2
     exit 1
@@ -116,9 +118,10 @@ mkdir -p "$CACHE"
 if [ -s "$CACHE/$PLANTILLA" ]; then
     echo "  $PLANTILLA ya está"
 else
-    curl -fsSL --retry 3 -o "$CACHE/$PLANTILLA.parte" \
+    PARTE=$(mktemp "$CACHE/.netlabs-plantilla.XXXXXX")
+    curl -fsSL --retry 3 -o "$PARTE" \
         "https://download.proxmox.com/images/system/$PLANTILLA"
-    mv "$CACHE/$PLANTILLA.parte" "$CACHE/$PLANTILLA"
+    mv "$PARTE" "$CACHE/$PLANTILLA"
     echo "  $PLANTILLA descargada"
 fi
 

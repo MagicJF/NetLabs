@@ -270,7 +270,7 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     if isinstance(credencial, str):
         # La forma corta del motor: la clave a secas. Aquí no hay usuario que leer.
         credencial = {"clave": credencial} if credencial else {}
-    if credencial.get("usuario") and credencial.get("clave"):
+    if credencial.get("clave"):
         anota(BIEN, f"credencial del servicio de gestión ({gestion['guest']}) declarada")
     else:
         anota(MAL, f"secrets.yml no tiene credenciales.{gestion['guest']}",
@@ -377,18 +377,21 @@ def ejecutar(env: dict, secrets: dict, arregla: bool = False,
                   "arreglo": "revisa el token y los permisos del nodo"}]
 
     if arregla:
-        faltaba_plantilla = any("plantilla LXC" in i["que"] for i in parte)
         try:
             _arreglos(env, secrets)
-            # El parte de antes puede decir «no admite plantillas» en vez de «falta la
-            # plantilla»: se vuelve a mirar DESPUÉS de habilitar el contenido, o la
-            # descarga no se hace nunca en el primer intento.
-            if faltaba_plantilla or any("plantilla LXC" in i["que"]
-                                        for i in comprobaciones(env, secrets)):
+            # Se vuelve a mirar DESPUÉS de habilitar los contenidos y es ese parte el que
+            # decide si hay que descargar: el anterior puede decir «no admite plantillas»
+            # y entonces la descarga no se haría nunca en el primer intento.
+            parte = comprobaciones(env, secrets)
+            if any("plantilla LXC" in i["que"] and i["estado"] == MAL for i in parte):
                 _descargar_plantilla(env, secrets)
         except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
             print(f"el arreglo por el API no salió: {exc}")
-        parte = comprobaciones(env, secrets)
+        try:
+            parte = comprobaciones(env, secrets)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            parte = [{"estado": MAL, "que": "una consulta del parte falló", "detalle": str(exc),
+                      "arreglo": "revisa el token y los permisos del nodo"}]
         if all(i["estado"] == BIEN for i in parte):
             print("nada quedaba que arreglar por el API; lo demás es del nodo "
                   "(instalacion/prepara-nodo.sh)\n")
