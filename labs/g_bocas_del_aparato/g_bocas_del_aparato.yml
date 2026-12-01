@@ -1,0 +1,68 @@
+# El banco de pruebas del aparato grande: un router, un switch de 26 bocas y un puesto.
+#
+# No es un laboratorio que enseñe nada del diseño: es el sitio donde se mide por qué un
+# CHR con muchas tarjetas virtuales se cae solo. La pregunta es del invitado, no del
+# cableado, así que la topología es la mínima que deja al switch con algo colgando y al
+# router sirviendo: tres invitados, dos cables, ni una red de más.
+#
+# `CRS326-24G-2S+RM` son 26 bocas de aparato: el motor emula las 26 más la pata de
+# gestión, o sea 27 tarjetas virtio en un solo invitado. Si con esto se cae, la causa no
+# está en el tamaño del laboratorio ni en la carga del nodo: está en el número de
+# tarjetas. Y si no se cae, la hipótesis era falsa y el fallo de `f` viene de otra parte.
+#
+# El espacio de direcciones es propio: 10.72.0.0/16, libre en el clúster.
+
+lab: g_bocas_del_aparato
+
+address_spaces:
+  - 10.72.0.0/16
+
+networks:
+  - name: lan1
+    address: 10.72.1.0/24
+
+nodes:
+  - role: rte1
+    type: router
+    stage: 1
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: [lan1]
+    address: 10.72.1.1/24
+    configure:
+      addresses:
+        - {network: lan1, address: 10.72.1.1/24}
+      dhcp_server:
+        - {network: lan1, pool: 10.72.1.100-10.72.1.199, gateway: 10.72.1.1}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # El aparato bajo prueba: 26 bocas de cobre y dos jaulas. Nada más en el laboratorio
+  # declara un aparato de este tamaño.
+  - role: swc1
+    type: switch
+    stage: 2
+    after: [rte1]
+    model: CRS326-24G-2S+RM
+    resources: {cores: 1, memory: 256, disk: 1}
+    # ether1 = el router, ether2 = el puesto; el resto de las bocas, libres y caídas.
+    networks: {ether1: lan1, ether2: lan1}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: wsp1
+    type: workstation
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [lan1]
+    address: dhcp
+
+links:
+  - a: {node: rte1, port: 1}
+    z: {node: swc1, port: ether1}
+  - a: {node: swc1, port: ether2}
+    z: {node: wsp1, port: 1}
