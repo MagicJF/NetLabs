@@ -51,6 +51,15 @@ DIRECCION=$(leer "$CIDR" | sed -n 1p)
 MASCARA=$(leer "$CIDR" | sed -n 2p)
 
 echo "== red de gestión =="
+# Si el puente ya está declarado y no es nuestro bloque, es de otro: adoptarlo sería
+# llevarse por delante una red que no pedimos. Se dice y se para.
+if grep -rqsE "^iface[[:space:]]+$PUENTE[[:space:]]" /etc/network/interfaces \
+        /etc/network/interfaces.d/ 2>/dev/null &&
+        ! grep -qs "BEGIN netlabs" /etc/network/interfaces; then
+    echo "  $PUENTE ya está declarado en este nodo y no es de netlabs." >&2
+    echo "  Elige otro puente (--puente) o retíralo a mano; no se toca una red ajena." >&2
+    exit 1
+fi
 # El bloque va en el fichero PRINCIPAL y no en interfaces.d: Proxmox lo dice en su
 # cabecera —«PVE ... will NOT read its network configuration from sourced files»— y
 # una interfaz declarada en interfaces.d no la ve ni `ifup` ni su propia API. El bloque
@@ -119,11 +128,14 @@ mkdir -p "$IMPORT"
 if [ -s "$IMPORT/chr-$CHR.raw" ]; then
     echo "  chr-$CHR.raw ya está"
 else
-    curl -fsSL --retry 3 -o /tmp/chr.zip "https://download.mikrotik.com/routeros/$CHR/chr-$CHR.img.zip"
-    unzip -o -q /tmp/chr.zip -d /tmp/chr-extrae
+    TRABAJO=$(mktemp -d)   # un directorio por ejecución: dos personas a la vez no se pisan
+    trap 'rm -rf "$TRABAJO"' EXIT
+    curl -fsSL --retry 3 -o "$TRABAJO/chr.zip" "https://download.mikrotik.com/routeros/$CHR/chr-$CHR.img.zip"
+    unzip -o -q "$TRABAJO/chr.zip" -d "$TRABAJO/extrae"
     # El zip trae el .img; el motor lo busca con el nombre .raw, que es lo que es.
-    mv "/tmp/chr-extrae/chr-$CHR.img" "$IMPORT/chr-$CHR.raw"
-    rm -rf /tmp/chr.zip /tmp/chr-extrae
+    mv "$TRABAJO/extrae/chr-$CHR.img" "$IMPORT/chr-$CHR.raw"
+    rm -rf "$TRABAJO"
+    trap - EXIT
     echo "  chr-$CHR.raw importado"
 fi
 

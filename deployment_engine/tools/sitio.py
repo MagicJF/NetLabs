@@ -16,8 +16,10 @@ import pathlib
 def directorio(argumento: str | None, raiz: pathlib.Path,
                entorno: dict | None = None) -> pathlib.Path:
     """La carpeta del sitio, comprobada. Sin argumento, el repositorio mismo."""
-    if not argumento:
+    if argumento is None:
         return raiz
+    if argumento == "":
+        raise SystemExit("--sitio necesita una carpeta (no una cadena vacía)")
     ruta = pathlib.Path(argumento).expanduser().resolve()
     if not (ruta / "netlabs.yml").is_file():
         raise SystemExit(f"{ruta}: no hay netlabs.yml ahí; un sitio es una carpeta con "
@@ -55,5 +57,9 @@ def saca_sitio(argv: list[str], raiz: pathlib.Path,
         resto.append(trozo)
         i += 1
     if argumento is None:
-        argumento = (entorno or os.environ).get("NETLABS_SITIO")
+        # `entorno={}` significa «no hay entorno», no «usa el del proceso»: colar
+        # `os.environ` por un diccionario vacío hacía que una prueba sin entorno
+        # leyera el NETLABS_SITIO de la máquina y desplegara contra otro hipervisor.
+        fuente = os.environ if entorno is None else entorno
+        argumento = fuente.get("NETLABS_SITIO") or None
     return resto, directorio(argumento, raiz, entorno)

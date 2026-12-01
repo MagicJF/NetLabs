@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -53,7 +55,9 @@ def log_de(verbo: str, lab: str | None) -> pathlib.Path:
     # mezclen su historia en la misma carpeta.
     carpeta = RAIZ / "logs"
     if SITIO != RAIZ:
-        carpeta = carpeta / SITIO.name
+        # Dos sitios pueden llamarse igual en máquinas distintas (`~/sitios/pve` en
+        # dos portátiles): el sufijo del camino resuelto los separa sin leer el YAML.
+        carpeta = carpeta / f"{SITIO.name}-{hashlib.sha1(str(SITIO).encode()).hexdigest()[:6]}"
     carpeta = carpeta / (lab or "site")
     carpeta.mkdir(parents=True, exist_ok=True)
     sello = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -78,8 +82,14 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
     # El sitio viaja como variable y los libros lo leen por ahí: así el mismo motor
     # apunta a otro hipervisor sin que nadie edite el repositorio.
     extra = {"netlabs_sitio_dir": str(SITIO), **extra}
-    for clave, valor in extra.items():
-        orden += ["-e", f"{clave}={valor}"]
+    # Las variables van en un fichero JSON y no en `-e clave=valor`: así una ruta con
+    # espacios («~/Mi unidad/sitios/pve») no se parte, y un valor que parece booleano
+    # o un número no se convierte por el camino —sale del JSON tal como entró—.
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
+                                     encoding="utf-8") as fichero:
+        json.dump(extra, fichero)
+        ruta_extra = fichero.name
+    orden += ["-e", f"@{ruta_extra}"]
     os.environ["ANSIBLE_FILTER_PLUGINS"] = str(MOTOR / "filter_plugins")
     os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "False"
     os.environ.setdefault("ANSIBLE_LOCALHOST_WARNING", "False")
@@ -93,10 +103,13 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
         proceso = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, bufsize=1)
         assert proceso.stdout is not None
-        for linea in proceso.stdout:
-            print(linea, end="")
-            salida.write(linea)
-        return proceso.wait()
+        try:
+            for linea in proceso.stdout:
+                print(linea, end="")
+                salida.write(linea)
+            return proceso.wait()
+        finally:
+            pathlib.Path(ruta_extra).unlink(missing_ok=True)
 
 
 def plan_json(lab: str, log: pathlib.Path) -> dict | None:
@@ -137,8 +150,16 @@ class Reenvios:
         for destino in destinos:
             local = identity.tunnel_port(int(destino["vmid"]))
             if _escucha(local):
-                # Ya hay un reenvío escuchando: se usa el que hay.
+                dueno = _dueno_del_reenvio(local)
+                if dueno and pathlib.Path(dueno) != SITIO:
+                    # El reenvío de otro sitio no se usa: llevaría la configuración de
+                    # este laboratorio al hipervisor del otro. Se dice y se para.
+                    raise SystemExit(
+                        f"el puerto {local} lo tiene abierto el sitio {dueno} "
+                        f"(~/.netlabs/reenvios/{local}); ciérralo —o espera a que "
+                        f"termine— antes de desplegar contra {SITIO}")
                 self.puertos.append(local)
+                _marca_el_reenvio(local)
                 continue
             if _ocupado(local):
                 # Ocupado por otro y no se pisa. Se dice: un reenvío que falta se
@@ -151,6 +172,8 @@ class Reenvios:
             return
         if self._abrir_de_una_vez(pendientes):
             self.puertos += [local for local, _ in pendientes]
+            for local, _ in pendientes:
+                _marca_el_reenvio(local)
             return
         # Si la sesión única no sale adelante, se vuelve a una por router: es más
         # lenta y puede chocar con el límite del sshd, pero deja diagnosticado cuál
@@ -160,6 +183,7 @@ class Reenvios:
             if proceso is None:
                 continue
             self.puertos.append(local)
+            _marca_el_reenvio(local)
 
     def _abrir_de_una_vez(self, destinos: list[tuple[int, dict]]) -> bool:
         """Una sesión SSH con un `-L` por reenvío. Devuelve si acabaron escuchando todos."""
@@ -236,6 +260,8 @@ class Reenvios:
         return None
 
     def cerrar(self) -> None:
+        for puerto in self.puertos:
+            _desmarca_el_reenvio(puerto)
         for proceso in self.procesos:
             proceso.terminate()
         for proceso in self.procesos:
@@ -253,6 +279,40 @@ def _donde_aterriza(env: dict) -> str:
     por donde el túnel está, no por donde estaba antes.
     """
     return str(env["management"]["tunnel"].get("bind") or "127.0.0.1")
+
+
+def _marca_de_reenvio(puerto: int) -> pathlib.Path:
+    """Dónde se apunta de qué sitio es el reenvío que escucha en un puerto local."""
+    return pathlib.Path.home() / ".netlabs" / "reenvios" / str(puerto)
+
+
+def _dueno_del_reenvio(puerto: int) -> str | None:
+    """El sitio al que pertenece el reenvío que ya escucha ahí, si se sabe.
+
+    El puerto local de un router se deriva de su vmid, y dos sitios pueden dar el mismo
+    número al mismo tiempo. Usar el reenvío del otro es empujar configuración al
+    laboratorio equivocado —y el síntoma es un `HTTP -1` que no habla de esto—.
+    """
+    marca = _marca_de_reenvio(puerto)
+    try:
+        sitio, pid = marca.read_text().split("\n")[:2]
+    except (OSError, ValueError):
+        return None
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return None  # marca de un proceso que ya no está: no la defiende nadie
+    return sitio
+
+
+def _marca_el_reenvio(puerto: int) -> None:
+    marca = _marca_de_reenvio(puerto)
+    marca.parent.mkdir(parents=True, exist_ok=True)
+    marca.write_text(f"{SITIO}\n{os.getpid()}\n")
+
+
+def _desmarca_el_reenvio(puerto: int) -> None:
+    _marca_de_reenvio(puerto).unlink(missing_ok=True)
 
 
 def _escucha(puerto: int, host: str = "127.0.0.1") -> bool:

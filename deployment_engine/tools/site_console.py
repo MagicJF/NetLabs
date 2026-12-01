@@ -183,4 +183,6 @@ def main(sitio_json: str, sitio_dir: str | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    # El segundo argumento es la carpeta del sitio: sin pasarla, esta puerta leía
+    # siempre el `netlabs.yml` del repositorio y abría el túnel del sitio equivocado.
+    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None))

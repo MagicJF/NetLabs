@@ -24,6 +24,7 @@ import pathlib
 import secrets as _azar
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.request
 
@@ -34,8 +35,14 @@ MAL = "falla"
 AVISO = "aviso"
 
 
+# La decisión de comprobar el certificado es del SITIO, no de cada llamada: guardada
+# aquí la respetan todas —antes sólo la miraba `/version` y las demás desactivaban la
+# comprobación aunque el sitio la exigiera, viajando el token sin verificar.
+_TLS = {"verify": False}
+
+
 def _api(secrets: dict, ruta: str, metodo: str = "GET", cuerpo: dict | None = None,
-         verify_tls: bool = False):
+         verify_tls: bool | None = None):
     """Una llamada al API del nodo, con el mismo idioma que `tasks/pve.yml`."""
     base = f"https://{secrets['pve_nodo']}:{secrets['pve_puerto']}/api2/json"
     datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
@@ -45,7 +52,8 @@ def _api(secrets: dict, ruta: str, metodo: str = "GET", cuerpo: dict | None = No
         f"PVEAPIToken={secrets['pve_token_id']}={secrets['pve_token_secreto']}")
     if datos is not None:
         peticion.add_header("Content-Type", "application/json")
-    contexto = None if verify_tls else ssl._create_unverified_context()
+    verificar = _TLS["verify"] if verify_tls is None else verify_tls
+    contexto = None if verificar else ssl._create_unverified_context()
     with urllib.request.urlopen(peticion, timeout=15, context=contexto) as respuesta:
         return json.loads(respuesta.read().decode()).get("data")
 
@@ -67,8 +75,8 @@ def _api_sesion(secrets: dict, ruta: str, metodo: str = "GET", cuerpo: dict | No
             peticion.add_header("CSRFPreventionToken", sesion["csrf"])
     if datos is not None:
         peticion.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(peticion, timeout=20,
-                                context=ssl._create_unverified_context()) as respuesta:
+    contexto = None if _TLS["verify"] else ssl._create_unverified_context()
+    with urllib.request.urlopen(peticion, timeout=20, context=contexto) as respuesta:
         return json.loads(respuesta.read().decode()).get("data")
 
 
@@ -115,9 +123,9 @@ def asegura_acceso(secrets: dict) -> str:
     return datos["value"]
 
 
-def _apunta(host: str, puerto) -> bool:
+def _apunta(anfitrion: str, puerto) -> bool:
     try:
-        with socket.create_connection((host, int(puerto)), timeout=5):
+        with socket.create_connection((anfitrion, int(puerto)), timeout=5):
             return True
     except OSError:
         return False
@@ -193,11 +201,14 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     else:
         anota(MAL, f"el depósito {deposito_imagen} no existe")
 
-    if proxmox["storage_guests"] in depositos:
+    contenidos_invitados = str(depositos.get(proxmox["storage_guests"], ""))
+    if proxmox["storage_guests"] in depositos and (
+            "rootdir" in contenidos_invitados or "images" in contenidos_invitados):
         anota(BIEN, f"discos de invitados en {proxmox['storage_guests']}")
     else:
-        anota(MAL, f"el depósito {proxmox['storage_guests']} no existe",
-              ", ".join(sorted(depositos)), "cambia `proxmox.storage_guests`")
+        anota(MAL, f"el depósito {proxmox['storage_guests']} no admite discos",
+              f"contenidos: {contenidos_invitados or 'no existe'}",
+              "cambia `proxmox.storage_guests` o habilita rootdir/images en él")
 
     # La red de gestión: el puente tiene que existir, llevar NUESTRA marca y tener la
     # dirección que sus invitados van a usar como puerta.
@@ -217,7 +228,11 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
                   comentario or "sin comentario",
                   "es de otro: elige otro puente o retíralo a mano")
         puerta = ipaddress.ip_network(gestion["address_space"], strict=False)[1]
-        if str(puente.get("address") or "").startswith(str(puerta)):
+        try:
+            tiene = ipaddress.ip_address(str(puente.get("address") or "")) == puerta
+        except ValueError:
+            tiene = False
+        if tiene:
             anota(BIEN, f"{gestion['bridge']} tiene la puerta {puerta}")
         else:
             anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta}",
@@ -241,17 +256,20 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     else:
         anota(AVISO, f"la clave del túnel aún no existe ({clave})",
               "la crea `./netlabs apply --site` la primera vez")
-    host = secrets.get("pve_tunnel_salida_host")
+    anfitrion = secrets.get("pve_tunnel_salida_host")
     puerto = secrets.get("pve_tunnel_salida_puerto")
-    if host and _apunta(host, puerto):
-        anota(BIEN, f"la salida del túnel escucha en {host}:{puerto}")
+    if anfitrion and _apunta(anfitrion, puerto):
+        anota(BIEN, f"la salida del túnel escucha en {anfitrion}:{puerto}")
     else:
-        anota(MAL, f"no hay quien escuche en {host}:{puerto} (la salida del túnel)",
+        anota(MAL, f"no hay quien escuche en {anfitrion}:{puerto} (la salida del túnel)",
               "el invitado de gestión abre ahí su túnel inverso",
               "revisa pve_tunnel_salida_host/puerto y que el sshd de esa máquina acepte "
               "la clave del túnel")
 
     credencial = (secrets.get("credenciales") or {}).get(gestion["guest"]) or {}
+    if isinstance(credencial, str):
+        # La forma corta del motor: la clave a secas. Aquí no hay usuario que leer.
+        credencial = {"clave": credencial} if credencial else {}
     if credencial.get("usuario") and credencial.get("clave"):
         anota(BIEN, f"credencial del servicio de gestión ({gestion['guest']}) declarada")
     else:
@@ -286,19 +304,21 @@ def _arreglos(env: dict, secrets: dict) -> None:
     """Lo que el API SÍ sabe preparar: el contenido de los depósitos y la plantilla."""
     proxmox = env["proxmox"]
     depositos = {s["storage"]: s for s in _api(secrets, "/storage") or []}
-    deseado = {
-        str(proxmox["template_lxc"]).split(":", 1)[0]: ["vztmpl"],
-        proxmox["storage"]: ["import"],
-    }
+    deseado: dict[str, set[str]] = {}
+    for deposito, tipo in ((str(proxmox["template_lxc"]).split(":", 1)[0], "vztmpl"),
+                           (proxmox["storage"], "import")):
+        # El mismo almacén puede hacer de los dos (es lo normal: `local`): se SUMAN los
+        # contenidos que necesita, no se pisa el primero con el segundo.
+        deseado.setdefault(deposito, set()).add(tipo)
     for deposito, tipos in deseado.items():
         actual = depositos.get(deposito)
         if not actual:
             continue
         contenido = [c for c in str(actual.get("content", "")).split(",") if c]
-        falta = [t for t in tipos if t not in contenido]
+        falta = sorted(t for t in tipos if t not in contenido)
         if not falta:
             continue
-        nuevo = ",".join(sorted(set(contenido + tipos)))
+        nuevo = ",".join(sorted(set(contenido + list(tipos))))
         print(f"habilitando {', '.join(falta)} en el depósito {deposito} (queda: {nuevo})")
         _api(secrets, f"/storage/{deposito}", "PUT", {"content": nuevo},
              verify_tls=proxmox.get("verify_tls", False))
@@ -308,15 +328,30 @@ def _descargar_plantilla(env: dict, secrets: dict) -> None:
     proxmox = env["proxmox"]
     deposito, _, fichero = str(proxmox["template_lxc"]).partition(":")
     print(f"descargando {fichero} en {deposito} por el API (aplinfo)…")
-    _api(secrets, f"/nodes/{proxmox['node']}/aplinfo", "POST",
-         {"storage": deposito, "template": fichero},
-         verify_tls=proxmox.get("verify_tls", False))
+    upid = _api(secrets, f"/nodes/{proxmox['node']}/aplinfo", "POST",
+                {"storage": deposito, "template": fichero})
+    # El API contesta con una TAREA: sin esperarla, la comprobación que viene detrás
+    # dice «falta la plantilla» mientras la descarga va por la mitad y el parte sale en
+    # rojo sobre una reparación que está funcionando. Se sondea con tope, no se duerme.
+    final = time.time() + 300
+    while upid and time.time() < final:
+        estado = _api(secrets, f"/nodes/{proxmox['node']}/tasks/{upid}/status") or {}
+        if estado.get("status") == "stopped":
+            if estado.get("exitstatus") != "OK":
+                raise RuntimeError(f"la descarga no terminó bien: {estado.get('exitstatus')}")
+            print(f"plantilla descargada: {fichero}")
+            return
+        time.sleep(3)
+    raise RuntimeError("la descarga de la plantilla no terminó en cinco minutos")
 
 
 def ejecutar(env: dict, secrets: dict, arregla: bool = False,
              acceso: bool = False) -> int:
     print(f"sitio: {env['management']['bridge']} · "
           f"{env['management']['address_space']} · hipervisor {secrets['pve_nodo']}\n")
+    secrets = dict(secrets)
+    # La comprobación del certificado la declara el sitio una vez y vale para todo.
+    _TLS["verify"] = bool(env.get("proxmox", {}).get("verify_tls", False))
     if acceso:
         faltan = [c for c in ("pve_super_usuario", "pve_super_clave") if not secrets.get(c)]
         if faltan:
@@ -327,15 +362,31 @@ def ejecutar(env: dict, secrets: dict, arregla: bool = False,
         except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
             print(f"no se pudo crear el acceso por el API: {exc}")
             return 1
+        # El token que acaba de nacer es el que vale: comprobar con el viejo es comprobar
+        # con una credencial que ya no existe (en un nodo nuevo, con una que nunca existió).
+        secrets["pve_token_secreto"] = valor
         print(f"\nel secreto del token (el API no lo vuelve a enseñar). Guárdalo en "
-              f"secrets.yml:\n\n  {secrets['pve_token_id']}: {valor}\n")
-    parte = comprobaciones(env, secrets)
+              f"secrets.yml:\n\n  pve_token_secreto: {valor}\n")
+
+    try:
+        parte = comprobaciones(env, secrets)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        # Una consulta que revienta es un diagnóstico, no un rastro de pila: sin esto,
+        # un token sin permiso para `/storage` acababa en excepción y sin decir cuál.
+        parte = [{"estado": MAL, "que": "una consulta del parte falló", "detalle": str(exc),
+                  "arreglo": "revisa el token y los permisos del nodo"}]
+
     if arregla:
+        faltaba_plantilla = any("plantilla LXC" in i["que"] for i in parte)
         try:
             _arreglos(env, secrets)
-            if any("falta la plantilla LXC" in i["que"] for i in parte):
+            # El parte de antes puede decir «no admite plantillas» en vez de «falta la
+            # plantilla»: se vuelve a mirar DESPUÉS de habilitar el contenido, o la
+            # descarga no se hace nunca en el primer intento.
+            if faltaba_plantilla or any("plantilla LXC" in i["que"]
+                                        for i in comprobaciones(env, secrets)):
                 _descargar_plantilla(env, secrets)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
             print(f"el arreglo por el API no salió: {exc}")
         parte = comprobaciones(env, secrets)
         if all(i["estado"] == BIEN for i in parte):
