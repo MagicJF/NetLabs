@@ -85,8 +85,11 @@ máscara de `management.address_space`; si un puente anterior tiene otra direcci
 máscara, `apply --site` se las corrige. Repetir el guion sí reaplica las reglas de NAT (la
 unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se nota en el nodo.
 Las reglas viven en cadenas propias (`NETLABS-NAT`, `NETLABS-FWD`, `NETLABS-IN`) que la
-unidad vacía en cada arranque: cambiar `--aislado` retira el filtro anterior en vez de
-dejar dos, uno de ellos cortando un espacio que ya nadie declara.
+unidad sustituye enteras en cada arranque: la nueva se construye aparte y entra delante de
+la vigente con un solo salto, y la anterior se retira después. Cambiar `--aislado` retira
+el filtro anterior en vez de dejar dos, uno de ellos cortando un espacio que ya nadie
+declara, y el nodo no se queda sin filtrar en el cambio: vaciar la cadena activa y
+rellenarla después abría, entre las dos órdenes, justo el acceso que el filtro cierra.
 
 Opciones: `--cidr` (**repetible**: cada uno añade un espacio a la misma unidad; sin ninguno,
 los dos de fábrica, `10.30.0.0/16` y `172.30.0.0/16`), `--aislado` (**repetible**: cada uno

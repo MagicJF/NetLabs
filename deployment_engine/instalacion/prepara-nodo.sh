@@ -6,9 +6,10 @@
 # INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red del
 #              nodo: escribe UN fichero propio de systemd, marcado, y lo reemplaza entero.
 #              Sus reglas viven en cadenas propias (`NETLABS-NAT`, `NETLABS-FWD`,
-#              `NETLABS-IN`), que la unidad VACÍA en cada arranque: cambiar `--aislado`,
-#              `--cidr` o `--sin-nat` y repetir el guion retira de verdad lo anterior, en
-#              vez de sumar un bloque nuevo al que ya cortaba otro espacio.
+#              `NETLABS-IN`), que la unidad SUSTITUYE enteras en cada arranque —y sin
+#              dejar de filtrar mientras lo hace—: cambiar `--aislado`, `--cidr` o
+#              `--sin-nat` y repetir el guion retira de verdad lo anterior, en vez de
+#              sumar un bloque nuevo al que ya cortaba otro espacio.
 #              No crea el puente ni le pone dirección: eso lo hace `apply --site` por el
 #              API, que sí sabe (medido: `POST /nodes/<nodo>/network` con address/netmask).
 #              Los DOS espacios van en la misma unidad y no en dos pasadas: una unidad por
@@ -100,50 +101,82 @@ echo "== salida de la red de gestión y del espacio de salida =="
 #
 # Cada orden comprueba antes de escribir (`-C ... || -A ...`): repetir el guion no cambia
 # el nodo, y una unidad activa que se reinicia tampoco duplica reglas.
-# Cada familia tiene SU cadena (`NETLABS-*`), y cada arranque la vacía antes de
-# rellenarla. Es lo que hace que sustituir la configuración —otro `--aislado`, otro
-# `--cidr`, `--sin-nat`— no deje vivo el filtro anterior: una regla escrita a pelo en
-# `FORWARD`/`INPUT`/`POSTROUTING` sobrevive a la unidad y sigue cortando un espacio que ya
-# nadie ha declarado, y este guion no podría distinguirla de las del cortafuegos del nodo
-# para retirarla. Vaciar lo propio sí: la cadena es toda nuestra.
+# Cada familia tiene SU cadena (`NETLABS-*`). Es lo que hace que sustituir la
+# configuración —otro `--aislado`, otro `--cidr`, `--sin-nat`— no deje vivo el filtro
+# anterior: una regla escrita a pelo en `FORWARD`/`INPUT`/`POSTROUTING` sobrevive a la
+# unidad y sigue cortando un espacio que ya nadie ha declarado, y este guion no podría
+# distinguirla de las del cortafuegos del nodo para retirarla. La cadena es toda nuestra,
+# así que se sustituye entera.
+#
+# Y se sustituye sin vaciarla: la cadena nueva se construye aparte, entra delante de la
+# vigente con un solo salto y sólo entonces se retira la anterior. Vaciar la activa y
+# rellenarla después dejaba al nodo sin filtro entre las dos órdenes —y con `MASQUERADE`
+# puesto, a la casa se entra justo por ahí—; y lo que se colara en ese hueco seguiría
+# pasando luego, porque lo ya establecido se acepta antes de mirar el destino.
 CADENA_NAT=NETLABS-NAT
 CADENA_FWD=NETLABS-FWD
 CADENA_IN=NETLABS-IN
+NUEVA=-NUEVA
+ANTERIOR=-ANTERIOR
 
-VACIADO=""
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -N %s 2>/dev/null || true; iptables -t nat -F %s'" \
-    "$CADENA_NAT" "$CADENA_NAT")
-# La cadena se engancha la primera de su cadena: sus reglas deciden por subred, y detrás
-# de una regla más ancha del nodo no llegarían a mirarse.
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -j %s 2>/dev/null || iptables -t nat -I POSTROUTING 1 -j %s'" \
-    "$CADENA_NAT" "$CADENA_NAT")
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -N %s 2>/dev/null || true; iptables -F %s'" \
-    "$CADENA_FWD" "$CADENA_FWD")
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -C FORWARD -j %s 2>/dev/null || iptables -I FORWARD 1 -j %s'" \
-    "$CADENA_FWD" "$CADENA_FWD")
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -N %s 2>/dev/null || true; iptables -F %s'" \
-    "$CADENA_IN" "$CADENA_IN")
-VACIADO+=$(printf "\nExecStart=/bin/sh -c 'iptables -C INPUT -j %s 2>/dev/null || iptables -I INPUT 1 -j %s'" \
-    "$CADENA_IN" "$CADENA_IN")
+arranque() {
+    # Una orden del arranque de la unidad. El salto llega DELANTE por la misma razón que
+    # en `regla`: la substitución de órdenes se come los del final y dos órdenes
+    # acabarían pegadas en una sola.
+    printf "\nExecStart=/bin/sh -c '%s'" "$*"
+}
+
+abrir() {
+    # Deja una cadena temporal vacía lista para recibir las reglas, sin tocar la que está
+    # filtrando. Retira primero el resto de un arranque interrumpido: una cadena anterior
+    # a medio retirar ocuparía el nombre que la nueva necesita y el cambio se perdería en
+    # silencio.
+    local tabla=$1 enganche=$2 cadena=$3
+    arranque "iptables -t $tabla -D $enganche -j $cadena$ANTERIOR 2>/dev/null || true; \
+iptables -t $tabla -F $cadena$ANTERIOR 2>/dev/null || true; \
+iptables -t $tabla -X $cadena$ANTERIOR 2>/dev/null || true; \
+iptables -t $tabla -N $cadena$NUEVA 2>/dev/null || iptables -t $tabla -F $cadena$NUEVA"
+}
+
+cerrar() {
+    # El cambio, en el único orden que no deja el nodo a la vista: la vigente cede el
+    # nombre —su salto la sigue, así que sigue filtrando—, la nueva toma el nombre
+    # estable, se engancha la primera y sólo entonces se retira la anterior. Hay un
+    # instante con dos saltos y ninguno con el enganche apuntando a una cadena vacía.
+    local tabla=$1 enganche=$2 cadena=$3
+    arranque "iptables -t $tabla -E $cadena $cadena$ANTERIOR 2>/dev/null || true"
+    arranque "iptables -t $tabla -E $cadena$NUEVA $cadena"
+    arranque "iptables -t $tabla -I $enganche 1 -j $cadena"
+    arranque "iptables -t $tabla -D $enganche -j $cadena$ANTERIOR 2>/dev/null || true; \
+iptables -t $tabla -F $cadena$ANTERIOR 2>/dev/null || true; \
+iptables -t $tabla -X $cadena$ANTERIOR 2>/dev/null || true"
+}
 
 regla() {
-    # tabla, cadena y regla -> una línea más de la unidad, que se aplica si no estaba. La
-    # línea llega con su salto DELANTE porque la substitución de órdenes se come los saltos
-    # del final y dos reglas acabarían pegadas en una sola.
+    # tabla, cadena y regla -> una línea más de la unidad. La cadena es nueva y está
+    # vacía, así que la regla se añade sin preguntar: comprobar antes (`-C`) no diría
+    # nada de lo que ya hubiera en el nodo, porque la cadena que se rellena no es la que
+    # está filtrando. La línea llega con su salto DELANTE porque la substitución de
+    # órdenes se come los saltos del final y dos reglas acabarían pegadas en una sola.
     local tabla=$1 cadena=$2
     shift 2
-    printf "\nExecStart=/bin/sh -c 'iptables -t %s -C %s %s 2>/dev/null || iptables -t %s -A %s %s'" \
-        "$tabla" "$cadena" "$*" "$tabla" "$cadena" "$*"
+    printf "\nExecStart=/bin/sh -c 'iptables -t %s -A %s %s'" "$tabla" "$cadena" "$*"
 }
+
+# Las nuevas se abren antes de escribir la primera regla y se cierran después de la
+# última: en medio, la vigente sigue puesta y filtrando.
+NAT_ABRE=$(abrir nat POSTROUTING "$CADENA_NAT")
+FWD_ABRE=$(abrir filter FORWARD "$CADENA_FWD")
+IN_ABRE=$(abrir filter INPUT "$CADENA_IN")
 
 REGLAS=""
 for CIDR in "${CIDRS[@]}"; do
     if [ "$NAT" -eq 1 ]; then
-        REGLAS+=$(regla nat "$CADENA_NAT" -s "$CIDR" -o "$SALIDA" -j MASQUERADE)
+        REGLAS+=$(regla nat "$CADENA_NAT$NUEVA" -s "$CIDR" -o "$SALIDA" -j MASQUERADE)
     else
-        # Con `--sin-nat` la regla se RETIRA, no se deja: la cadena se vacía en cada
-        # arranque, pero un nodo preparado por una versión anterior escribía la regla
-        # directa en `POSTROUTING`, y esas no las vacía nadie.
+        # Con `--sin-nat` la regla se RETIRA, no se deja: la cadena nueva se construye
+        # sin ella, pero un nodo preparado por una versión anterior escribía la regla
+        # directa en `POSTROUTING`, y esas no las retira nadie.
         REGLAS+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s %s -o %s -j MASQUERADE 2>/dev/null || true'" \
             "$CIDR" "$SALIDA")
     fi
@@ -162,17 +195,23 @@ done
 # para ping; ningún servicio de la casa queda a tiro.
 FILTROS=""
 for CIDR in "${AISLADOS[@]}"; do
-    FILTROS+=$(regla filter "$CADENA_FWD" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_FWD$NUEVA" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
     for PRIVADO in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
-        FILTROS+=$(regla filter "$CADENA_FWD" -s "$CIDR" -d "$PRIVADO" -j DROP)
+        FILTROS+=$(regla filter "$CADENA_FWD$NUEVA" -s "$CIDR" -d "$PRIVADO" -j DROP)
     done
     # Y lo que va al propio nodo —la puerta del puente, la gestión, el hipervisor— se
     # decide en INPUT, que es otra cadena: sin esto, `MASQUERADE` sólo cierra el camino a
     # través del nodo, no el camino hacia él.
-    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
-    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -d "$CIDR" -p icmp --icmp-type echo-request -j ACCEPT)
-    FILTROS+=$(regla filter "$CADENA_IN" -s "$CIDR" -j DROP)
+    FILTROS+=$(regla filter "$CADENA_IN$NUEVA" -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_IN$NUEVA" -s "$CIDR" -d "$CIDR" -p icmp --icmp-type echo-request -j ACCEPT)
+    FILTROS+=$(regla filter "$CADENA_IN$NUEVA" -s "$CIDR" -j DROP)
 done
+
+# El cambio de turno. Las tres cadenas cambian de manos en el mismo arranque, con la
+# vigente delante hasta que la nueva está entera.
+NAT_CIERRA=$(cerrar nat POSTROUTING "$CADENA_NAT")
+FWD_CIERRA=$(cerrar filter FORWARD "$CADENA_FWD")
+IN_CIERRA=$(cerrar filter INPUT "$CADENA_IN")
 ESPACIOS="${CIDRS[*]}"
 AISLADOS_TEXTO="${AISLADOS[*]}"
 cat > "$UNIDAD" <<EOF
@@ -187,9 +226,14 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
-$VACIADO
+$NAT_ABRE
+$FWD_ABRE
+$IN_ABRE
 $REGLAS
 $FILTROS
+$NAT_CIERRA
+$FWD_CIERRA
+$IN_CIERRA
 
 [Install]
 WantedBy=multi-user.target
