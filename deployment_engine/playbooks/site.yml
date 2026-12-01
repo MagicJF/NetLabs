@@ -90,13 +90,18 @@
       when: puente | length == 0
 
     # Un puente que ya existe puede venir de una versión anterior del motor, cuando la
-    # dirección la ponía `prepara-nodo.sh` a mano. Se le da la puerta aquí, y sólo si le
-    # falta: un puente con la dirección puesta no se reescribe en cada pasada.
+    # dirección la ponía `prepara-nodo.sh` a mano. Se le dan la dirección y la máscara
+    # aquí, y sólo si le faltan: un puente con las dos puestas no se reescribe en cada
+    # pasada. Se comparan LAS DOS porque una dirección que coincide con una máscara
+    # distinta —`10.30.0.1/24` donde el sitio declara un `/16`— deja al nodo sin ruta de
+    # vuelta hacia los invitados que no caen en ese /24, y sin esta comparación no se
+    # corregiría nunca.
     - name: sitio · el puente existe pero no tiene la puerta del espacio
       ansible.builtin.set_fact:
         falta_puerta: >-
           {{ puente | length > 0 and
-             (puente[0].address | default('')) != puerta.address }}
+             ((puente[0].address | default('')) != puerta.address or
+              (puente[0].netmask | default('')) != puerta.netmask) }}
 
     - include_tasks: ../tasks/pve.yml
       vars:

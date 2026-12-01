@@ -230,6 +230,8 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
                   "es de otro: elige otro puente o retíralo a mano")
         # La puerta del puente es la que el sitio DECLARA, no la primera del tramo: es la
         # misma que el plan da a los invitados, y una distinta los dejaría sin salida.
+        # Se comparan dirección Y máscara: con la dirección bien y la máscara corta, el
+        # nodo no tiene vuelta hacia los invitados que no caen en ese tramo.
         try:
             puerta = identity.puerta_de_gestion(gestion)
         except identity.LabError as exc:
@@ -238,11 +240,15 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
                   "de `management.address_space`")
         else:
             direccion = str(puente.get("address") or "")
-            if direccion == puerta["address"]:
-                anota(BIEN, f"{gestion['bridge']} tiene la puerta {puerta['address']}")
+            mascara = str(puente.get("netmask") or "")
+            if direccion == puerta["address"] and mascara == puerta["netmask"]:
+                anota(BIEN, f"{gestion['bridge']} tiene la puerta "
+                            f"{puerta['address']}/{puerta['netmask']}")
             else:
-                anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta['address']}",
-                      f"address: {direccion or 'ninguna'}",
+                anota(MAL, f"{gestion['bridge']} no tiene la puerta "
+                           f"{puerta['address']}/{puerta['netmask']}",
+                      f"address: {direccion or 'ninguna'}, "
+                      f"netmask: {mascara or 'ninguna'}",
                       "la pone `./netlabs apply --site` al crear el puente")
 
     if env.get("salida", {}).get("uplink"):
