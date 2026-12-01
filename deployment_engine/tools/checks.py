@@ -89,7 +89,14 @@ RAIZ_PERMITIDA = {
     # motor —no converge nada— ni dentro de un laboratorio, porque no es de uno solo.
     "parches",
 }
-MOTOR_PERMITIDO = {"playbooks", "tasks", "filter_plugins", "tools", "tests"}
+MOTOR_PERMITIDO = {
+    "playbooks", "tasks", "filter_plugins", "tools", "tests",
+    # Lo único del motor que NO se ejecuta por el API: el guion que una persona con
+    # root lanza UNA vez en un nodo recién instalado para darle al puente de gestión la
+    # dirección y el NAT que el API no sabe ponerle. No es una sexta vía —el motor no lo
+    # llama— y por eso vive aquí, junto a lo que prepara, y no en un laboratorio.
+    "instalacion",
+}
 
 
 def comprobar_estructura() -> list[str]:
