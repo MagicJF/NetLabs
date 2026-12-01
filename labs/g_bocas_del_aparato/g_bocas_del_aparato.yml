@@ -1,14 +1,21 @@
 # El banco de pruebas del aparato grande: un router, un switch de 26 bocas y un puesto.
 #
-# No es un laboratorio que enseñe nada del diseño: es el sitio donde se mide por qué un
-# CHR con muchas tarjetas virtuales se cae solo. La pregunta es del invitado, no del
-# cableado, así que la topología es la mínima que deja al switch con algo colgando y al
-# router sirviendo: tres invitados, dos cables, ni una red de más.
+# No es un laboratorio que enseñe nada del diseño: es el sitio donde se mide el techo de
+# tarjetas de este nodo. Ya se midió una vez y la causa no está en el invitado: el mismo
+# QEMU, arrancado a mano y sin el tope de `qm start`, llega a `CHR Login:` con 26 tarjetas
+# virtio. Lo que mata al invitado es el hipervisor, que cobra el arranque como 30 s más
+# 5 s por tarjeta mientras aquí cada tarjeta cuesta unos 9 s —`pve-bridge` tarda eso en
+# cablearla—. Por eso el banco no se retira: el día que el nodo cablee a su ritmo, este
+# mismo YAML despliega el aparato entero sin tocar una línea del motor; mientras no lo
+# haga, sirve para volver a medir el techo.
+#
+# La topología es la mínima que deja al switch con algo colgando y al router sirviendo:
+# tres invitados, dos cables, ni una red de más.
 #
 # `CRS326-24G-2S+RM` son 26 bocas de aparato: el motor emula las 26 más la pata de
-# gestión, o sea 27 tarjetas virtio en un solo invitado. Si con esto se cae, la causa no
-# está en el tamaño del laboratorio ni en la carga del nodo: está en el número de
-# tarjetas. Y si no se cae, la hipótesis era falsa y el fallo de `f` viene de otra parte.
+# gestión, o sea 27 tarjetas virtio en un solo invitado. Con ese juego de tarjetas el
+# tope de PVE no llega y el invitado se queda sin consola; la cuenta y la tabla medida
+# están en el `.md` del laboratorio.
 #
 # El espacio de direcciones es propio: 10.72.0.0/16, libre en el clúster.
 
@@ -38,8 +45,8 @@ nodes:
       services: {www: true}
       snmp: {enabled: true}
 
-  # El aparato bajo prueba: 26 bocas de cobre y dos jaulas. Nada más en el laboratorio
-  # declara un aparato de este tamaño.
+  # El aparato bajo prueba: 24 bocas de cobre y dos jaulas, las 26 bocas del aparato.
+  # Nada más en el laboratorio declara uno de este tamaño.
   - role: swc1
     type: switch
     stage: 2

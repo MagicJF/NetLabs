@@ -2087,6 +2087,10 @@ NETXMS_TOPE = f"--connect-timeout {NETXMS_CONECTA_TOPE} --max-time {NETXMS_CONSU
 NETXMS_RUTA_LOGIN = "/login"
 NETXMS_RUTA_CENSO = "/objects/search"
 NETXMS_RUTA_FICHAS = "/objects/details"
+# El tope de objetos por petición de `/objects/details`: por encima de él la vista rechaza
+# la llamada entera, así que la lectura se hace por tandas de este tamaño y se reúnen las
+# respuestas (`netxms_fichas_tandas`). El número es del API, no del laboratorio.
+NETXMS_FICHAS_TOPE = 500
 NETXMS_RUTA_CREAR = "/objects"
 
 # El grupo SNMP de un equipo: `GET`/`PATCH /objects/{id}/snmp`, una ruta por equipo —el
@@ -2220,6 +2224,32 @@ def netxms_fichas_cmd(api: str) -> list:
 
 def netxms_fichas_cuerpo(ids: list) -> str:
     return json.dumps({"ids": [int(i) for i in ids or []]})
+
+
+def netxms_fichas_tandas(ids: list | None) -> list[list[int]]:
+    """Los identificadores partidos en tandas que el API admite de una vez.
+
+    `/objects/details` da la ficha de **hasta 500 objetos por petición** (medido, ADR 0003):
+    por encima de ese tope la llamada falla entera, y sin las fichas no hay marca que leer
+    —ni el `apply` sabe qué subred ya lleva la suya, ni el `destroy` distingue «de otro» de
+    «sin marca»—. Por eso la lectura se parte en tandas y se reúnen las respuestas: el
+    laboratorio es el mismo con dos subredes que con seiscientas, así que el tamaño del
+    sitio no puede decidir si el motor ve lo que ya está.
+
+    El orden se conserva y un identificador repetido se pide una sola vez: una ficha es una
+    ficha, y un duplicado gastaría sitio de la tanda. La lista vacía da cero tandas, que es
+    lo que hace que no se gaste ninguna llamada cuando no hay nada que leer.
+    """
+    vistas: set[int] = set()
+    limpios: list[int] = []
+    for id_objeto in ids or []:
+        numero = int(id_objeto)
+        if numero in vistas:
+            continue
+        vistas.add(numero)
+        limpios.append(numero)
+    return [limpios[i:i + NETXMS_FICHAS_TOPE]
+            for i in range(0, len(limpios), NETXMS_FICHAS_TOPE)]
 
 
 def netxms_interfaces_cmd(api: str) -> list:
