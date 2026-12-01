@@ -490,7 +490,7 @@ class LaSalidaDeUnaSede(unittest.TestCase):
 
     def test_un_laboratorio_con_salida_produce_un_sondeo_por_router(self):
         env = entorno()
-        plan = identity.plan(mundo(), laboratorio("h_acme_aparatos_de_verdad"), env)
+        plan = identity.plan(mundo(), laboratorio("f_acme_cuatro_departamentos"), env)
         salidas = plan["salidas"]
         self.assertEqual({s["red"] for s in salidas}, {"ny_salida", "tk_salida"})
         for salida in salidas:
@@ -510,7 +510,7 @@ class LaSalidaDeUnaSede(unittest.TestCase):
     def test_un_sitio_sin_resolutores_no_promete_una_prueba(self):
         # Sin resolutor no hay a qué preguntar: la derivación no inventa un sondeo que no
         # se podría hacer —y el plan, con un entorno sin `dns`, ni siquiera valida (ADR 0024).
-        lab = laboratorio("h_acme_aparatos_de_verdad")
+        lab = laboratorio("f_acme_cuatro_departamentos")
         plan = identity.plan(mundo(), lab, entorno())
         self.assertEqual(identity._salidas(lab, plan["nodes"], {}), [])
 
