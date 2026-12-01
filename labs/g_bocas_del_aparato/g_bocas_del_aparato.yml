@@ -1,0 +1,75 @@
+# El banco de pruebas del aparato grande: un router, un switch de 26 bocas y un puesto.
+#
+# No es un laboratorio que enseñe nada del diseño: es el sitio donde se mide el techo de
+# tarjetas de este nodo. Ya se midió una vez y la causa no está en el invitado: el mismo
+# QEMU, arrancado a mano y sin el tope de `qm start`, llega a `CHR Login:` con 26 tarjetas
+# virtio. Lo que mata al invitado es el hipervisor, que cobra el arranque como 30 s más
+# 5 s por tarjeta mientras aquí cada tarjeta cuesta unos 9 s —`pve-bridge` tarda eso en
+# cablearla—. Por eso el banco no se retira: el día que el nodo cablee a su ritmo, este
+# mismo YAML despliega el aparato entero sin tocar una línea del motor; mientras no lo
+# haga, sirve para volver a medir el techo.
+#
+# La topología es la mínima que deja al switch con algo colgando y al router sirviendo:
+# tres invitados, dos cables, ni una red de más.
+#
+# `CRS326-24G-2S+RM` son 26 bocas de aparato: el motor emula las 26 más la pata de
+# gestión, o sea 27 tarjetas virtio en un solo invitado. Con ese juego de tarjetas el
+# tope de PVE no llega y el invitado se queda sin consola; la cuenta y la tabla medida
+# están en el `.md` del laboratorio.
+#
+# El espacio de direcciones es propio: 10.72.0.0/16, libre en el clúster.
+
+lab: g_bocas_del_aparato
+
+address_spaces:
+  - 10.72.0.0/16
+
+networks:
+  - name: lan1
+    address: 10.72.1.0/24
+
+nodes:
+  - role: rte1
+    type: router
+    stage: 1
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: [lan1]
+    address: 10.72.1.1/24
+    configure:
+      addresses:
+        - {network: lan1, address: 10.72.1.1/24}
+      dhcp_server:
+        - {network: lan1, pool: 10.72.1.100-10.72.1.199, gateway: 10.72.1.1}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # El aparato bajo prueba: 24 bocas de cobre y dos jaulas, las 26 bocas del aparato.
+  # Nada más en el laboratorio declara uno de este tamaño.
+  - role: swc1
+    type: switch
+    stage: 2
+    after: [rte1]
+    model: CRS326-24G-2S+RM
+    resources: {cores: 1, memory: 256, disk: 1}
+    # ether1 = el router, ether2 = el puesto; el resto de las bocas, libres y caídas.
+    networks: {ether1: lan1, ether2: lan1}
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
+  - role: wsp1
+    type: workstation
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [lan1]
+    address: dhcp
+
+links:
+  - a: {node: rte1, port: 1}
+    z: {node: swc1, port: ether1}
+  - a: {node: swc1, port: ether2}
+    z: {node: wsp1, port: 1}
