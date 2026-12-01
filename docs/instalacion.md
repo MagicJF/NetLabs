@@ -68,6 +68,12 @@ Es idempotente y escribe un solo fichero propio, marcado: la unidad
   una unidad por espacio se pisa al escribir la segunda, y el nodo se quedaba con una.
   Medido, y el síntoma no se parece a su causa: el laboratorio se despliega entero y no
   resuelve ni un nombre;
+- **separa la salida de la casa**, que es la otra mitad del ADR 0018: el tráfico del
+  espacio de salida no entra en ningún rango privado —ni la red de gestión, ni la LAN del
+  nodo, ni otro laboratorio—, y al propio nodo no le llega nada suyo que no sea un ping a
+  una dirección de ese espacio. Sin ese filtro, el `MASQUERADE` pone la dirección del nodo
+  al tráfico del alumno y el laboratorio alcanza la casa del hipervisor. Va en la misma
+  unidad y por subred, como el NAT;
 - deja `debian-13-standard_13.6-1_amd64.tar.zst` en `/var/lib/vz/template/cache`;
 - baja el CHR de MikroTik, lo descomprime y lo deja en `/var/lib/vz/import/chr-7.25.1.raw`
   (el API importa `local:import/…`, y no sabe descomprimir).
@@ -80,8 +86,11 @@ máscara, `apply --site` se las corrige. Repetir el guion sí reaplica las regla
 unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se nota en el nodo.
 
 Opciones: `--cidr` (**repetible**: cada uno añade un espacio a la misma unidad; sin ninguno,
-los dos de fábrica, `10.30.0.0/16` y `172.30.0.0/16`), `--salida`, `--chr`, `--plantilla`,
-`--sin-nat` (para un nodo que ya rutea esos espacios por otra vía).
+los dos de fábrica, `10.30.0.0/16` y `172.30.0.0/16`), `--aislado` (**repetible**: cada uno
+añade un espacio que no puede volver a la casa; sin ninguno, `172.30.0.0/16`, y se declara
+además cuando el sitio cambia `salida.address_space`), `--salida`, `--chr`, `--plantilla`,
+`--sin-nat` (para un nodo que ya rutea esos espacios por otra vía: retira la traducción, no
+el filtro).
 
 El NAT vive en `netlabs-nat.service`. Si alguien borra el puente de gestión a mano, la regla
 puede caerse con él: se re-ejecuta la unidad (`systemctl restart netlabs-nat`) antes de

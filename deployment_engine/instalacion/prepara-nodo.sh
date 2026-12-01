@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
 # PROPÓSITO:   dejar un Proxmox recién instalado en condiciones de hospedar netlabs:
 #              la salida hacia internet de la red de gestión **y la del espacio de salida**
-#              (NAT y reenvío) y las dos imágenes que el motor espera (la plantilla LXC y
-#              el disco del CHR).
+#              (NAT, reenvío y el filtro que separa la salida de la casa) y las dos imágenes
+#              que el motor espera (la plantilla LXC y el disco del CHR).
 # INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red del
 #              nodo: escribe UN fichero propio de systemd, marcado, y lo reemplaza entero.
 #              No crea el puente ni le pone dirección: eso lo hace `apply --site` por el
 #              API, que sí sabe (medido: `POST /nodes/<nodo>/network` con address/netmask).
 #              Los DOS espacios van en la misma unidad y no en dos pasadas: una unidad por
 #              espacio se pisa al escribir la segunda y el nodo se queda con una sola.
+#              El espacio de salida va SIEMPRE aislado, traduzca o no: por la salida no se
+#              vuelve a casa, y eso no es una propiedad del NAT sino del espacio (ADR 0018).
 # LÍMITES:     lo ejecuta una persona con root en el nodo, UNA vez. No es una sexta vía
 #              del motor: el motor sigue hablando sólo por la API (AGENTS.md §3.1). Lo que
 #              la API no sabe hacer es NAT —ni descomprimir el .zip de MikroTik— y eso
-#              vive aquí. El puente puede no existir todavía: la regla de NAT va por
-#              subred, no por interfaz, así que se puede poner antes de crearlo.
+#              vive aquí. El puente puede no existir todavía: las reglas van por subred,
+#              no por interfaz, así que se pueden poner antes de crearlo.
+#              El filtro decide por subred y por cadena, no por tramo: al gateway del
+#              propio tramo se le puede hacer ping —y a cualquier dirección del espacio de
+#              salida, porque este guion no sabe cuál es el tramo de cada laboratorio antes
+#              de que `apply --site` cree su puente—, pero a la casa no se entra por
+#              ningún servicio. Lo que este guion no puede distinguir lo dice el ADR 0018:
+#              la salida es frontera, no un atajo hacia dentro.
 # VER:         docs/instalacion.md; docs/decisiones/0001, 0018, 0039
 
 set -euo pipefail
@@ -23,6 +31,10 @@ set -euo pipefail
 # calle). Salen del `netlabs.yml` del sitio; aquí están sus valores de fábrica, porque
 # este guion se ejecuta a mano y en el nodo no hay repositorio que leer.
 CIDRS=()
+# Los espacios que por la salida no pueden volver a casa (ADR 0018). Se separan de los
+# traducidos porque son dos preguntas distintas: un nodo que ya rutea ese espacio por otra
+# vía (con `--sin-nat`) sigue teniendo algo que separar.
+AISLADOS=(172.30.0.0/16)
 SALIDA=vmbr0
 NAT=1
 CHR=7.25.1
@@ -33,11 +45,13 @@ while [ $# -gt 0 ]; do
     case "$1" in
         # Repetible: cada `--cidr` añade un espacio a la misma unidad.
         --cidr) CIDRS+=("$2"); shift 2 ;;
+        # Repetible: cada `--aislado` añade un espacio que no puede volver a la casa.
+        --aislado) AISLADOS+=("$2"); shift 2 ;;
         --salida) SALIDA=$2; shift 2 ;;
         --sin-nat) NAT=0; shift ;;
         --chr) CHR=$2; shift 2 ;;
         --plantilla) PLANTILLA=$2; shift 2 ;;
-        -h|--ayuda) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--ayuda) sed -n '2,/^# VER:/p' "$0"; exit 0 ;;
         *) echo "argumento desconocido: $1" >&2; exit 2 ;;
     esac
 done
@@ -57,24 +71,62 @@ echo "== salida de la red de gestión y del espacio de salida =="
 # el puente ya no lo crea este guion, y una regla que cuelga de una interfaz que otro
 # crea después no se ejecutaría nunca. Por subred, en cambio, vale aunque el puente no
 # exista todavía: los invitados salen en cuanto el motor lo levanta.
+#
+# Cada orden comprueba antes de escribir (`-C ... || -A ...`): repetir el guion no cambia
+# el nodo, y una unidad activa que se reinicia tampoco duplica reglas.
+regla() {
+    # tabla, cadena y regla -> una línea más de la unidad, que se aplica si no estaba. La
+    # línea llega con su salto DELANTE porque la substitución de órdenes se come los saltos
+    # del final y dos reglas acabarían pegadas en una sola.
+    local tabla=$1 cadena=$2
+    shift 2
+    printf "\nExecStart=/bin/sh -c 'iptables -t %s -C %s %s 2>/dev/null || iptables -t %s -A %s %s'" \
+        "$tabla" "$cadena" "$*" "$tabla" "$cadena" "$*"
+}
+
 REGLAS=""
 for CIDR in "${CIDRS[@]}"; do
     if [ "$NAT" -eq 1 ]; then
-        REGLAS="${REGLAS}ExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE'
-"
+        REGLAS+=$(regla nat POSTROUTING -s "$CIDR" -o "$SALIDA" -j MASQUERADE)
     else
         # Con `--sin-nat` la regla se RETIRA, no se deja: si una ejecución anterior la puso,
         # quedarse con ella haría mentira el «no» que anuncia la última línea.
-        REGLAS="${REGLAS}ExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || true'
-"
+        REGLAS+=$(printf "\nExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s %s -o %s -j MASQUERADE 2>/dev/null || true'" \
+            "$CIDR" "$SALIDA")
     fi
 done
+
+# El filtro de la salida, que es la otra mitad del ADR 0018: por la salida no se vuelve a
+# casa. Sin él, `MASQUERADE` pone la dirección del nodo al tráfico del laboratorio y el
+# alumno alcanza la LAN del hipervisor, la red de gestión y los otros laboratorios —todos
+# viven en rangos privados detrás del mismo nodo—. Va después del NAT y por las mismas
+# subredes: la cadena se recorre por orden, así que se acepta antes lo que vuelve de una
+# conexión que el propio laboratorio abrió (si no, su tráfico de retorno moriría).
+#
+# Al gateway del propio tramo se le puede hacer ping (ADR 0018): se acepta ICMP con
+# destino dentro del espacio de salida. El guion no sabe cuál es el tramo de cada
+# laboratorio —lo reparte `apply --site`—, así que la excepción es el espacio entero y sólo
+# para ping; ningún servicio de la casa queda a tiro.
+FILTROS=""
+for CIDR in "${AISLADOS[@]}"; do
+    FILTROS+=$(regla filter FORWARD -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    for PRIVADO in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16; do
+        FILTROS+=$(regla filter FORWARD -s "$CIDR" -d "$PRIVADO" -j DROP)
+    done
+    # Y lo que va al propio nodo —la puerta del puente, la gestión, el hipervisor— se
+    # decide en INPUT, que es otra cadena: sin esto, `MASQUERADE` sólo cierra el camino a
+    # través del nodo, no el camino hacia él.
+    FILTROS+=$(regla filter INPUT -s "$CIDR" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT)
+    FILTROS+=$(regla filter INPUT -s "$CIDR" -d "$CIDR" -p icmp --icmp-type echo-request -j ACCEPT)
+    FILTROS+=$(regla filter INPUT -s "$CIDR" -j DROP)
+done
 ESPACIOS="${CIDRS[*]}"
+AISLADOS_TEXTO="${AISLADOS[*]}"
 cat > "$UNIDAD" <<EOF
-# netlabs — salida de la red de gestión y del espacio de salida. Generado por
-# prepara-nodo.sh; no editar a mano.
+# netlabs — salida de la red de gestión y del espacio de salida, con la salida separada
+# de la casa. Generado por prepara-nodo.sh; no editar a mano.
 [Unit]
-Description=netlabs: reenvío y NAT ($ESPACIOS)
+Description=netlabs: reenvío, NAT ($ESPACIOS) y filtro de la salida
 After=network-online.target
 Wants=network-online.target
 
@@ -83,6 +135,7 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
 $REGLAS
+$FILTROS
 
 [Install]
 WantedBy=multi-user.target
@@ -95,6 +148,7 @@ systemctl enable netlabs-nat.service >/dev/null
 # de modo que repetir el guion no cambia el nodo.
 systemctl restart netlabs-nat.service
 echo "  NAT por $SALIDA para $ESPACIOS -> $([ "$NAT" -eq 1 ] && echo sí || echo no) (netlabs-nat.service)"
+echo "  la salida no vuelve a casa: $AISLADOS_TEXTO separados de los rangos privados (netlabs-nat.service)"
 
 echo "== plantilla LXC =="
 CACHE=/var/lib/vz/template/cache
