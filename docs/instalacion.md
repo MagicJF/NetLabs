@@ -77,6 +77,10 @@ unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se
 Opciones: `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un nodo que ya
 rutea ese espacio por otra vía).
 
+El NAT vive en `netlabs-nat.service`. Si alguien borra el puente de gestión a mano, la regla
+puede caerse con él: se re-ejecuta la unidad (`systemctl restart netlabs-nat`) antes de
+volver a desplegar. `destroy` de un laboratorio nunca toca el puente.
+
 ## 3. El sitio: una carpeta con dos ficheros
 
 El repositorio no guarda el sitio de nadie: guarda el motor. El sitio es una carpeta con
