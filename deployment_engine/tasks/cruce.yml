@@ -14,7 +14,7 @@
   include_tasks: interior_ssh.yml
   vars:
     interior_descripcion: "cruce · {{ cruce.space }} por {{ cruce.prueba }}"
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     interior_salto: false
     # Quien sondea decide qué hacer con el silencio: aquí no se para en la puerta,
     # se para abajo con el motivo escrito.

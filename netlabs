@@ -117,9 +117,10 @@ class Reenvios:
     quien enruta hacia el router. No se salta por dentro de ningún router.
     """
 
-    def __init__(self, clave: pathlib.Path, puerto_ssh: int):
+    def __init__(self, clave: pathlib.Path, puerto_ssh: int, host: str = "127.0.0.1"):
         self.clave = clave
         self.puerto_ssh = puerto_ssh
+        self.host = host
         self.procesos: list[subprocess.Popen] = []
         self.puertos: list[int] = []
 
@@ -172,7 +173,7 @@ class Reenvios:
                  "-o", "ExitOnForwardFailure=yes", "-N"]
         for local, destino in destinos:
             orden += ["-L", f"{local}:{destino['address']}:80"]
-        orden.append("root@127.0.0.1")
+        orden.append(f"root@{self.host}")
         for _intento in range(3):
             proceso = subprocess.Popen(orden, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.PIPE, text=True)
@@ -244,13 +245,23 @@ class Reenvios:
                 proceso.kill()
 
 
-def _escucha(puerto: int) -> bool:
+def _donde_aterriza(env: dict) -> str:
+    """La dirección en la que escucha el túnel del sitio.
+
+    De fábrica el `localhost` del nodo de control; un sitio que publica sus puertos en la
+    LAN (`management.tunnel.bind`) escucha en esa dirección, y el motor tiene que entrar
+    por donde el túnel está, no por donde estaba antes.
+    """
+    return str(env["management"]["tunnel"].get("bind") or "127.0.0.1")
+
+
+def _escucha(puerto: int, host: str = "127.0.0.1") -> bool:
     with socket.socket() as s:
         s.settimeout(0.4)
-        return s.connect_ex(("127.0.0.1", puerto)) == 0
+        return s.connect_ex((host, puerto)) == 0
 
 
-def _ocupado(puerto: int) -> bool:
+def _ocupado(puerto: int, host: str = "127.0.0.1") -> bool:
     """¿Hay algo escuchando en ese puerto que no sea un reenvío nuestro?
 
     Un `TIME-WAIT` no cuenta: no hay nadie escuchando, sólo queda el recuerdo de la
@@ -263,17 +274,17 @@ def _ocupado(puerto: int) -> bool:
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("127.0.0.1", puerto))
+            s.bind((host, puerto))
             return False
         except OSError:
             return True
 
 
-def _esperar_puerto(puerto: int, segundos: float = 12.0) -> bool:
+def _esperar_puerto(puerto: int, segundos: float = 12.0, host: str = "127.0.0.1") -> bool:
     """¿Llegó a escuchar el reenvío? Se espera con tope, no se da por hecho."""
     final = time.time() + segundos
     while time.time() < final:
-        if _escucha(puerto):
+        if _escucha(puerto, host):
             return True
         time.sleep(0.4)
     return False
@@ -317,7 +328,8 @@ def verbo_apply(lab: str) -> int:
         print("el plan no salió: no se aplica nada.")
         return 1
     clave = pathlib.Path(env["management"]["tunnel"]["key"]).expanduser()
-    reenvios = Reenvios(clave, env["management"]["tunnel"]["local_ssh_port"])
+    reenvios = Reenvios(clave, env["management"]["tunnel"]["local_ssh_port"],
+                        _donde_aterriza(env))
     try:
         reenvios.abrir(plan.get("tunnel_forwards") or [])
         # Sin camino no se aplica: cada router se configura por su reenvío, y seguir
@@ -425,11 +437,12 @@ def verbo_apply_site() -> int:
     clave = _clave_del_sitio(env, log)
     publica = clave.with_suffix(".pub").read_text().strip()
     puerto = env["management"]["tunnel"]["local_ssh_port"]
+    aterriza = _donde_aterriza(env)
     # Se mira el camino ANTES de site.yml: ese mismo playbook, cuando ya está abierto,
     # deja al día el túnel del invitado por el propio camino —y puede reiniciar su
     # servicio, con lo que el puerto parpadea—. Decidir aquí si hay que abrirlo por la
     # consola evita confundir ese parpadeo con «no hay camino».
-    camino_abierto = _escucha(puerto)
+    camino_abierto = _escucha(puerto, aterriza)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
     codigo = ansible("site.yml", {"netlabs_plan_out": destino,
@@ -444,9 +457,9 @@ def verbo_apply_site() -> int:
     # invitado estaba arrancando y su túnel apareció durante la ejecución—, no se vuelve a
     # la consola: el guion ya quedó al día por el camino, sin cortar el que funcionaba.
     if camino_abierto:
-        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+        print(f"el camino ya estaba abierto en {aterriza}:{puerto}; el guion se deja al día por él…")
     elif sitio.get("camino_usado", False):
-        print(f"el camino apareció durante la pasada en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+        print(f"el camino apareció durante la pasada en {aterriza}:{puerto}; el guion se deja al día por él…")
     else:
         # La consola es la única puerta que existe antes de que haya red: se usa una sola
         # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
@@ -457,14 +470,14 @@ def verbo_apply_site() -> int:
             print("la consola no dejó el túnel en pie: mira el informe.")
             return codigo
     final = time.time() + 30
-    while time.time() < final and not _escucha(puerto):
+    while time.time() < final and not _escucha(puerto, aterriza):
         time.sleep(1)
-    if not _escucha(puerto):
-        print(f"el túnel no escucha en 127.0.0.1:{puerto}: el invitado no alcanza "
+    if not _escucha(puerto, aterriza):
+        print(f"el túnel no escucha en {aterriza}:{puerto}: el invitado no alcanza "
               f"{env['management']['tunnel'].get('key') and 'la salida'} (¿tiene salida a internet su red?).")
         return 1
     print(f"sitio listo: {sitio['name']} ({sitio['vmid']}) en {sitio['mgmt_address']}, "
-          f"camino en 127.0.0.1:{puerto}")
+          f"camino en {aterriza}:{puerto}")
     print(f"\ninforme: {log.relative_to(RAIZ)}")
     return 0
 

@@ -24,6 +24,7 @@
     clave: "{{ env.management.tunnel.key | expanduser }}"
     publica: "{{ lookup('file', (env.management.tunnel.key | expanduser) ~ '.pub') }}"
     puerto: "{{ env.management.tunnel.local_ssh_port }}"
+    aterriza_el_tunel: "{{ env.management.tunnel.bind | default('127.0.0.1', true) }}"
     crear: "{{ plan.steps | selectattr('op', 'equalto', 'guest_create') | map(attribute='guest.vmid') | list }}"
   tasks:
     - include_tasks: ../tasks/puerta_de_secrets.yml

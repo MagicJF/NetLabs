@@ -42,7 +42,7 @@
   vars:
     interior_descripcion: "netxms · leer el marcador de la vista"
     interior_salto: false
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     interior_escribe: false
     interior_secreto: "{{ netxms_testigo }}"
     interior_imprime: false
@@ -73,7 +73,7 @@
   vars:
     interior_descripcion: "netxms · resolver una alarma del laboratorio"
     interior_salto: false
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     interior_escribe: true
     interior_secreto: "{{ netxms_testigo }}"
     interior_imprime: false

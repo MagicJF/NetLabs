@@ -19,7 +19,9 @@
   block:
     - name: "SSH · {{ interior_descripcion | default(objetivo) }}"
       vars:
-        interior_destino: "{{ 'root@' ~ objetivo if interior_salto | default(true) | bool else 'root@127.0.0.1' }}"
+        # El túnel aterriza donde el sitio dice (`management.tunnel.bind`), no siempre
+        # en el localhost del nodo de control.
+        interior_destino: "{{ 'root@' ~ objetivo if interior_salto | default(true) | bool else 'root@' ~ (aterriza_el_tunel | default('127.0.0.1', true)) }}"
         # El SSH exterior va al invitado (`objetivo`), no al túnel: con salto, ese invitado
         # es el destino y su sshd escucha en 22 —`puerto` es sólo por donde el
         # `ProxyCommand` habla con 127.0.0.1, y `-W %h:%p` reenvía al puerto exterior—.
@@ -30,7 +32,8 @@
         interior_proxy: >-
           {{ [] if not interior_salto | default(true) | bool else
              ['-o', 'ProxyCommand=ssh -i ' ~ clave ~ ' -p ' ~ puerto | string ~
-                   ' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -W %h:%p root@127.0.0.1'] }}
+                   ' -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -W %h:%p root@' ~
+                   (aterriza_el_tunel | default('127.0.0.1', true))] }}
       ansible.builtin.command:
         # `ConnectTimeout` acota el saludo SSH: un puerto que acepta la conexión pero no
         # contesta al saludo dejaría la orden esperando sin límite, y con ella la espera
