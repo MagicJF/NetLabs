@@ -137,7 +137,7 @@
         argv: [timeout, "20", ssh, -i, "{{ clave }}", -p, "{{ puerto }}",
                -o, BatchMode=yes, -o, ConnectTimeout=8,
                -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
-               -o, LogLevel=ERROR, root@127.0.0.1, "true"]
+               -o, LogLevel=ERROR, "{{ 'root@' ~ aterriza_el_tunel }}", "true"]
       register: sitio_camino
       changed_when: false
       failed_when: false
@@ -152,7 +152,7 @@
     - name: "sitio · el camino escucha pero no deja entrar"
       ansible.builtin.fail:
         msg: >-
-          el camino escucha en 127.0.0.1:{{ puerto }} pero el invitado
+          el camino escucha en {{ aterriza_el_tunel }}:{{ puerto }} pero el invitado
           ({{ env.management.guest }}) rechaza la clave del túnel, así que no se puede
           dejar su guion al día. Revisa su clave autorizada.
       when:
@@ -199,7 +199,7 @@
     # fallo, no un verde.
     - name: "sitio · esperar a que el camino vuelva"
       ansible.builtin.wait_for:
-        host: 127.0.0.1
+        host: "{{ aterriza_el_tunel }}"
         port: "{{ puerto }}"
         timeout: 30
       when: (sitio_camino.rc | default(1) | int) == 0
