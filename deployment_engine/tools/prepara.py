@@ -6,8 +6,10 @@
 #              al sitio: un nodo recién instalado falla en el `apply` veinte minutos
 #              más tarde por algo que se ve en dos segundos.
 # INVARIANTES: sólo habla por la API (AGENTS.md §3.1); no escribe nada en el hipervisor
-#              salvo cuando se le pide `--arregla`, y entonces sólo descarga la plantilla
-#              LXC por el API oficial (`aplinfo`), que es lo único que el API sabe hacer.
+#              salvo cuando se le pide `--arregla` (contenido de los depósitos y plantilla
+#              por `aplinfo`) o `--acceso` (usuario, token y ACL del motor, por el API de
+#              acceso con una sesión de superusuario). El token NO se crea por SSH ni con
+#              `pveum`: el API sabe hacerlo con `POST /access/ticket`.
 #              No es un sexto camino: es el mismo `tasks/pve.yml` en modo lectura, con
 #              `urllib` y sin Ansible para poder correr sin playbook.
 # LÍMITES:     no puede comprobar el NAT del puente (no hay API para él): dice dónde
@@ -19,6 +21,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import pathlib
+import secrets as _azar
 import socket
 import ssl
 import urllib.error
@@ -45,6 +48,71 @@ def _api(secrets: dict, ruta: str, metodo: str = "GET", cuerpo: dict | None = No
     contexto = None if verify_tls else ssl._create_unverified_context()
     with urllib.request.urlopen(peticion, timeout=15, context=contexto) as respuesta:
         return json.loads(respuesta.read().decode()).get("data")
+
+
+def _api_sesion(secrets: dict, ruta: str, metodo: str = "GET", cuerpo: dict | None = None,
+                sesion: dict | None = None):
+    """Una llamada con sesión (`ticket`), para lo que sólo un superusuario puede hacer.
+
+    El token del motor no sirve para crearse a sí mismo: la primera vez no hay token.
+    Lo que sí hay en un nodo recién instalado es la cuenta con la que entró quien lo
+    instaló, y el API la acepta con `POST /access/ticket`.
+    """
+    base = f"https://{secrets['pve_nodo']}:{secrets['pve_puerto']}/api2/json"
+    datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
+    peticion = urllib.request.Request(base + ruta, data=datos, method=metodo)
+    if sesion:
+        peticion.add_header("Cookie", f"PVEAuthCookie={sesion['ticket']}")
+        if metodo != "GET":
+            peticion.add_header("CSRFPreventionToken", sesion["csrf"])
+    if datos is not None:
+        peticion.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(peticion, timeout=20,
+                                context=ssl._create_unverified_context()) as respuesta:
+        return json.loads(respuesta.read().decode()).get("data")
+
+
+def _sesion(secrets: dict) -> dict:
+    """La sesión de superusuario que autoriza crear el acceso del motor."""
+    datos = _api_sesion(secrets, "/access/ticket", "POST",
+                        {"username": secrets["pve_super_usuario"],
+                         "password": secrets["pve_super_clave"]})
+    return {"ticket": datos["ticket"], "csrf": datos["CSRFPreventionToken"]}
+
+
+def _secreto_nuevo() -> str:
+    return _azar.token_urlsafe(24)
+
+
+def asegura_acceso(secrets: dict) -> str:
+    """Deja el usuario, el token y la ACL del motor, y devuelve el secreto del token.
+
+    Es idempotente de la manera en que puede serlo: si el usuario ya existe no se
+    vuelve a crear, y si el token existe se ROTA (el API no devuelve el secreto de un
+    token ya creado, así que la única forma de tener uno que valga es emitir otro).
+    """
+    sesion = _sesion(secrets)
+    usuario = secrets["pve_token_id"].split("!", 1)[0]
+    nombre_token = secrets["pve_token_id"].split("!", 1)[1]
+    usuarios = {u.get("userid") for u in _api_sesion(secrets, "/access/users", sesion=sesion) or []}
+    if usuario not in usuarios:
+        print(f"creando el usuario {usuario}")
+        _api_sesion(secrets, "/access/users", "POST",
+                    {"userid": usuario, "password": _secreto_nuevo(), "enable": 1,
+                     "comment": "netlabs: el motor"}, sesion=sesion)
+    tokens = _api_sesion(secrets, f"/access/users/{usuario}/token", sesion=sesion) or []
+    if any(t.get("tokenid") == nombre_token for t in tokens):
+        print(f"rotando el token {usuario}!{nombre_token}")
+        _api_sesion(secrets, f"/access/users/{usuario}/token/{nombre_token}", "DELETE",
+                    sesion=sesion)
+    print(f"creando el token {usuario}!{nombre_token} (hereda los permisos del usuario)")
+    datos = _api_sesion(secrets, f"/access/users/{usuario}/token/{nombre_token}", "POST",
+                        {"privsep": 0, "comment": "netlabs: el motor"}, sesion=sesion)
+    print(f"dando Administrator en / a {usuario}")
+    _api_sesion(secrets, "/access/acl", "PUT",
+                {"path": "/", "roles": "Administrator", "users": usuario, "propagate": 1},
+                sesion=sesion)
+    return datos["value"]
 
 
 def _apunta(host: str, puerto) -> bool:
@@ -245,9 +313,22 @@ def _descargar_plantilla(env: dict, secrets: dict) -> None:
          verify_tls=proxmox.get("verify_tls", False))
 
 
-def ejecutar(env: dict, secrets: dict, arregla: bool = False) -> int:
+def ejecutar(env: dict, secrets: dict, arregla: bool = False,
+             acceso: bool = False) -> int:
     print(f"sitio: {env['management']['bridge']} · "
           f"{env['management']['address_space']} · hipervisor {secrets['pve_nodo']}\n")
+    if acceso:
+        faltan = [c for c in ("pve_super_usuario", "pve_super_clave") if not secrets.get(c)]
+        if faltan:
+            print(f"para crear el acceso hacen falta en secrets.yml: {', '.join(faltan)}")
+            return 1
+        try:
+            valor = asegura_acceso(secrets)
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
+            print(f"no se pudo crear el acceso por el API: {exc}")
+            return 1
+        print(f"\nel secreto del token (el API no lo vuelve a enseñar). Guárdalo en "
+              f"secrets.yml:\n\n  {secrets['pve_token_id']}: {valor}\n")
     parte = comprobaciones(env, secrets)
     if arregla:
         try:

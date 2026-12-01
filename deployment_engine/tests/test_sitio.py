@@ -92,5 +92,17 @@ class ElParteDistingueLoQueImpideDesplegar(unittest.TestCase):
         self.assertIn("prepara-nodo.sh", texto)
 
 
+class ElAccesoSePideConLoQueHay(unittest.TestCase):
+    """Sin credenciales de superusuario no se intenta crear nada: se dice qué falta."""
+
+    def test_sin_credenciales_de_superusuario_se_para_y_lo_nombra(self):
+        with contextlib.redirect_stdout(io.StringIO()) as salida:
+            codigo = prepara.ejecutar({"management": {"bridge": "vmbrX",
+                                                      "address_space": "10.0.0.0/16"}},
+                                      {"pve_nodo": "127.0.0.1", "pve_puerto": "8006"}, acceso=True)
+        self.assertEqual(codigo, 1)
+        self.assertIn("pve_super_clave", salida.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

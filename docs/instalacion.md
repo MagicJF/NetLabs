@@ -13,16 +13,36 @@ y `./netlabs prepara` comprueba todas al final.
 
 ## 1. El token del motor
 
-En el nodo, como `root`:
+El propio API lo crea, con la cuenta que instaló el nodo (normalmente `root@pam`): se le dan las
+credenciales en `secrets.yml` una sola vez y `prepara` hace el resto —usuario, token y ACL— sin
+entrar por SSH ni usar `pveum`.
+
+```
+# secrets.yml, sólo mientras se crea el acceso
+pve_super_usuario: root@pam
+pve_super_clave: <la de root>
+
+./netlabs --sitio ~/sitios/<nombre> prepara --acceso
+```
+
+Imprime el secreto del token (el API no lo vuelve a enseñar: si se pierde, se rota con otra pasada)
+y se guarda en `secrets.yml`:
+
+```
+pve_token_id: netlabs@pve!motor
+pve_token_secreto: <lo que imprimió>
+```
+
+Hecho eso, **bórranse `pve_super_usuario` y `pve_super_clave`**: el motor no los necesita para nada
+más, y una credencial de superusuario guardada sin uso es una llave de más.
+
+La alternativa a mano, si se prefiere no dejar pasar la contraseña, es la de siempre:
 
 ```
 pveum user add netlabs@pve --comment "motor netlabs"
 pveum acl modify / --users netlabs@pve --roles Administrator
 pveum user token add netlabs@pve motor --privsep 0
 ```
-
-La última orden imprime el secreto **una sola vez**. Va a `secrets.yml`
-(`pve_token_id: netlabs@pve!motor`, `pve_token_secreto: …`).
 
 `Administrator` en `/` es lo que el motor necesita: crear y borrar invitados, puentes, pools y
 leer el clúster. **`PVEAdmin` no basta**: crea invitados y pools, pero no incluye `Sys.Modify`, que

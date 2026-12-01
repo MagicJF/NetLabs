@@ -482,17 +482,17 @@ def verbo_apply_site() -> int:
     return 0
 
 
-def verbo_prepara(arregla: bool) -> int:
+def verbo_prepara(arregla: bool, acceso: bool = False) -> int:
     import yaml
 
     env = yaml.safe_load((SITIO / "netlabs.yml").read_text())
     secrets = yaml.safe_load((SITIO / "secrets.yml").read_text())
-    return prepara.ejecutar(env, secrets, arregla=arregla)
+    return prepara.ejecutar(env, secrets, arregla=arregla, acceso=acceso)
 
 
 USO = """uso:
   ./netlabs [--sitio <carpeta>] <verbo> …
-  ./netlabs prepara [--arregla]      ¿puede este nodo hospedar laboratorios?
+  ./netlabs prepara [--arregla|--acceso]  ¿puede este nodo hospedar laboratorios?
   ./netlabs check
   ./netlabs docs [--check]
   ./netlabs plan <laboratorio>
@@ -514,7 +514,7 @@ BANDERAS = {
     "check": frozenset(),
     "docs": frozenset({"--check"}),
     "limpia": frozenset({"--simular"}),
-    "prepara": frozenset({"--arregla"}),
+    "prepara": frozenset({"--arregla", "--acceso"}),
 }
 
 
@@ -534,7 +534,7 @@ def main(argv: list[str]) -> int:
     if verbo == "check":
         return verbo_check()
     if verbo == "prepara":
-        return verbo_prepara("--arregla" in resto)
+        return verbo_prepara("--arregla" in resto, "--acceso" in resto)
     if verbo == "limpia":
         return verbo_limpia("--simular" in resto)
     if verbo == "docs":
