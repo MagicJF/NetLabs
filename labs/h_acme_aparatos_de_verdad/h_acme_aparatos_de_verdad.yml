@@ -20,9 +20,9 @@
 #   1 2 1  3 4 2            5 6 3  7 8 4             en cada uno dos puestos (wsp) y un
 #                                                    servidor (svs)
 #
-# Seis áreas de red más la nube: ACME (10.80.0.0/12, que el plano deduce de las dos
+# Las áreas de red, más la nube: ACME (10.80.0.0/15, que el plano deduce de las dos
 # sedes), Nueva York (10.80.0.0/16), Tokio (10.81.0.0/16) y los cuatro departamentos. La
-# jerarquía es la del plano: el /24 dentro del /16 dentro del /12, como capas de cebolla.
+# jerarquía es la del plano: el /24 dentro del /16 dentro del /15, como capas de cebolla.
 #
 # El tramo del proveedor y los de salida son PROPIOS de este laboratorio —192.0.2.0/24 es
 # el TEST-NET-1 y 172.30.30.0/24 y 172.30.40.0/24 dos tramos del espacio de salida del
@@ -63,16 +63,20 @@
 # `f` ya demostró que arranca. El aparato sigue siendo el que dice el modelo; lo que no se
 # emula son sus bocas vacías, y el plan lo dice en voz alta al desplegar.
 #
-# Los recursos de cada equipo tampoco se inventan: el router va como el RB5009 de verdad
-# (cuad-core, 1 GB) y el switch como el CRS310 (un núcleo, 256 MB). Lo que NO se emula es
-# el silicio: la conmutación en hardware, el 2.5G o el caudal no existen aquí. Es un
-# aparato de verdad por su forma, no por su motor (docs/decisiones/0034).
+# Los recursos de cada equipo tampoco los pone el modelo: el catálogo sólo le da la forma
+# —las bocas— y quien dimensiona el invitado es `resources`, como en `f`. Cada router
+# lleva 2 núcleos y 512 MB y cada switch 1 núcleo y 256 MB: lo que pide RouterOS con sus
+# tarjetas, no lo que dice la ficha del aparato. Y lo que NO se emula es el silicio: la
+# conmutación en hardware, el 2.5G o el caudal no existen aquí. Es un aparato de verdad
+# por su forma, no por su motor (docs/decisiones/0034).
 
 lab: h_acme_aparatos_de_verdad
 
 address_spaces:
-  # ACME, inc. no se declara como espacio: la caja 10.80.0.0/12 la deduce el plano de las
-  # dos sedes que la comparten. Declararla se comería parte del espacio de gestión.
+  # ACME, inc. no se declara como espacio: la caja 10.80.0.0/15 la deduce el plano de las
+  # dos sedes que la comparten, y declararla no se puede —contendría a las dos, y el
+  # laboratorio rechaza espacios que se solapen entre sí—. Es un número derivado, y lo
+  # derivado se calcula, no se declara (docs/diseno.md §2.3).
   - 10.80.0.0/16        # la sede de Nueva York
   - 10.81.0.0/16        # la sede de Tokio
   - 192.0.2.0/24        # Internet: la nube pública; un tramo con proveedor (TEST-NET-1)
@@ -108,7 +112,6 @@ nodes:
     model: CRS310-8G+2S+IN
     bocas: cableadas
     resources: {cores: 1, memory: 256, disk: 1}
-    # rtp1 (ether1), rte1 (ether2), rte2 (ether3): cada punta dice su boca de cobre.
     networks: {ether1: transito, ether2: transito, ether3: transito}
     configure:
       users:
@@ -141,7 +144,7 @@ nodes:
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   # Tres patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
   # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene ocho bocas de
-  # cobre. ether1 = proveedor, ether2 = la sede, ether3 = la salida.
+  # cobre.
   - role: rte1
     type: router
     stage: 1
@@ -213,7 +216,6 @@ nodes:
     model: CRS310-8G+2S+IN
     bocas: cableadas
     resources: {cores: 1, memory: 256, disk: 1}
-    # ether1 = rte1, ether2 = rta1, ether3 = rta2.
     networks: {ether1: ny, ether2: ny, ether3: ny}
     configure:
       users:
@@ -242,7 +244,6 @@ nodes:
     model: RB5009UG+S+IN
     bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
-    # ether1 = red de la sede, ether2 = el departamento.
     networks: {ether1: ny, ether2: ny_ventas}
     address: 10.80.0.11/28
     configure:
@@ -341,8 +342,6 @@ nodes:
     model: CRS310-8G+2S+IN
     bocas: cableadas
     resources: {cores: 1, memory: 256, disk: 1}
-    # ether1 = el router (el troncal), ether2 = el primer puesto, ether3 = el segundo
-    # puesto, ether4 = el servidor.
     networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, ether4: ny_ventas}
     configure:
       users:
