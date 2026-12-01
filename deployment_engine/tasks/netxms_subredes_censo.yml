@@ -23,22 +23,21 @@
   ansible.builtin.set_fact:
     netxms_subredes_crudo: "{{ interior.stdout | default('[]', true) | from_json }}"
 
+# La ficha de la subred trae su marca, y el API admite 500 objetos por petición: la lectura
+# va por tandas y reúne todas, o un sitio con más subredes dejaría al `apply` y al `destroy`
+# sin la marca que deciden.
 - name: netxms · leer la ficha de las subredes del censo
-  include_tasks: interior_ssh.yml
-  when: netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0
+  include_tasks: netxms_fichas.yml
   vars:
-    interior_descripcion: "netxms · leer la ficha de las subredes"
-    interior_salto: false
-    objetivo: 127.0.0.1
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_subredes_crudo | map(attribute='id') | list | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
+    netxms_fichas_ids: >-
+      {{ netxms_subredes_crudo | map(attribute='id') | list
+         if (netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0)
+         else [] }}
+    netxms_fichas_que: "netxms · leer la ficha de las subredes"
 
 - name: netxms · el censo de subredes con la marca que dice su ficha
   ansible.builtin.set_fact:
     netxms_subredes_leidas: >-
-      {{ netxms_subredes_crudo | netlabs_netxms_subredes_con_fichas(
-           ((interior.stdout | default('{}', true) | from_json).objects | default([], true))
-           if (netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0)
-           else []) }}
+      {{ netxms_subredes_crudo | netlabs_netxms_subredes_con_fichas(netxms_fichas_detalle)
+         if (netxms_subredes_crudo is sequence and netxms_subredes_crudo | length > 0)
+         else [] }}
