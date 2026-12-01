@@ -45,6 +45,17 @@ def netlabs_con_config(mundo: dict, configuraciones: dict) -> dict:
     return salida
 
 
+def netlabs_puerta_de_gestion(management: dict) -> dict:
+    """La dirección y la máscara que lleva el puente de gestión del sitio.
+
+    La dirección es la DECLARADA en `management.gateway` —la misma que el plan da como
+    puerta a cada invitado— y sólo la máscara se deriva del espacio. El API del
+    hipervisor sí sabe ponerlas (`address`/`netmask` en `/nodes/<nodo>/network`, medido);
+    lo que no sabe es el NAT, y eso vive en `instalacion/prepara-nodo.sh`.
+    """
+    return identity.puerta_de_gestion(management)
+
+
 def netlabs_direcciones_vivas(invitados, espacio: str) -> list:
     """Las direcciones de gestión que hoy tienen los invitados del clúster.
 
@@ -197,6 +208,7 @@ class FilterModule:
             "netlabs_resumen_de_fallos": lambda resultado, secretos=None, por_defecto="escritura":
                 fallos.resumen_de_fallos(resultado, secretos, por_defecto),
             "netlabs_direcciones_vivas": netlabs_direcciones_vivas,
+            "netlabs_puerta_de_gestion": netlabs_puerta_de_gestion,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
             # La misma puerta que abre `plan`, para los verbos que escriben o borran sin
             # pasar por él: `destroy` borra subredes por espacio de direcciones.

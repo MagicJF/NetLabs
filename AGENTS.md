@@ -137,6 +137,11 @@ Están aquí para que no las pagues otra vez. Si encuentras una nueva, añádela
   No pierdas una tarde con cloud-init.
 - **El DHCP sale con el checksum mal** si la tarjeta virtual no tiene el *offload* apagado; el
   invitado descarta la oferta sin decir nada.
+- **Borrar el puente de gestión a mano se lleva el NAT por delante**: la regla vive en
+  `netlabs-nat.service`, pero un `ifreload`/borrado del puente puede dejarla fuera. Se
+  re-ejecuta la unidad (`systemctl restart netlabs-nat`) y se comprueba con el invitado
+  (`ping` a la salida) — no se supone. Medido: tras borrar `vmbr30` por el API para
+  probar el alta desde cero, el túnel no subió hasta volver a poner la regla.
 - **Un `permission check failed` no se rodea**: dice la ruta y el privilegio que falta, y se para.
 
 ## 8. Dónde mirar

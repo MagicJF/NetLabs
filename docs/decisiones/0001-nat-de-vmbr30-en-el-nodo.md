@@ -1,7 +1,8 @@
 # 0001 — La salida de la OOB se configura en el nodo, no por la API
 
 **Fecha:** 21 de noviembre de 2026
-**Estado:** aceptada
+**Estado:** aceptada, enmendada por [0039](0039-el-puente-lo-crea-el-motor.md) en lo que
+dice del puente: el API **sí** da dirección; del nodo sólo queda el NAT.
 **Ámbito:** `netlabs.yml` → `management`, y el puente `vmbr30` del nodo Proxmox.
 
 ## El problema

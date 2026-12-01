@@ -15,9 +15,11 @@
     headers:
       Authorization: "PVEAPIToken={{ secrets.pve_token_id }}={{ secrets.pve_token_secreto }}"
     # La API del nodo rechaza con 501 cualquier método que llegue con cuerpo: GET y
-    # DELETE se mandan sin `body` ni `body_format` (medido).
-    body_format: "{{ 'json' if pve_body is defined else omit }}"
-    body: "{{ pve_body | default(omit) }}"
+    # DELETE se mandan sin `body` ni `body_format` (medido). Un PUT sin cuerpo tampoco
+    # vale: contesta 500 «malformed JSON» (medido al aplicar la red del nodo), así que
+    # un PUT sin parámetros viaja con `{}`.
+    body_format: "{{ 'json' if pve_body is defined or pve_method == 'PUT' else omit }}"
+    body: "{{ pve_body | default({} if pve_method == 'PUT' else omit) }}"
     validate_certs: "{{ env.proxmox.verify_tls }}"
     status_code: "{{ pve_status | default([200, 201]) }}"
     timeout: 120

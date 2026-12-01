@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import pathlib
 import secrets as _azar
@@ -27,6 +26,8 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+
+import identity
 
 MARCA = "netlabs site=management"
 
@@ -217,8 +218,8 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
     if not puente:
         anota(MAL, f"no existe el puente {gestion['bridge']}",
               f"redes: {', '.join(sorted(redes))}",
-              "lo crea `./netlabs apply --site`, pero con dirección y NAT lo deja "
-              "prepara-nodo.sh (el API no sabe dárselos)")
+              "lo crea `./netlabs apply --site` (con su dirección, por el API); "
+              "el NAT lo pone prepara-nodo.sh")
     else:
         comentario = puente.get("comments") or ""
         if MARCA in comentario:
@@ -227,17 +228,28 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
             anota(MAL, f"el puente {gestion['bridge']} existe y no lleva «{MARCA}»",
                   comentario or "sin comentario",
                   "es de otro: elige otro puente o retíralo a mano")
-        puerta = ipaddress.ip_network(gestion["address_space"], strict=False)[1]
+        # La puerta del puente es la que el sitio DECLARA, no la primera del tramo: es la
+        # misma que el plan da a los invitados, y una distinta los dejaría sin salida.
+        # Se comparan dirección Y máscara: con la dirección bien y la máscara corta, el
+        # nodo no tiene vuelta hacia los invitados que no caen en ese tramo.
         try:
-            tiene = ipaddress.ip_address(str(puente.get("address") or "")) == puerta
-        except ValueError:
-            tiene = False
-        if tiene:
-            anota(BIEN, f"{gestion['bridge']} tiene la puerta {puerta}")
+            puerta = identity.puerta_de_gestion(gestion)
+        except identity.LabError as exc:
+            anota(MAL, "netlabs.yml: la puerta de gestión no vale", str(exc),
+                  "corrige `management.gateway` para que sea una dirección de equipo "
+                  "de `management.address_space`")
         else:
-            anota(MAL, f"{gestion['bridge']} no tiene la puerta {puerta}",
-                  f"address: {puente.get('address') or 'ninguna'}",
-                  "la pone prepara-nodo.sh en el nodo (el API no da dirección a un puente)")
+            direccion = str(puente.get("address") or "")
+            mascara = str(puente.get("netmask") or "")
+            if direccion == puerta["address"] and mascara == puerta["netmask"]:
+                anota(BIEN, f"{gestion['bridge']} tiene la puerta "
+                            f"{puerta['address']}/{puerta['netmask']}")
+            else:
+                anota(MAL, f"{gestion['bridge']} no tiene la puerta "
+                           f"{puerta['address']}/{puerta['netmask']}",
+                      f"address: {direccion or 'ninguna'}, "
+                      f"netmask: {mascara or 'ninguna'}",
+                      "la pone `./netlabs apply --site` al crear el puente")
 
     if env.get("salida", {}).get("uplink"):
         salida = env["salida"]["uplink"]

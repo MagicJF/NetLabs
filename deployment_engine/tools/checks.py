@@ -181,6 +181,13 @@ def comprobar_espacios(env) -> list[str]:
     """
     errores = []
     vistos = {}
+    # La puerta del puente de gestión es la que reciben los invitados: si no cae dentro
+    # del espacio (o es la dirección de red o la de difusión), el puente no puede ser su
+    # salida. Se dice aquí —sin hipervisor— y no cuando `apply --site` ya va a escribir.
+    try:
+        identity.puerta_de_gestion(env["management"])
+    except identity.LabError as exc:
+        errores.append(f"netlabs.yml: {exc}")
     del_entorno = {"la red de gestión": [ipaddress.ip_network(env["management"]["address_space"])]}
     if env.get("salida"):
         del_entorno["la salida a la red pública"] = [

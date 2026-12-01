@@ -20,7 +20,7 @@ import checks  # noqa: E402
 
 
 def entorno():
-    return {"management": {"address_space": "10.30.0.0/16"},
+    return {"management": {"address_space": "10.30.0.0/16", "gateway": "10.30.0.1"},
             "salida": {"address_space": "172.30.0.0/16"}}
 
 
@@ -53,6 +53,18 @@ class LosEspaciosDeSalida(unittest.TestCase):
                          [("salida", "172.30.10.0/24", {"exit": True})]),
         })
         self.assertTrue(any("se pisa" in e for e in errores), errores)
+
+    def test_una_puerta_de_gestion_fuera_del_espacio_se_rechaza(self):
+        """La puerta del puente es la de los invitados: fuera del espacio, no hay puente.
+
+        Demuestra que `check` lo dice sin hipervisor, antes de que `apply --site` escriba
+        una dirección que dejaría a los invitados sin salida.
+        """
+        entorno_malo = entorno()
+        entorno_malo["management"]["gateway"] = "10.31.0.1"
+        with mock.patch.object(checks, "laboratorios", return_value={}):
+            errores = checks.comprobar_espacios(entorno_malo)
+        self.assertTrue(any("management.gateway" in e for e in errores), errores)
 
     def test_dos_laboratorios_con_tramos_de_salida_distintos_pasan(self):
         # Y no se quejan de caer dentro del espacio de salida del entorno (172.30.0.0/16):
