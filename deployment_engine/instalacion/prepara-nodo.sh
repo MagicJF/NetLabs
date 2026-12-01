@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
 # PROPÓSITO:   dejar un Proxmox recién instalado en condiciones de hospedar netlabs:
-#              la salida hacia internet de la red de gestión (NAT y reenvío) y las dos
-#              imágenes que el motor espera (la plantilla LXC y el disco del CHR).
+#              la salida hacia internet de la red de gestión **y la del espacio de salida**
+#              (NAT y reenvío) y las dos imágenes que el motor espera (la plantilla LXC y
+#              el disco del CHR).
 # INVARIANTES: es idempotente —repetirlo no cambia nada— y no toca ninguna otra red del
 #              nodo: escribe UN fichero propio de systemd, marcado, y lo reemplaza entero.
 #              No crea el puente ni le pone dirección: eso lo hace `apply --site` por el
 #              API, que sí sabe (medido: `POST /nodes/<nodo>/network` con address/netmask).
+#              Los DOS espacios van en la misma unidad y no en dos pasadas: una unidad por
+#              espacio se pisa al escribir la segunda y el nodo se queda con una sola.
 # LÍMITES:     lo ejecuta una persona con root en el nodo, UNA vez. No es una sexta vía
 #              del motor: el motor sigue hablando sólo por la API (AGENTS.md §3.1). Lo que
 #              la API no sabe hacer es NAT —ni descomprimir el .zip de MikroTik— y eso
 #              vive aquí. El puente puede no existir todavía: la regla de NAT va por
 #              subred, no por interfaz, así que se puede poner antes de crearlo.
-# VER:         docs/instalacion.md; docs/decisiones/0001, 0039
+# VER:         docs/instalacion.md; docs/decisiones/0001, 0018, 0039
 
 set -euo pipefail
 
-CIDR=10.30.0.0/16
+# Los dos espacios de todo sitio, en el orden en que se leen: el de la gestión (por donde
+# entran el motor y la vista) y el de salida (por donde los laboratorios se asoman a la
+# calle). Salen del `netlabs.yml` del sitio; aquí están sus valores de fábrica, porque
+# este guion se ejecuta a mano y en el nodo no hay repositorio que leer.
+CIDRS=()
 SALIDA=vmbr0
 NAT=1
 CHR=7.25.1
@@ -24,36 +31,50 @@ UNIDAD=/etc/systemd/system/netlabs-nat.service
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --cidr) CIDR=$2; shift 2 ;;
+        # Repetible: cada `--cidr` añade un espacio a la misma unidad.
+        --cidr) CIDRS+=("$2"); shift 2 ;;
         --salida) SALIDA=$2; shift 2 ;;
         --sin-nat) NAT=0; shift ;;
         --chr) CHR=$2; shift 2 ;;
         --plantilla) PLANTILLA=$2; shift 2 ;;
-        -h|--ayuda) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--ayuda) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "argumento desconocido: $1" >&2; exit 2 ;;
     esac
 done
 
+# Sin `--cidr`, los dos de fábrica. No se deja fuera el espacio de salida: un laboratorio
+# con `exit: true` se despliega entero y no resuelve un nombre, y el síntoma no se parece
+# a «falta el NAT del nodo» —se parece a que el DNS del laboratorio no funciona—.
+if [ ${#CIDRS[@]} -eq 0 ]; then
+    CIDRS=(10.30.0.0/16 172.30.0.0/16)
+fi
+
 [ "$(id -u)" -eq 0 ] || { echo "hay que ejecutarlo como root, en el nodo" >&2; exit 1; }
 command -v pveversion >/dev/null || { echo "esto no parece un nodo Proxmox" >&2; exit 1; }
 
-echo "== salida de la red de gestión =="
+echo "== salida de la red de gestión y del espacio de salida =="
 # El reenvío y el NAT viven en una unidad de systemd y no en `post-up` de una interfaz:
 # el puente ya no lo crea este guion, y una regla que cuelga de una interfaz que otro
 # crea después no se ejecutaría nunca. Por subred, en cambio, vale aunque el puente no
 # exista todavía: los invitados salen en cuanto el motor lo levanta.
 REGLAS=""
-if [ "$NAT" -eq 1 ]; then
-    REGLAS="ExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE'"
-else
-    # Con `--sin-nat` la regla se RETIRA, no se deja: si una ejecución anterior la puso,
-    # quedarse con ella haría mentira el «no» que anuncia la última línea.
-    REGLAS="ExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || true'"
-fi
+for CIDR in "${CIDRS[@]}"; do
+    if [ "$NAT" -eq 1 ]; then
+        REGLAS="${REGLAS}ExecStart=/bin/sh -c 'iptables -t nat -C POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE'
+"
+    else
+        # Con `--sin-nat` la regla se RETIRA, no se deja: si una ejecución anterior la puso,
+        # quedarse con ella haría mentira el «no» que anuncia la última línea.
+        REGLAS="${REGLAS}ExecStart=/bin/sh -c 'iptables -t nat -D POSTROUTING -s $CIDR -o $SALIDA -j MASQUERADE 2>/dev/null || true'
+"
+    fi
+done
+ESPACIOS="${CIDRS[*]}"
 cat > "$UNIDAD" <<EOF
-# netlabs — salida de la red de gestión. Generado por prepara-nodo.sh; no editar a mano.
+# netlabs — salida de la red de gestión y del espacio de salida. Generado por
+# prepara-nodo.sh; no editar a mano.
 [Unit]
-Description=netlabs: reenvío y NAT de la red de gestión ($CIDR)
+Description=netlabs: reenvío y NAT ($ESPACIOS)
 After=network-online.target
 Wants=network-online.target
 
@@ -73,7 +94,7 @@ systemctl enable netlabs-nat.service >/dev/null
 # no se aplicaría nunca. Se reinicia siempre; sus órdenes comprueban antes de tocar nada,
 # de modo que repetir el guion no cambia el nodo.
 systemctl restart netlabs-nat.service
-echo "  NAT por $SALIDA para $CIDR -> $([ "$NAT" -eq 1 ] && echo sí || echo no) (netlabs-nat.service)"
+echo "  NAT por $SALIDA para $ESPACIOS -> $([ "$NAT" -eq 1 ] && echo sí || echo no) (netlabs-nat.service)"
 
 echo "== plantilla LXC =="
 CACHE=/var/lib/vz/template/cache

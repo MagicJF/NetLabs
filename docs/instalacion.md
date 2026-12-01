@@ -61,8 +61,13 @@ ssh root@<nodo> bash /root/prepara-nodo.sh
 Es idempotente y escribe un solo fichero propio, marcado: la unidad
 `netlabs-nat.service`. Nada más del nodo se toca.
 
-- enciende `ip_forward` y el `MASQUERADE` del espacio de gestión hacia la pata pública
-  (`vmbr0` por defecto), que es lo que deja a los invitados salir a instalar sus paquetes;
+- enciende `ip_forward` y el `MASQUERADE` de **los dos espacios del sitio** hacia la pata
+  pública (`vmbr0` por defecto): el de la gestión, por donde los invitados instalan sus
+  paquetes, y el de **salida** (`salida.address_space`), por donde un laboratorio con
+  `exit: true` se asoma a la calle. Los dos van en la misma unidad y en la misma pasada:
+  una unidad por espacio se pisa al escribir la segunda, y el nodo se quedaba con una.
+  Medido, y el síntoma no se parece a su causa: el laboratorio se despliega entero y no
+  resuelve ni un nombre;
 - deja `debian-13-standard_13.6-1_amd64.tar.zst` en `/var/lib/vz/template/cache`;
 - baja el CHR de MikroTik, lo descomprime y lo deja en `/var/lib/vz/import/chr-7.25.1.raw`
   (el API importa `local:import/…`, y no sabe descomprimir).
@@ -74,8 +79,9 @@ máscara de `management.address_space`; si un puente anterior tiene otra direcci
 máscara, `apply --site` se las corrige. Repetir el guion sí reaplica las reglas de NAT (la
 unidad se reinicia), de modo que pasar de `--sin-nat` a NAT —o al revés— se nota en el nodo.
 
-Opciones: `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un nodo que ya
-rutea ese espacio por otra vía).
+Opciones: `--cidr` (**repetible**: cada uno añade un espacio a la misma unidad; sin ninguno,
+los dos de fábrica, `10.30.0.0/16` y `172.30.0.0/16`), `--salida`, `--chr`, `--plantilla`,
+`--sin-nat` (para un nodo que ya rutea esos espacios por otra vía).
 
 El NAT vive en `netlabs-nat.service`. Si alguien borra el puente de gestión a mano, la regla
 puede caerse con él: se re-ejecuta la unidad (`systemctl restart netlabs-nat`) antes de
