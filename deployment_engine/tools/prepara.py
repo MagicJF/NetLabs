@@ -268,13 +268,17 @@ def comprobaciones(env: dict, secrets: dict) -> list[dict]:
 
     credencial = (secrets.get("credenciales") or {}).get(gestion["guest"]) or {}
     if isinstance(credencial, str):
-        # La forma corta del motor: la clave a secas. Aquí no hay usuario que leer.
-        credencial = {"clave": credencial} if credencial else {}
-    if credencial.get("clave"):
+        # La forma corta del motor: la clave a secas, y el usuario es `admin` —el mismo
+        # defecto que aplica `netxms_entrar.yml`—. Un MAPA sin `usuario` no vale: allí
+        # se busca `credenciales[<invitado>].usuario` y el despliegue se para.
+        credencial = {"usuario": "admin", "clave": credencial} if credencial else {}
+    if credencial.get("usuario") and credencial.get("clave"):
         anota(BIEN, f"credencial del servicio de gestión ({gestion['guest']}) declarada")
     else:
-        anota(MAL, f"secrets.yml no tiene credenciales.{gestion['guest']}",
-              "", "añádela; la quinta vía la necesita para entrar en su API")
+        anota(MAL, f"secrets.yml no tiene credenciales.{gestion['guest']} completa",
+              "hace falta `usuario` y `clave`",
+              "añádela (o escríbela en forma corta: `credenciales: {"
+              f"{gestion['guest']}: «la clave»}}`), que usa `admin`")
 
     return fuera
 
