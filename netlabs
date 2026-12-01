@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -30,18 +32,33 @@ import checks  # noqa: E402
 import aseo  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
+import prepara  # noqa: E402
+import sitio as sitio_mod  # noqa: E402
+
+# El sitio contra el que se despliega: el repositorio mismo, salvo que se señale otro
+# con `--sitio <carpeta>` o `NETLABS_SITIO`. Un sitio es un directorio con SU
+# `netlabs.yml` y SU `secrets.yml` —los laboratorios siguen siendo los del repositorio—,
+# y así el mismo motor apunta a otro hipervisor sin editar ni un fichero versionado.
+SITIO = RAIZ
 
 
 def entorno():
     import yaml
 
-    return yaml.safe_load((RAIZ / "netlabs.yml").read_text())
+    return yaml.safe_load((SITIO / "netlabs.yml").read_text())
 
 
 def log_de(verbo: str, lab: str | None) -> pathlib.Path:
     # Un solo sitio para la ejecución: `logs/<lab>/` o `logs/site/`. Ni el motor ni
     # los laboratorios guardan nada suyo: lo que se ejecuta no es estado declarado.
-    carpeta = RAIZ / "logs" / (lab or "site")
+    # Con un sitio señalado, el informe va bajo su nombre para que dos hipervisores no
+    # mezclen su historia en la misma carpeta.
+    carpeta = RAIZ / "logs"
+    if SITIO != RAIZ:
+        # Dos sitios pueden llamarse igual en máquinas distintas (`~/sitios/pve` en
+        # dos portátiles): el sufijo del camino resuelto los separa sin leer el YAML.
+        carpeta = carpeta / f"{SITIO.name}-{hashlib.sha1(str(SITIO).encode()).hexdigest()[:6]}"
+    carpeta = carpeta / (lab or "site")
     carpeta.mkdir(parents=True, exist_ok=True)
     sello = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
     return carpeta / f"{verbo}-{sello}.log"
@@ -62,8 +79,18 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
         print("no encuentro ansible-playbook en el PATH: el motor lo necesita para ejecutar.")
         return 127
     orden = [binario, "-i", "localhost,", "-c", "local", str(MOTOR / "playbooks" / playbook)]
-    for clave, valor in extra.items():
-        orden += ["-e", f"{clave}={valor}"]
+    # El sitio viaja como variable y los libros lo leen por ahí: así el mismo motor
+    # apunta a otro hipervisor sin que nadie edite el repositorio.
+    extra = {"netlabs_sitio_dir": str(SITIO), **extra}
+    # Las variables van en un fichero JSON y no en `-e clave=valor`: así una ruta con
+    # espacios («~/Mi unidad/sitios/pve») no se parte, y un valor que parece booleano
+    # o un número no se convierte por el camino —sale del JSON tal como entró—.
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
+                                     encoding="utf-8") as fichero:
+        json.dump({c: str(v) if isinstance(v, pathlib.Path) else v
+                   for c, v in extra.items()}, fichero, default=str)
+        ruta_extra = fichero.name
+    orden += ["-e", f"@{ruta_extra}"]
     os.environ["ANSIBLE_FILTER_PLUGINS"] = str(MOTOR / "filter_plugins")
     os.environ["ANSIBLE_HOST_KEY_CHECKING"] = "False"
     os.environ.setdefault("ANSIBLE_LOCALHOST_WARNING", "False")
@@ -77,10 +104,13 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
         proceso = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, bufsize=1)
         assert proceso.stdout is not None
-        for linea in proceso.stdout:
-            print(linea, end="")
-            salida.write(linea)
-        return proceso.wait()
+        try:
+            for linea in proceso.stdout:
+                print(linea, end="")
+                salida.write(linea)
+            return proceso.wait()
+        finally:
+            pathlib.Path(ruta_extra).unlink(missing_ok=True)
 
 
 def plan_json(lab: str, log: pathlib.Path) -> dict | None:
@@ -101,9 +131,10 @@ class Reenvios:
     quien enruta hacia el router. No se salta por dentro de ningún router.
     """
 
-    def __init__(self, clave: pathlib.Path, puerto_ssh: int):
+    def __init__(self, clave: pathlib.Path, puerto_ssh: int, host: str = "127.0.0.1"):
         self.clave = clave
         self.puerto_ssh = puerto_ssh
+        self.host = host
         self.procesos: list[subprocess.Popen] = []
         self.puertos: list[int] = []
 
@@ -120,8 +151,16 @@ class Reenvios:
         for destino in destinos:
             local = identity.tunnel_port(int(destino["vmid"]))
             if _escucha(local):
-                # Ya hay un reenvío escuchando: se usa el que hay.
+                dueno = _dueno_del_reenvio(local)
+                if dueno and pathlib.Path(dueno) != SITIO:
+                    # El reenvío de otro sitio no se usa: llevaría la configuración de
+                    # este laboratorio al hipervisor del otro. Se dice y se para.
+                    raise SystemExit(
+                        f"el puerto {local} lo tiene abierto el sitio {dueno} "
+                        f"(~/.netlabs/reenvios/{local}); ciérralo —o espera a que "
+                        f"termine— antes de desplegar contra {SITIO}")
                 self.puertos.append(local)
+                _marca_el_reenvio(local)
                 continue
             if _ocupado(local):
                 # Ocupado por otro y no se pisa. Se dice: un reenvío que falta se
@@ -134,6 +173,8 @@ class Reenvios:
             return
         if self._abrir_de_una_vez(pendientes):
             self.puertos += [local for local, _ in pendientes]
+            for local, _ in pendientes:
+                _marca_el_reenvio(local)
             return
         # Si la sesión única no sale adelante, se vuelve a una por router: es más
         # lenta y puede chocar con el límite del sshd, pero deja diagnosticado cuál
@@ -143,6 +184,7 @@ class Reenvios:
             if proceso is None:
                 continue
             self.puertos.append(local)
+            _marca_el_reenvio(local)
 
     def _abrir_de_una_vez(self, destinos: list[tuple[int, dict]]) -> bool:
         """Una sesión SSH con un `-L` por reenvío. Devuelve si acabaron escuchando todos."""
@@ -156,7 +198,7 @@ class Reenvios:
                  "-o", "ExitOnForwardFailure=yes", "-N"]
         for local, destino in destinos:
             orden += ["-L", f"{local}:{destino['address']}:80"]
-        orden.append("root@127.0.0.1")
+        orden.append(f"root@{self.host}")
         for _intento in range(3):
             proceso = subprocess.Popen(orden, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.PIPE, text=True)
@@ -201,7 +243,10 @@ class Reenvios:
                  "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
                  "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
                  "-o", "ExitOnForwardFailure=yes",
-                 "-N", "-L", f"{local}:{destino['address']}:80", "root@127.0.0.1"],
+                 # El sitio puede aterrizar el túnel en otra dirección (`bind`): el
+                 # respaldo iba a 127.0.0.1 y contra un sitio con bind fallaba igual que
+                 # la sesión única, pero sin decir por qué.
+                 "-N", "-L", f"{local}:{destino['address']}:80", f"root@{self.host}"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             )
             # Apuntado al nacer por la misma razón que en `_abrir_de_una_vez`: entre el
@@ -219,6 +264,8 @@ class Reenvios:
         return None
 
     def cerrar(self) -> None:
+        for puerto in self.puertos:
+            _desmarca_el_reenvio(puerto)
         for proceso in self.procesos:
             proceso.terminate()
         for proceso in self.procesos:
@@ -228,13 +275,72 @@ class Reenvios:
                 proceso.kill()
 
 
-def _escucha(puerto: int) -> bool:
+def _donde_aterriza(env: dict) -> str:
+    """La dirección en la que escucha el túnel del sitio.
+
+    De fábrica el `localhost` del nodo de control; un sitio que publica sus puertos en la
+    LAN (`management.tunnel.bind`) escucha en esa dirección, y el motor tiene que entrar
+    por donde el túnel está, no por donde estaba antes.
+    """
+    return str(env["management"]["tunnel"].get("bind") or "127.0.0.1")
+
+
+def _marca_de_reenvio(puerto: int) -> pathlib.Path:
+    """Dónde se apunta de qué sitio es el reenvío que escucha en un puerto local."""
+    return pathlib.Path.home() / ".netlabs" / "reenvios" / str(puerto)
+
+
+def _dueno_del_reenvio(puerto: int) -> str | None:
+    """El sitio al que pertenece el reenvío que ya escucha ahí, si se sabe.
+
+    El puerto local de un router se deriva de su vmid, y dos sitios pueden dar el mismo
+    número al mismo tiempo. Usar el reenvío del otro es empujar configuración al
+    laboratorio equivocado —y el síntoma es un `HTTP -1` que no habla de esto—.
+    """
+    marca = _marca_de_reenvio(puerto)
+    try:
+        sitio, pid = marca.read_text().split("\n")[:2]
+    except (OSError, ValueError):
+        return None
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return None  # marca de un proceso que ya no está: no la defiende nadie
+    return sitio
+
+
+def _marca_el_reenvio(puerto: int) -> None:
+    """Apunta quién es el dueño del puerto, sin pisar a quien ya lo era.
+
+    Dos pasadas del MISMO sitio pueden coincidir; si la segunda sobrescribe la marca,
+    al salir la primera se lleva por delante el puerto de la otra y queda un reenvío
+    huérfano que nadie cierra.
+    """
+    if _dueno_del_reenvio(puerto):
+        return
+    marca = _marca_de_reenvio(puerto)
+    marca.parent.mkdir(parents=True, exist_ok=True)
+    marca.write_text(f"{SITIO}\n{os.getpid()}\n")
+
+
+def _desmarca_el_reenvio(puerto: int) -> None:
+    """Borra la marca sólo si es NUESTRA: la de otro proceso vivo no se toca."""
+    marca = _marca_de_reenvio(puerto)
+    try:
+        _, pid = marca.read_text().split("\n")[:2]
+    except (OSError, ValueError):
+        return
+    if int(pid) == os.getpid():
+        marca.unlink(missing_ok=True)
+
+
+def _escucha(puerto: int, host: str = "127.0.0.1") -> bool:
     with socket.socket() as s:
         s.settimeout(0.4)
-        return s.connect_ex(("127.0.0.1", puerto)) == 0
+        return s.connect_ex((host, puerto)) == 0
 
 
-def _ocupado(puerto: int) -> bool:
+def _ocupado(puerto: int, host: str = "127.0.0.1") -> bool:
     """¿Hay algo escuchando en ese puerto que no sea un reenvío nuestro?
 
     Un `TIME-WAIT` no cuenta: no hay nadie escuchando, sólo queda el recuerdo de la
@@ -247,17 +353,17 @@ def _ocupado(puerto: int) -> bool:
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("127.0.0.1", puerto))
+            s.bind((host, puerto))
             return False
         except OSError:
             return True
 
 
-def _esperar_puerto(puerto: int, segundos: float = 12.0) -> bool:
+def _esperar_puerto(puerto: int, segundos: float = 12.0, host: str = "127.0.0.1") -> bool:
     """¿Llegó a escuchar el reenvío? Se espera con tope, no se da por hecho."""
     final = time.time() + segundos
     while time.time() < final:
-        if _escucha(puerto):
+        if _escucha(puerto, host):
             return True
         time.sleep(0.4)
     return False
@@ -272,7 +378,13 @@ def verbo_limpia(simular: bool) -> int:
 
 
 def verbo_docs(comprobar: bool) -> int:
-    env = entorno()
+    # La documentación de un laboratorio se genera SIEMPRE con el entorno del
+    # repositorio —el que se versiona—, no con el del sitio al que se apunte: la página
+    # y el plano describen el laboratorio, y un `--sitio` no puede cambiar lo que se
+    # commitea.
+    import yaml
+
+    env = yaml.safe_load((RAIZ / "netlabs.yml").read_text())
     codigo = 0
     for ruta in sorted((RAIZ / "labs").glob("*/*.yml")):
         codigo |= docs_mod.escribir(ruta.parent.name, env, comprobar)
@@ -295,7 +407,8 @@ def verbo_apply(lab: str) -> int:
         print("el plan no salió: no se aplica nada.")
         return 1
     clave = pathlib.Path(env["management"]["tunnel"]["key"]).expanduser()
-    reenvios = Reenvios(clave, env["management"]["tunnel"]["local_ssh_port"])
+    reenvios = Reenvios(clave, env["management"]["tunnel"]["local_ssh_port"],
+                        _donde_aterriza(env))
     try:
         reenvios.abrir(plan.get("tunnel_forwards") or [])
         # Sin camino no se aplica: cada router se configura por su reenvío, y seguir
@@ -403,11 +516,12 @@ def verbo_apply_site() -> int:
     clave = _clave_del_sitio(env, log)
     publica = clave.with_suffix(".pub").read_text().strip()
     puerto = env["management"]["tunnel"]["local_ssh_port"]
+    aterriza = _donde_aterriza(env)
     # Se mira el camino ANTES de site.yml: ese mismo playbook, cuando ya está abierto,
     # deja al día el túnel del invitado por el propio camino —y puede reiniciar su
     # servicio, con lo que el puerto parpadea—. Decidir aquí si hay que abrirlo por la
     # consola evita confundir ese parpadeo con «no hay camino».
-    camino_abierto = _escucha(puerto)
+    camino_abierto = _escucha(puerto, aterriza)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
     codigo = ansible("site.yml", {"netlabs_plan_out": destino,
@@ -422,31 +536,42 @@ def verbo_apply_site() -> int:
     # invitado estaba arrancando y su túnel apareció durante la ejecución—, no se vuelve a
     # la consola: el guion ya quedó al día por el camino, sin cortar el que funcionaba.
     if camino_abierto:
-        print(f"el camino ya estaba abierto en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+        print(f"el camino ya estaba abierto en {aterriza}:{puerto}; el guion se deja al día por él…")
     elif sitio.get("camino_usado", False):
-        print(f"el camino apareció durante la pasada en 127.0.0.1:{puerto}; el guion se deja al día por él…")
+        print(f"el camino apareció durante la pasada en {aterriza}:{puerto}; el guion se deja al día por él…")
     else:
         # La consola es la única puerta que existe antes de que haya red: se usa una sola
         # vez, para abrir el camino. A partir de ahí, site.yml ya lo deja al día por él.
         print("abriendo el camino por la consola del invitado de gestión (una sola vez)…")
-        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"), str(destino)])
+        codigo = subprocess.call([sys.executable, str(MOTOR / "tools" / "site_console.py"),
+                                  str(destino), str(SITIO)])
         if codigo != 0:
             print("la consola no dejó el túnel en pie: mira el informe.")
             return codigo
     final = time.time() + 30
-    while time.time() < final and not _escucha(puerto):
+    while time.time() < final and not _escucha(puerto, aterriza):
         time.sleep(1)
-    if not _escucha(puerto):
-        print(f"el túnel no escucha en 127.0.0.1:{puerto}: el invitado no alcanza "
+    if not _escucha(puerto, aterriza):
+        print(f"el túnel no escucha en {aterriza}:{puerto}: el invitado no alcanza "
               f"{env['management']['tunnel'].get('key') and 'la salida'} (¿tiene salida a internet su red?).")
         return 1
     print(f"sitio listo: {sitio['name']} ({sitio['vmid']}) en {sitio['mgmt_address']}, "
-          f"camino en 127.0.0.1:{puerto}")
+          f"camino en {aterriza}:{puerto}")
     print(f"\ninforme: {log.relative_to(RAIZ)}")
     return 0
 
 
+def verbo_prepara(arregla: bool, acceso: bool = False) -> int:
+    import yaml
+
+    env = yaml.safe_load((SITIO / "netlabs.yml").read_text())
+    secrets = yaml.safe_load((SITIO / "secrets.yml").read_text())
+    return prepara.ejecutar(env, secrets, arregla=arregla, acceso=acceso)
+
+
 USO = """uso:
+  ./netlabs [--sitio <carpeta>] <verbo> …
+  ./netlabs prepara [--arregla|--acceso]  ¿puede este nodo hospedar laboratorios?
   ./netlabs check
   ./netlabs docs [--check]
   ./netlabs plan <laboratorio>
@@ -454,6 +579,10 @@ USO = """uso:
   ./netlabs apply --site
   ./netlabs destroy <laboratorio>
   ./netlabs limpia [--simular]
+
+  --sitio <carpeta>  despliega contra otro hipervisor: una carpeta con SU netlabs.yml
+                     y SU secrets.yml (los laboratorios son los del repositorio).
+                     También se puede fijar con la variable NETLABS_SITIO.
 """
 
 
@@ -464,14 +593,17 @@ BANDERAS = {
     "check": frozenset(),
     "docs": frozenset({"--check"}),
     "limpia": frozenset({"--simular"}),
+    "prepara": frozenset({"--arregla", "--acceso"}),
 }
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
+    global SITIO
+    argv, SITIO = sitio_mod.saca_sitio(argv[1:], RAIZ)
+    if len(argv) < 1:
         print(USO)
         return 2
-    verbo, resto = argv[1], argv[2:]
+    verbo, resto = argv[0], argv[1:]
     if verbo in BANDERAS:
         desconocidos = [argumento for argumento in resto if argumento not in BANDERAS[verbo]]
         if desconocidos:
@@ -480,6 +612,8 @@ def main(argv: list[str]) -> int:
             return 2
     if verbo == "check":
         return verbo_check()
+    if verbo == "prepara":
+        return verbo_prepara("--arregla" in resto, "--acceso" in resto)
     if verbo == "limpia":
         return verbo_limpia("--simular" in resto)
     if verbo == "docs":

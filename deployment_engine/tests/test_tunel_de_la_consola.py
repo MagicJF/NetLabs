@@ -53,6 +53,23 @@ def _nodo(env=None):
          "content": site_console.contenido_de_tunel(env or _entorno(), SECRETOS)}]}}
 
 
+class ElTunelEscuchaDondeDiceElSitio(unittest.TestCase):
+    """De fábrica sólo en `localhost`; si el sitio declara `bind`, ahí."""
+
+    def test_sin_bind_el_reenvio_es_loopback(self):
+        guion = site_console.contenido_de_tunel(_entorno(), SECRETOS)
+        self.assertIn("-R 2231:localhost:22", guion)
+        self.assertIn("-R 8453:localhost:8080", guion)
+        self.assertIn("-R 4741:localhost:4701", guion)
+
+    def test_con_bind_el_reenvio_escucha_en_esa_direccion(self):
+        env = _entorno()
+        env["management"]["tunnel"]["bind"] = "192.0.2.10"
+        guion = site_console.contenido_de_tunel(env, SECRETOS)
+        self.assertIn("-R 192.0.2.10:8453:localhost:8080", guion)
+        self.assertNotIn("-R 8453:localhost:8080", guion)
+
+
 class LaConsolaSePublicaEnSuPuertoReal(unittest.TestCase):
     """`site_console.script`: el destino del reenvío de la consola."""
 

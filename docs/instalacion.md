@@ -1,0 +1,163 @@
+# Poner netlabs en un Proxmox recién instalado
+
+El motor no supone nada del hipervisor: pregunta. Pero hay cuatro cosas que un Proxmox de
+fábrica no tiene y que no se pueden pedir por su API sin que alguien las siembre: un
+almacén con **import**, un puente de gestión **con dirección**, un **token** y las dos
+**imágenes** (la plantilla LXC y el disco del CHR). Esta página las deja puestas, en orden,
+y `./netlabs prepara` comprueba todas al final.
+
+> Lo que el motor **no** hace: entrar por SSH al nodo. Sigue hablando sólo por la API
+> (AGENTS.md §3.1). Lo que la API no sabe hacer —dar dirección y NAT a un puente, o
+> descomprimir el `.zip` del CHR— lo hace una persona con `root`, una vez, con el guion
+> `deployment_engine/instalacion/prepara-nodo.sh`. El motor no lo llama nunca.
+
+## 1. El token del motor
+
+El propio API lo crea, con la cuenta que instaló el nodo (normalmente `root@pam`): se le dan las
+credenciales en `secrets.yml` una sola vez y `prepara` hace el resto —usuario, token y ACL— sin
+entrar por SSH ni usar `pveum`.
+
+```
+# secrets.yml, sólo mientras se crea el acceso
+pve_super_usuario: root@pam
+pve_super_clave: <la de root>
+
+./netlabs --sitio ~/sitios/<nombre> prepara --acceso
+```
+
+Imprime el secreto del token (el API no lo vuelve a enseñar: si se pierde, se rota con otra pasada)
+y se guarda en `secrets.yml`:
+
+```
+pve_token_id: netlabs@pve!motor
+pve_token_secreto: <lo que imprimió>
+```
+
+Hecho eso, **bórranse `pve_super_usuario` y `pve_super_clave`**: el motor no los necesita para nada
+más, y una credencial de superusuario guardada sin uso es una llave de más.
+
+La alternativa a mano, si se prefiere no dejar pasar la contraseña, es la de siempre:
+
+```
+pveum user add netlabs@pve --comment "motor netlabs"
+pveum acl modify / --users netlabs@pve --roles Administrator
+pveum user token add netlabs@pve motor --privsep 0
+```
+
+`Administrator` en `/` es lo que el motor necesita: crear y borrar invitados, puentes, pools y
+leer el clúster. **`PVEAdmin` no basta**: crea invitados y pools, pero no incluye `Sys.Modify`, que
+es el privilegio con el que se crea un puente —y el motor crea uno por cable del laboratorio—.
+El síntoma es un `403 Permission check failed (/nodes/<nodo>, Sys.Modify)` en el primer puente, no
+al empezar. No hace falta `root@pam`.
+
+## 2. La red de gestión y las imágenes, en el nodo
+
+```
+scp deployment_engine/instalacion/prepara-nodo.sh root@<nodo>:/root/
+ssh root@<nodo> bash /root/prepara-nodo.sh
+```
+
+El guion es idempotente y sólo toca su propio bloque (marcado) en
+`/etc/network/interfaces`:
+
+- crea `vmbr30` con la **puerta** del espacio de gestión (`10.30.0.1/16` por defecto) y la
+  marca `netlabs site=management` que `apply --site` exige para reconocer el puente como
+  suyo;
+- enciende `ip_forward` y el `MASQUERADE` de ese espacio hacia la pata pública (`vmbr0`
+  por defecto), que es lo que deja a los invitados salir a instalar sus paquetes;
+- deja `debian-13-standard_13.6-1_amd64.tar.zst` en `/var/lib/vz/template/cache`;
+- baja el CHR de MikroTik, lo descomprime y lo deja en `/var/lib/vz/import/chr-7.25.1.raw`
+  (el API importa `local:import/…`, y no sabe descomprimir).
+
+Opciones: `--puente`, `--cidr`, `--salida`, `--chr`, `--plantilla`, `--sin-nat` (para un
+nodo que ya rutea ese espacio por otra vía). Nunca hace `ifreload -a`: recargar todas las
+interfaces de un nodo en producción puede tumbar la que te está dejando entrar.
+
+## 3. El sitio: una carpeta con dos ficheros
+
+El repositorio no guarda el sitio de nadie: guarda el motor. El sitio es una carpeta con
+**su** `netlabs.yml` y **su** `secrets.yml`:
+
+```
+mkdir -p ~/sitios/<nombre>
+cp netlabs.yml secrets.yml ~/sitios/<nombre>/
+$EDITOR ~/sitios/<nombre>/netlabs.yml      # nodo, almacenes, puertos del túnel
+$EDITOR ~/sitios/<nombre>/secrets.yml      # pve_*, credenciales, tunnel_salida_*
+chmod 600 ~/sitios/<nombre>/secrets.yml
+```
+
+Lo que cambia de un nodo a otro, y por eso vive ahí y no en el repositorio:
+
+| Clave | Qué decir |
+| --- | --- |
+| `proxmox.node` | el nombre del nodo en el clúster (`hostname` del nodo, no su IP) |
+| `proxmox.storage` / `storage_guests` | los almacenes reales (`local`, `local-zfs`, …) |
+| `proxmox.template_lxc` / `template_router` | las dos imágenes, con el nombre que tengan |
+| `management.bridge` / `address_space` / `gateway` | la red de gestión de ese sitio |
+| `management.tunnel.*` | los tres puertos publicados y la clave del túnel |
+| `secrets.pve_nodo` / `pve_token_*` | a quién y con qué se le habla |
+| `secrets.pve_tunnel_salida_*` | dónde aterriza el túnel inverso del invitado de gestión |
+
+**Dos sitios en la misma máquina de casa no pueden usar los mismos puertos de túnel**
+(2210/8443/4701 por defecto) ni la misma clave: el túnel los abre en el mismo `localhost`.
+El segundo sitio usa otros —2211/8444/4702— y su propia clave.
+
+## 4. Comprobarlo antes de desplegar
+
+```
+./netlabs --sitio ~/sitios/<nombre> prepara            # ¿puede este nodo?
+./netlabs --sitio ~/sitios/<nombre> prepara --arregla  # lo que el API sí sabe arreglar
+```
+
+`prepara` recorre: API y token, nodo declarado, almacenes y su contenido, las dos imágenes,
+el puente con su marca y su puerta, la pata pública, la clave del túnel y su salida, y la
+credencial del servicio de gestión. Sale en rojo si algo impide desplegar y dice qué
+ejecutar. `--arregla` habilita el contenido que falte en un almacén (`import`, `vztmpl`) y
+descarga la plantilla LXC por el API oficial. El `.raw` del CHR sólo lo pone el guion del
+nodo.
+
+`--sitio` también se puede fijar una vez por sesión con `NETLABS_SITIO=<carpeta>`.
+
+## 5. El servicio de gestión y un laboratorio
+
+```
+./netlabs --sitio ~/sitios/<nombre> apply --site
+./netlabs --sitio ~/sitios/<nombre> plan  b_router_dos_puestos
+./netlabs --sitio ~/sitios/<nombre> apply b_router_dos_puestos
+```
+
+`apply --site` crea (si falta) el puente, el pool y el invitado de gestión, instala NetXMS
+dentro con su consola, y abre el túnel inverso hacia `pve_tunnel_salida_*` con tres puertos
+en esa máquina: SSH (2210), consola web (8443) y NXCP (4701) —o los que declare el sitio—.
+
+La **publicación por nombre** de la consola no la hace el motor: es del sitio. Una vez el
+túnel escucha, un proxy delante de esos puertos publica la consola:
+
+```
+netxms2.matadepera.eu {
+    reverse_proxy 192.168.1.155:8444
+}
+```
+
+Y un registro DNS `A` de ese nombre a la dirección del proxy. Si el proxy no vive en la misma
+máquina donde aterriza el túnel, el sitio declara `management.tunnel.bind: <su dirección>` para que
+los puertos escuchen en la LAN y no sólo en `localhost`; eso exige `GatewayPorts clientspecified`
+en el `sshd` que recibe el túnel:
+
+```
+# /etc/ssh/sshd_config.d/10-netlabs-gatewayports.conf
+GatewayPorts clientspecified
+``` En el sitio del VPS la consola
+la sirve un Caddy de dentro del hipervisor apuntando al invitado (`10.30.0.103:8080`); en el
+de casa, el túnel aterriza en la misma máquina que hace de proxy. Las dos son la misma
+decisión: **el motor publica el puerto, el sitio pone el nombre**.
+
+## 6. Retirar
+
+```
+./netlabs --sitio ~/sitios/<nombre> destroy <laboratorio>
+```
+
+No toca el puente de gestión, el pool del sitio ni el invitado de gestión: sobreviven a
+todos los laboratorios. Para deshacer el nodo entero, el bloque `# BEGIN netlabs … # END
+netlabs` de `/etc/network/interfaces` y los invitados que llevan la marca del sitio.

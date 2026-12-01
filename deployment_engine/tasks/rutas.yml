@@ -15,7 +15,7 @@
   include_tasks: interior_ssh.yml
   vars:
     interior_descripcion: "rutas · leer las rutas del invitado de gestión"
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     # El túnel aterriza en el invitado de gestión: se entra directo, sin `-W`.
     interior_salto: false
     comando: ["ip", "-4", "-j", "route", "show"]
@@ -35,7 +35,7 @@
   include_tasks: interior_ssh.yml
   vars:
     interior_descripcion: "rutas · {{ ruta_op.effect }}"
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     interior_salto: false
     interior_escribe: true
     comando: "{{ ruta_op.cmd }}"

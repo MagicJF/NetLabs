@@ -14,12 +14,17 @@
   gather_facts: false
   vars:
     raiz: "{{ playbook_dir | dirname | dirname }}"
-    env: "{{ lookup('file', raiz ~ '/netlabs.yml') | from_yaml }}"
-    secrets: "{{ lookup('file', raiz ~ '/secrets.yml') | from_yaml }}"
+    # El sitio contra el que se despliega: el repositorio por defecto, o la
+    # carpeta que `./netlabs --sitio` señaló. Los laboratorios son siempre
+    # los del repositorio.
+    sitio_dir: "{{ netlabs_sitio_dir | default(raiz) }}"
+    env: "{{ lookup('file', sitio_dir ~ '/netlabs.yml') | from_yaml }}"
+    secrets: "{{ lookup('file', sitio_dir ~ '/secrets.yml') | from_yaml }}"
     lab: "{{ lookup('file', raiz ~ '/labs/' ~ netlabs_lab ~ '/' ~ netlabs_lab ~ '.yml') | from_yaml }}"
     clave: "{{ env.management.tunnel.key | expanduser }}"
     publica: "{{ lookup('file', (env.management.tunnel.key | expanduser) ~ '.pub') }}"
     puerto: "{{ env.management.tunnel.local_ssh_port }}"
+    aterriza_el_tunel: "{{ env.management.tunnel.bind | default('127.0.0.1', true) }}"
     crear: "{{ plan.steps | selectattr('op', 'equalto', 'guest_create') | map(attribute='guest.vmid') | list }}"
   tasks:
     - include_tasks: ../tasks/puerta_de_secrets.yml
@@ -54,7 +59,7 @@
       ansible.builtin.command:
         argv: [ssh, -i, "{{ clave }}", -p, "{{ puerto }}", -o, BatchMode=yes,
                -o, StrictHostKeyChecking=no, -o, "UserKnownHostsFile=/dev/null",
-               -o, ConnectTimeout=8, root@127.0.0.1, "true"]
+               -o, ConnectTimeout=8, "{{ 'root@' ~ aterriza_el_tunel }}", "true"]
       register: camino
       changed_when: false
       failed_when: false
@@ -62,7 +67,7 @@
     - name: apply · no hay camino hacia la red de gestión
       ansible.builtin.fail:
         msg: >-
-          No hay camino hacia la red de gestión por 127.0.0.1:{{ puerto }}
+          No hay camino hacia la red de gestión por {{ aterriza_el_tunel }}:{{ puerto }}
           ({{ camino.stderr | trim }}). El servicio de gestión no está en pie:
           ejecuta `./netlabs apply --site` y vuelve.
       when: camino.rc != 0

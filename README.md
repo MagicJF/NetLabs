@@ -24,6 +24,21 @@ con `./netlabs destroy b_router_dos_puestos`.
 
 Ninguna otra. El motor no entra nunca por SSH al hipervisor ni usa su consola.
 
+## En otro hipervisor
+
+El repositorio no guarda el sitio de nadie: un sitio es una carpeta con su `netlabs.yml` y su
+`secrets.yml`, y se señala con `--sitio` (o `NETLABS_SITIO`). Los laboratorios siguen siendo los del
+repositorio.
+
+```
+./netlabs --sitio ~/sitios/<nombre> prepara            # ¿puede este nodo?
+./netlabs --sitio ~/sitios/<nombre> apply --site       # el servicio de gestión
+./netlabs --sitio ~/sitios/<nombre> apply <lab>        # un laboratorio
+```
+
+Tomar un Proxmox recién instalado y dejarlo desplegando, paso a paso, en
+[`docs/instalacion.md`](docs/instalacion.md).
+
 ## Verbos
 
 ```
@@ -31,6 +46,7 @@ Ninguna otra. El motor no entra nunca por SSH al hipervisor ni usa su consola.
 ./netlabs apply   <lab>     # lo hace y termina demostrando servicio
 ./netlabs destroy <lab>     # lo retira; nunca toca lo ajeno
 ./netlabs apply   --site    # converge el plano de gestión
+./netlabs prepara [--arregla] # ¿puede este nodo hospedar laboratorios?
 ./netlabs docs  [--check]   # regenera la tabla de cada laboratorio
 ./netlabs check             # comprobaciones del repositorio
 ```
@@ -50,6 +66,7 @@ deployment_engine/         # el motor: no conoce ningún laboratorio concreto
   filter_plugins/          #   el puente entre la capa pura y Ansible
   tools/                   #   identidad, convergencia, comprobaciones, documentación
   tests/                   #   pruebas de la capa pura, sin hipervisor
+  instalacion/             #   lo que una persona hace UNA vez en el nodo (red de gestión, imágenes)
 labs/<lab>/<lab>.yml       # el estado deseado de ESE laboratorio
 labs/<lab>/<lab>.md        # su página: el plano (SVG en texto) + las tablas + lo aprendido
 labs/<lab>/<lab>-topologia.svg  # su plano suelto: el mismo dibujo, para abrirlo y compartirlo

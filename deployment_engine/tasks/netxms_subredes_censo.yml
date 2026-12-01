@@ -13,7 +13,7 @@
   vars:
     interior_descripcion: "netxms · leer el censo de subredes"
     interior_salto: false
-    objetivo: 127.0.0.1
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
     interior_escribe: false
     interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_subredes_cuerpo }}"
     interior_imprime: false
