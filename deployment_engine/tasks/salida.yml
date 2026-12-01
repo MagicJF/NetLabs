@@ -4,10 +4,18 @@
 #              (`instalacion/prepara-nodo.sh`) y que la API no sabe leer ni escribir.
 # INVARIANTES: se pregunta por RouterOS (la segunda vía), nunca por la shell del nodo. Un
 #              silencio no es un verde: cero respuestas para el play con el motivo escrito,
-#              y el motivo nombra la pieza que falta y dónde se pone.
+#              y el motivo nombra las piezas donde puede faltar y dónde se pone cada una.
 #              La clave de RouterOS no se escribe aquí: se resuelve del nombre que declara
 #              el laboratorio (`password_from`) contra secrets.yml, y con `no_log`.
-# VER:         docs/decisiones/0018, 0024; deployment_engine/instalacion/prepara-nodo.sh
+# LÍMITES:     demuestra que un paquete originado en el router sale por su pata y vuelve
+#              hacia el destino que el sitio declara (`salida.prueba`), que es justo lo que
+#              prueba la traducción del nodo. NO prueba que la sede resuelva nombres —no se
+#              pregunta al resolutor, porque de él sólo se promete que atienda consultas DNS
+#              y podría descartar ICMP (ADR 0024)—, ni el aislamiento de la salida —que no se
+#              vuelve a casa lo pone el filtro del guion del nodo (ADR 0018)—, ni que el resto
+#              de equipos del laboratorio salgan: se sondea desde el router, que es donde está
+#              la traducción que se quiere demostrar.
+# VER:         docs/decisiones/0018, 0024, 0040; deployment_engine/instalacion/prepara-nodo.sh
 
 - name: "salida · el router de {{ salida.red }}"
   ansible.builtin.set_fact:
@@ -27,9 +35,10 @@
              | netlabs_saneado(secrets) }}
 
 # `/tool/ping` de RouterOS: responde al instante con lo que contó, no con una promesa. Se
-# sondea un resolutor del sitio (el entorno los declara alcanzables desde la pata de
-# salida, ADR 0024): preguntar por la calle y no por el vecino es lo que distingue «la
-# sede enruta» de «la sede sale».
+# sondea el destino que el sitio declara en `salida.prueba`, no un resolutor: de un resolutor
+# sólo se promete que atiende consultas DNS por esa pata (ADR 0024), y uno que las atienda y
+# descarte ICMP pararía un laboratorio que sale bien. Preguntar por la calle y no por el
+# vecino es lo que distingue «la sede enruta» de «la sede sale».
 - name: "salida · {{ salida.prueba }} desde {{ salida.role }}"
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ salida.vmid | netlabs_tunnel_port }}/rest/tool/ping"
@@ -60,10 +69,12 @@
     fail_msg: >-
       {{ salida.role }} no sale por {{ salida.red }} ({{ salida.space }}): de tres paquetes
       hacia {{ salida.prueba }} no volvió ninguno ({{ salida_ping.status | default('sin respuesta') }}).
-      La pata, su dirección, su ruta por defecto y su traducción en el router están puestas
-      —lo acaba de converger el motor—, así que lo que falta es la del NODO: la traducción
-      de {{ salida.space }} por su enlace público (MASQUERADE). Sin ella el tráfico se queda
-      en el hipervisor y el laboratorio se despliega sin salir a la calle. Se pone una vez
-      en el nodo con `deployment_engine/instalacion/prepara-nodo.sh` (root, en el nodo), que
-      ya cubre los dos espacios del sitio; después se relanza el apply.
+      La pata, su dirección y su ruta por defecto las acaba de converger el motor, así que
+      el silencio viene de una de dos: la traducción del nodo para {{ salida.space }} —su
+      `MASQUERADE` o el filtro que la separa de la casa; los dos los pone
+      `deployment_engine/instalacion/prepara-nodo.sh`, en el nodo, y por eso la salida no se
+      despliega «sólo para la gestión»—, o que {{ salida.prueba }}, el destino declarado en
+      `salida.prueba`, no conteste a ICMP desde fuera: compruébalo con un ping desde otra
+      máquina y, si tampoco contesta, cambia ese destino en `netlabs.yml` antes de tocar el
+      nodo. Después se relanza el apply.
       {{ salida_ping.msg | default('') }}

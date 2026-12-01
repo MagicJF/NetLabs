@@ -802,6 +802,26 @@ def validate(lab: dict, env: dict) -> None:
                     f"la red {net['name']!r} declara exit, y el entorno no tiene salida: "
                     "no hay 'salida' en netlabs.yml de la que sacar su espacio"
                 )
+            # La salida se prueba con un paquete que salga y vuelva, y para que su silencio
+            # signifique algo el destino tiene que contestar a ICMP. Eso no se puede deducir
+            # de ninguna otra clave —un resolutor sirve consultas y puede descartar ping—, así
+            # que lo declara el sitio, que es quien lo sabe, y aquí se exige antes de
+            # desplegar: sin destino no hay prueba, y una salida sin prueba es una promesa.
+            prueba = (env.get("salida") or {}).get("prueba")
+            if not prueba:
+                raise LabError(
+                    f"la red {net['name']!r} declara exit, y el entorno no declara "
+                    "'salida.prueba': el sondeo de salida pregunta desde el router a una "
+                    "dirección que el sitio garantice que contesta a ICMP por esa pata; sin "
+                    "ella no hay con qué demostrar que la sede sale"
+                )
+            try:
+                ipaddress.ip_address(str(prueba))
+            except ValueError as exc:
+                raise LabError(
+                    f"el entorno declara 'salida.prueba: {prueba}' y eso no es una "
+                    f"dirección: {exc}"
+                ) from exc
             salida = ipaddress.ip_network(salon, strict=False)
             if not cidr.subnet_of(salida):
                 raise LabError(
@@ -1711,18 +1731,21 @@ def _salidas(lab: dict, nodes: list[dict], env: dict) -> list[dict]:
     escribir (`instalacion/prepara-nodo.sh`). Sin ella el laboratorio se despliega
     entero, los puestos no resuelven un nombre y el síntoma no se parece a su causa.
 
-    Se sondea lo único que demuestra la cadena completa: un resolutor del sitio —el
-    entorno declara los suyos como alcanzables desde la pata de salida (ADR 0024)—,
-    preguntado desde el router. Un router sin salida declarada, o un sitio sin
-    resolutores, no producen sondeo: no hay nada que prometer.
+    Se sondea un paquete que sale y vuelve, hacia el destino que el sitio declara para
+    esto (`salida.prueba`). No hacia el resolutor de `dns.servers`: de un resolutor el
+    sitio sólo promete que contesta consultas DNS por esa pata (ADR 0024), y uno que sirva
+    consultas y descarte ICMP pararía un laboratorio que sale bien. Que el destino conteste
+    a un ping es, justo, lo que lo hace servir de prueba —y por eso lo declara el sitio,
+    que es quien lo sabe, en vez de deducirlo el motor de otra clave. Un router sin salida
+    declarada no produce sondeo: no hay nada que prometer.
 
     Devuelve `[{role, vmid, red, space, puerto, prueba}]`, uno por router y salida.
     """
     salidas_red = {n["name"]: n for n in lab.get("networks") or [] if n.get("exit")}
     if not salidas_red:
         return []
-    resolutores = (env.get("dns") or {}).get("servers") or []
-    if not resolutores:
+    prueba = (env.get("salida") or {}).get("prueba")
+    if not prueba:
         return []
     vistas: set[tuple] = set()
     salidas = []
@@ -1738,7 +1761,7 @@ def _salidas(lab: dict, nodes: list[dict], env: dict) -> list[dict]:
                 "red": red,
                 "space": str(ipaddress.ip_network(salidas_red[red]["address"], strict=False)),
                 "puerto": iface["name"],
-                "prueba": str(resolutores[0]),
+                "prueba": str(prueba),
             })
     return salidas
 

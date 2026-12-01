@@ -494,25 +494,52 @@ class LaSalidaDeUnaSede(unittest.TestCase):
         salidas = plan["salidas"]
         self.assertEqual({s["red"] for s in salidas}, {"ny_salida", "tk_salida"})
         for salida in salidas:
-            # Se sondea un resolutor del sitio: el entorno los declara alcanzables desde la
-            # pata de salida, y preguntar por la calle es lo que distingue salir de enrutar.
-            self.assertEqual(salida["prueba"], env["dns"]["servers"][0])
+            # Se sondea el destino que el sitio declara para esto, y no su resolutor: de un
+            # resolutor sólo se promete que atiende consultas DNS por esa pata (ADR 0024), y
+            # uno que las atienda y descarte ICMP pararía un laboratorio que sale bien.
+            self.assertEqual(salida["prueba"], str(env["salida"]["prueba"]))
             self.assertTrue(salida["space"].startswith("172.30."))
             self.assertEqual(salida["role"], f"rte{1 if salida['red'].startswith('ny') else 2}")
         # Y el plan lo dice en voz alta, con su puerta de salida.
         self.assertTrue(any("la sede llega al mundo" in e for e in plan["effects"]))
+
+    def test_el_destino_del_sondeo_lo_declara_el_sitio_y_no_sale_de_los_resolutores(self):
+        """Un destino que no es ningún resolutor del sitio se usa tal cual.
+
+        Demuestra de dónde sale la prueba: si el motor lo dedujera de `dns.servers`, un
+        resolutor que descarta ICMP pararía un laboratorio que sale bien (ADR 0024 sólo
+        promete que atiende consultas DNS por esa pata).
+        """
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "192.0.2.7"
+        self.assertNotIn("192.0.2.7", [str(s) for s in env["dns"]["servers"]])
+        plan = identity.plan(mundo(), laboratorio("f_acme_cuatro_departamentos"), env)
+        self.assertEqual({s["prueba"] for s in plan["salidas"]}, {"192.0.2.7"})
 
     def test_sin_salida_no_hay_nada_que_sonde(self):
         plan = identity.plan(mundo(), laboratorio("d_acme_dos_sedes"), entorno())
         self.assertEqual(plan["salidas"], [])
         self.assertFalse(any(e.startswith("salida ") for e in plan["effects"]))
 
-    def test_un_sitio_sin_resolutores_no_promete_una_prueba(self):
-        # Sin resolutor no hay a qué preguntar: la derivación no inventa un sondeo que no
-        # se podría hacer —y el plan, con un entorno sin `dns`, ni siquiera valida (ADR 0024).
+    def test_una_salida_sin_destino_de_sondeo_no_se_declara(self):
+        # Sin destino no hay paquete que demuestre nada, y una salida sin prueba es una
+        # promesa: se para en la declaración en vez de desplegar y callar.
+        env = copy.deepcopy(entorno())
+        del env["salida"]["prueba"]
+        with self.assertRaisesRegex(identity.LabError, "salida.prueba"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
+        # Y sin destino no se anuncia un sondeo que no se podría hacer.
         lab = laboratorio("f_acme_cuatro_departamentos")
         plan = identity.plan(mundo(), lab, entorno())
         self.assertEqual(identity._salidas(lab, plan["nodes"], {}), [])
+
+    def test_un_destino_de_sondeo_que_no_es_una_direccion_se_rechaza(self):
+        # Un nombre no se puede pingear: el sondeo pregunta con `/tool/ping`, que quiere una
+        # dirección, y el error aparece al desplegar si no se dice aquí.
+        env = copy.deepcopy(entorno())
+        env["salida"]["prueba"] = "un-nombre"
+        with self.assertRaisesRegex(identity.LabError, "no es una dirección"):
+            identity.validate(laboratorio("f_acme_cuatro_departamentos"), env)
 
 
 class ElSwitch(unittest.TestCase):
