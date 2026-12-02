@@ -669,8 +669,14 @@ necesita**, no poner el más grande. Con `model`, un cable no es una posición e
 aparato no tiene —o que el equipo no declaró— es un error de validación, con su motivo.
 
 La máquina emulada lleva el aparato **entero**, no sólo lo cableado: las bocas sin cable se cuelgan de
-un puente ciego por equipo (`f_<equipo>libres`) para que RouterOS las muestre caídas, como un switch
-con nada enchufado. Al nacer, RouterOS nombra las tarjetas `ether1..etherN` por orden de creación; el
+un puente ciego por equipo (`f_<equipo>libres`) y el motor las deja **apagadas** en RouterOS
+(`disabled=yes`), que es lo que hace un administrador con los puertos que no usa: el aparato no
+anuncia enlace en una boca que nadie va a usar, y un NMS deja de gritar por lo que nunca fue una
+avería. Cuando el laboratorio declara el cable, el motor la vuelve a encender sola, porque el estado
+sale del cableado. Y puede decir lo contrario para una boca concreta con `puertos: {ether5: up}`
+—la boca de reserva encendida de un armario real—; apagar una boca **cableada** es un error de
+validación, con su motivo, porque un cable a un puerto apagado no lleva tráfico.
+Al nacer, RouterOS nombra las tarjetas `ether1..etherN` por orden de creación; el
 motor mapea cada cable a su tarjeta y **renombra** cada una al nombre real de su boca por el
 `default-name` de fábrica (el mismo truco que la pata de gestión, ADR 0032), así que el nombre del
 plano, el del mapa y el del router son el mismo. El informe dice en voz alta cuántas bocas tiene el

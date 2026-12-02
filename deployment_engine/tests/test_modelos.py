@@ -470,3 +470,62 @@ class ElCatalogoNoCambiaElInvitado(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ElEstadoDeCadaBoca(unittest.TestCase):
+    """El estado administrativo de cada boca: se deriva del cable, y se puede declarar.
+
+    Un aparato real no deja sus bocas libres anunciando enlace: el administrador las apaga.
+    Aquí se apagan solas porque el cable dice cuál lleva algo, y el laboratorio puede decir
+    lo contrario boca a boca cuando quiere una boca de reserva encendida.
+    """
+
+    def test_el_cable_dice_el_estado_de_cada_boca(self):
+        estado = identity.estado_de_bocas(nodo(laboratorio(), "swa1"))
+        self.assertEqual(estado["ether1"], "up")            # lleva cable
+        self.assertEqual(estado["sfp-sfpplus4"], "down")    # boca libre
+
+    def test_el_laboratorio_puede_dejar_encendida_una_boca_libre(self):
+        lab = laboratorio()
+        nodo(lab, "swa1")["puertos"] = {"sfp-sfpplus4": "up"}
+        identity.validate(lab, entorno())
+        self.assertEqual(identity.estado_de_bocas(nodo(lab, "swa1"))["sfp-sfpplus4"], "up")
+
+    def test_apagar_una_boca_cableada_se_dice_en_voz_alta(self):
+        # Un cable a un puerto apagado no lleva tráfico: el laboratorio estaría diciendo
+        # dos cosas opuestas, y el motor no elige por él.
+        lab = laboratorio()
+        nodo(lab, "swa1")["puertos"] = {"ether1": "down"}
+        with self.assertRaisesRegex(identity.LabError, "lleva cable"):
+            identity.validate(lab, entorno())
+
+    def test_una_boca_que_el_aparato_no_tiene_se_dice_en_voz_alta(self):
+        lab = laboratorio()
+        nodo(lab, "swa1")["puertos"] = {"ether99": "up"}
+        with self.assertRaisesRegex(identity.LabError, "no tiene esa boca"):
+            identity.validate(lab, entorno())
+
+    def test_un_estado_que_no_es_up_ni_down_se_dice(self):
+        lab = laboratorio()
+        nodo(lab, "swa1")["puertos"] = {"ether1": "medio"}
+        with self.assertRaisesRegex(identity.LabError, "tiene que ser uno de"):
+            identity.validate(lab, entorno())
+
+    def test_puertos_sin_modelo_se_dice(self):
+        lab = laboratorio()
+        wsp = next(n for n in lab["nodes"] if not n.get("model"))
+        wsp["puertos"] = {"ether1": "up"}
+        with self.assertRaisesRegex(identity.LabError, "y no declara 'model'"):
+            identity.validate(lab, entorno())
+
+    def test_solo_se_escribe_la_boca_que_esta_al_reves(self):
+        swa1 = nodo(laboratorio(), "swa1")
+        actuales = [{"name": "ether1", ".id": "*1", "disabled": "false"},
+                    {"name": "sfp-sfpplus4", ".id": "*5", "disabled": "false"}]
+        ops = converge._bocas_apagadas_ops(swa1, actuales)
+        self.assertEqual([o["body"] for o in ops], [{"disabled": "yes"}])
+        self.assertEqual(ops[0]["path"], "/rest/interface/*5")
+        self.assertIn("apagada", ops[0]["effect"])
+        # Y con el aparato ya como se declara, la segunda pasada no escribe nada.
+        actuales[1]["disabled"] = "true"
+        self.assertEqual(converge._bocas_apagadas_ops(swa1, actuales), [])

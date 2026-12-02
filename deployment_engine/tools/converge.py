@@ -25,7 +25,7 @@ import shlex
 from urllib.parse import urlsplit
 
 from identity import (LabError, ROS_SECRET, SNMP_V3_AUTENTICACION, SNMP_V3_CIFRADO,
-                      TYPES, lab_from_comment)
+                      TYPES, estado_de_bocas, lab_from_comment)
 
 import mapa
 import plano
@@ -479,6 +479,12 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     # para las renombradas, que localizan cada tarjeta por su `default-name`.
     lectura = _lectura_tras_renombrar(node, current)
 
+    # Las bocas que no llevan cable, apagadas —y encendidas las que sí—. Va tras la
+    # renombrada porque se escribe por el nombre real de la boca, y antes de las áreas
+    # porque un switch con `configure: {}` también tiene bocas que apagar. Nunca apaga la
+    # pata de gestión: no es una boca del aparato y `estado_de_bocas` no la nombra.
+    ops += _bocas_apagadas_ops(node, lectura.get("interfaces") or [])
+
     # Un switch no enruta: junta sus patas de laboratorio en un solo puente. Va DESPUÉS
     # de renombrar las bocas —el puente se arma con los nombres reales del aparato, que
     # no existen hasta que la renombrada ha corrido— y antes del corte de las áreas,
@@ -793,6 +799,36 @@ def _snmp_v3_ops(identidad: dict, comunidades: list, mgmt_cidr: str,
                     "body": {"enabled": "yes"},
                     "tras_restricciones": True,
                     "effect": "SNMP encendido, con la identidad v3 ya puesta"})
+    return ops
+
+
+def _bocas_apagadas_ops(node: dict, interfaces: list | None) -> list[dict]:
+    """Las llamadas que dejan cada boca encendida o apagada como el laboratorio dice.
+
+    El estado se deriva del cableado (una boca con cable está encendida, una libre está
+    apagada) y el laboratorio puede decir otra cosa boca a boca con `puertos`. Se compara
+    contra lo que el aparato tiene de verdad y se escribe sólo la diferencia, así que la
+    segunda pasada no escribe nada.
+
+    Apagar una boca libre no es un adorno: es lo que hace un administrador con los puertos
+    que no usa, y evita que un puerto sin cable se anuncie como si esperara algo. La boca
+    que lleva cable nunca se apaga —validarlo es cosa de la identidad—, porque un cable a
+    un puerto apagado no lleva tráfico.
+    """
+    deseadas = estado_de_bocas(node)
+    por_nombre = {i.get("name"): i for i in interfaces or []}
+    ops: list[dict] = []
+    for boca in sorted(deseadas):
+        actual = por_nombre.get(boca)
+        if actual is None:
+            continue                       # la tarjeta aún no tiene el nombre: lo hará la renombrada
+        apagada = str(actual.get("disabled", "false")).lower() in ("true", "yes")
+        if apagada == (deseadas[boca] == "down"):
+            continue
+        ops.append({"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
+                    "body": {"disabled": "yes" if deseadas[boca] == "down" else "no"},
+                    "effect": (f"la boca {boca} queda apagada (sin cable)" if deseadas[boca] == "down"
+                               else f"la boca {boca} se enciende (el laboratorio lo declara)")})
     return ops
 
 

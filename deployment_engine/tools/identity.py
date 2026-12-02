@@ -94,12 +94,17 @@ LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "links"}
 # observa el resto. Su único nodo vive en la red de gestión y no tiene cables.
 KINDS = {"topology", "control"}
 NODE_KEYS = {"role", "type", "stage", "after", "resources", "image", "networks",
-             "address", "reserve", "configure", "model", "bocas"}
+             "address", "reserve", "configure", "model", "bocas", "puertos"}
 # Cómo se emulan las bocas de un aparato declarado con `model`. `completas` (por
 # defecto) pone una tarjeta por boca —el aparato entero, con sus bocas libres caídas—;
 # `cableadas` emula sólo las bocas que llevan cable, para los aparatos que no caben
 # enteros en un invitado (ver `modelos.EMULACION_MAX_BOCAS`).
 BOCAS = {"completas", "cableadas"}
+# El estado administrativo de una boca (`puertos: {ether5: up}`): `up` la deja
+# encendida, `down` la apaga. Sin declararlo, el estado se DERIVA del cableado —una boca
+# con cable está encendida, una libre está apagada—, porque el cable ya dice lo que hay
+# que saber y repetirlo en 26 líneas es una segunda verdad esperando a contradecirse.
+PUERTOS = {"up", "down"}
 # `shape` sólo dice cómo se dibuja la red, nunca cómo se despliega: un puente es un
 # puente. Hoy hay una forma con nombre —`cloud`—, la del proveedor al que cada sede se
 # asoma por su cuenta; el resto de las redes son áreas del plano.
@@ -192,6 +197,42 @@ def bocas_libres(node: dict) -> list[str]:
         return []
     cableadas = {boca for boca, _ in patas_declaradas(node)}
     return [b["name"] for b in bocas_de(node) if b["ident"] not in cableadas]
+
+
+def estado_de_bocas(node: dict) -> dict[str, str]:
+    """El estado administrativo de cada boca del aparato: `up` o `down`.
+
+    Se deriva del cableado, que es lo que el laboratorio sí declara: la boca que lleva
+    cable está encendida y la que no lo lleva está apagada. Apagarla no es cosmética —
+    es lo que hace un administrador con las bocas que no usa—: el aparato deja de
+    anunciar enlace en un puerto que nadie va a usar, y un NMS deja de gritar por lo
+    que nunca fue una avería. Cuando se declare el cable, el motor la vuelve a encender
+    sola, porque el estado sale otra vez del cableado.
+
+    El laboratorio puede decir lo contrario para una boca concreta con `puertos`:
+    `puertos: {ether5: up}` deja encendida una boca libre, que es lo que hace un
+    armario real con sus bocas de reserva. Apagar una boca CABLEADA es un error: un
+    cable a un puerto apagado no lleva tráfico, y el laboratorio diría dos cosas
+    opuestas. Se dice en voz alta en vez de elegir una.
+    """
+    ident_de = {b["name"]: b["ident"] for b in bocas_de(node)}
+    cableadas = {boca for boca, _ in patas_declaradas(node)}
+    estado: dict[str, str] = {nombre: ("up" if ident in cableadas else "down")
+                              for nombre, ident in ident_de.items()}
+    for boca, dicho in (node.get("puertos") or {}).items():
+        if estado.get(boca) is None:
+            raise LabError(
+                f"el equipo {node['role']!r} declara 'puertos: {boca}: {dicho}', y su "
+                f"aparato no tiene esa boca. Sus bocas son {', '.join(sorted(estado))}"
+            )
+        if dicho == "down" and ident_de[boca] in cableadas:
+            raise LabError(
+                f"el equipo {node['role']!r} apaga la boca {boca}, y ésa lleva cable: un "
+                "puerto apagado no pasa tráfico. Quita el cable de 'networks' o deja la "
+                "boca encendida"
+            )
+        estado[boca] = dicho
+    return estado
 
 
 def red_de_pata(node: dict, port) -> str | None:
@@ -1158,6 +1199,12 @@ def _validate_modelo(node: dict) -> None:
     que el plan reviente al derivar la tarjeta que no cabe.
     """
     if "model" not in node:
+        if "puertos" in node:
+            raise LabError(
+                f"el nodo {node.get('role')!r} declara 'puertos' y no declara 'model': el "
+                "estado de las bocas se dice de un aparato del catálogo, y sin aparato no "
+                "hay bocas que nombrar"
+            )
         return
     role = node.get("role")
     kind = node.get("type")
@@ -1193,6 +1240,35 @@ def _validate_modelo(node: dict) -> None:
             "no cabe entero. Declara `bocas: cableadas` para emular sólo las patas cableadas"
             + (f", o elige un aparato del catálogo que sí quepa (por ejemplo {ejemplo})" if ejemplo else "")
         )
+
+    # El estado de las bocas: o se deriva del cableado, o se dice boca a boca. Lo que no
+    # vale es decirlo mal —una boca que el aparato no tiene, un estado que no es up/down,
+    # o apagar la boca que lleva el cable—, y eso se dice aquí, antes de desplegar.
+    if "puertos" in node:
+        puertos = node["puertos"]
+        if not isinstance(puertos, dict) or not puertos:
+            raise LabError(
+                f"'puertos' del nodo {role!r} tiene que ser un mapa boca->estado, y hay {puertos!r}"
+            )
+        nombres = {b["name"] for b in ficha["ports"]}
+        cableadas = {b for b, _ in patas_declaradas(node)}
+        for boca, dicho in puertos.items():
+            if boca not in nombres:
+                raise LabError(
+                    f"el nodo {role!r} declara 'puertos: {boca}', y el {modelo} no tiene esa "
+                    f"boca. Sus bocas son {', '.join(sorted(nombres))}"
+                )
+            if dicho not in PUERTOS:
+                raise LabError(
+                    f"el estado de la boca {boca!r} del nodo {role!r} es {dicho!r} y tiene "
+                    f"que ser uno de {', '.join(sorted(PUERTOS))}"
+                )
+            if dicho == "down" and boca in cableadas:
+                raise LabError(
+                    f"el nodo {role!r} apaga la boca {boca}, y ésa lleva cable: un puerto "
+                    "apagado no pasa tráfico. Quita el cable de 'networks' o deja la boca "
+                    "encendida"
+                )
 
 
 def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None = None) -> None:
