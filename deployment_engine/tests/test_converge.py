@@ -89,6 +89,38 @@ class Interfaces(unittest.TestCase):
         self.assertIsNone(converge.interface_of(router(), "lan3"))
 
 
+class LasBocasEnSuSitio(unittest.TestCase):
+    """Una tarjeta que el invitado enumera tarde deja las bocas corridas: el número miente."""
+
+    def aparato(self, *nombres, gestion=True):
+        tarjetas = [{"index": k, "name": n, "network": "lan"} for k, n in enumerate(nombres)]
+        if gestion:
+            tarjetas.append({"index": len(tarjetas), "name": "mgmt", "network": None,
+                             "management": True})
+        return {"role": "swa2", "name": "swa2", "interfaces": tarjetas}
+
+    def leido(self, *nombres):
+        return [{"type": "ether", "name": n} for n in nombres]
+
+    def test_el_aparato_que_enumera_en_orden_no_dice_nada(self):
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        self.assertEqual(converge.bocas_descolocadas(aparato,
+                         self.leido("ether1", "ether2", "ether3", "mgmt")), [])
+
+    def test_una_boca_que_llega_la_ultima_desplaza_a_las_demas(self):
+        # El caso medido en swa2: `ether20` reaparece al final y la 20 pasa a ser ether19.
+        aparato = self.aparato("ether19", "ether20", "ether21")
+        problemas = converge.bocas_descolocadas(
+            aparato, self.leido("ether19", "ether21", "mgmt", "ether20"))
+        self.assertEqual(problemas[0], "la boca 2 es ether21 y su aparato la llama ether20")
+        self.assertEqual(len(problemas), 2)
+
+    def test_una_boca_de_menos_se_canta_por_su_nombre(self):
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        problemas = converge.bocas_descolocadas(aparato, self.leido("ether1", "ether2"))
+        self.assertEqual(problemas, ["no hay boca 3: su aparato la llama ether3"])
+
+
 class LaPataDeGestionSeRenombra(unittest.TestCase):
     """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0032).
 

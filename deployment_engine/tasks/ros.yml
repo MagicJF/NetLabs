@@ -177,6 +177,80 @@
           {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
              | netlabs_saneado(secrets) }}
 
+# --- las bocas, en su sitio --------------------------------------------------
+# Un aparato con muchas tarjetas no siempre las enumera todas en su primer arranque, y la
+# que llega tarde entra AL FINAL: su nombre sigue siendo el suyo, pero el número con el que
+# la ve el servicio de gestión ya no es el de su sitio, y la boca N de la vista enseña otra.
+# Un reinicio del sistema operativo del invitado NO lo arregla (el proceso de la máquina
+# sigue con las mismas tarjetas); apagar y arrancar sí. Y si después sigue mal, se para con
+# la boca delante: un aparato con las bocas corridas miente en el plano y en la vista, y
+# eso no se da por bueno.
+- name: "RouterOS · las bocas de {{ router.name }} están en su sitio"
+  ansible.builtin.set_fact:
+    ros_bocas_mal: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"
+
+- name: "RouterOS · {{ router.name }} tiene las bocas corridas"
+  when: ros_bocas_mal | length > 0
+  block:
+    - name: "RouterOS · apagar {{ router.name }} para que enumere todas sus tarjetas"
+      include_tasks: pve.yml
+      vars:
+        pve_method: POST
+        pve_path: "/nodes/{{ env.proxmox.node }}/{{ 'lxc' if router.guest == 'lxc' else 'qemu' }}/{{ router.vmid }}/status/stop"
+        pve_do: "apagar {{ router.name }} ({{ router.vmid }}): sus bocas no están en su sitio"
+        pve_status: [200]
+
+    - include_tasks: wait_task.yml
+      vars:
+        upid: "{{ pve_r.json.data }}"
+        pve_do: "apagar {{ router.name }} ({{ router.vmid }})"
+
+    - name: "RouterOS · arrancar {{ router.name }} otra vez"
+      include_tasks: pve.yml
+      vars:
+        pve_method: POST
+        pve_path: "/nodes/{{ env.proxmox.node }}/{{ 'lxc' if router.guest == 'lxc' else 'qemu' }}/{{ router.vmid }}/status/start"
+        pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
+        pve_status: [200]
+
+    - include_tasks: wait_task.yml
+      vars:
+        upid: "{{ pve_r.json.data }}"
+        pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
+        pve_arranque: true
+        tarjetas: "{{ router.interfaces | length }}"
+
+    - name: "RouterOS · releer las bocas de {{ router.name }}"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/interface"
+        method: GET
+        url_username: "{{ ros_user }}"
+        url_password: "{{ ros_clave }}"
+        force_basic_auth: true
+        status_code: [200]
+        timeout: 30
+      register: ros_bocas_relectura
+      until: ros_bocas_relectura.status == 200
+      retries: 40
+      delay: 5
+
+    - name: "RouterOS · comprobar que las bocas de {{ router.name }} ya están en su sitio"
+      ansible.builtin.set_fact:
+        ros_current: "{{ ros_current | combine({'interfaces': ros_bocas_relectura.json}) }}"
+      no_log: true
+
+    - name: "RouterOS · lo que dijeron las bocas de {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_bocas_mal: "{{ router | netlabs_bocas_descolocadas(ros_bocas_relectura.json) }}"
+
+    - name: "RouterOS · {{ router.name }} sigue con las bocas corridas"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }} enumera sus tarjetas fuera de sitio y apagar y arrancar no lo
+          arregló: {{ ros_bocas_mal | join('; ') }}. Un aparato así miente en el plano y en
+          la vista; se rehace el aparato (destroy y apply) en vez de renombrar a mano.
+      when: ros_bocas_mal | length > 0
+
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
   block:
     - name: "RouterOS · calcular la diferencia de {{ router.name }}"

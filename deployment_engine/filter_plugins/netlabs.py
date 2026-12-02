@@ -243,6 +243,7 @@ class FilterModule:
             "netlabs_ros_reads": lambda node: list(converge.ROS_READS),
             "netlabs_ros_clave": lambda node, secrets: converge.ros_clave(node, secrets),
             "netlabs_secreto": lambda secrets, nombre: converge.secreto(secrets, nombre),
+            "netlabs_bocas_descolocadas": lambda node, interfaces=None: converge.bocas_descolocadas(node, interfaces),
             "netlabs_ros_ops": lambda node, current, secret, secrets=None, cidr=None, observabilidad=None, dns=None: converge.ros_ops(node, current, secret, secrets, cidr, observabilidad, dns),
             "netlabs_linux_ops": lambda node, current, credenciales=None: converge.linux_ops(node, current, credenciales),
             # Las recargas desprendidas de un nodo y el sondeo de su marca: el cliente que
