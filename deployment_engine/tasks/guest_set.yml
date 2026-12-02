@@ -70,6 +70,9 @@
         # arranque pasa por el mismo veredicto que el del plan, con los datos de este
         # invitado, o un `got timeout` con el equipo ya en pie volvería a abortar.
         pve_arranque: true
+        # Las tarjetas de este invitado no viajan en el paso del plan con su lista de
+        # interfaces —el paso sólo dice cuántas—, y el tope del sondeo se deriva de ellas.
+        tarjetas: "{{ cambio.tarjetas | default(0) }}"
         guest:
           name: "{{ cambio.name }}"
           vmid: "{{ cambio.vmid }}"
@@ -96,6 +99,9 @@
         # El mismo veredicto que arriba: recuperar la marcha también es un arranque, y
         # un `got timeout` con el invitado ya en pie no puede tapar el fallo original.
         pve_arranque: true
+        # Y el mismo tope, derivado de las mismas tarjetas: el rescate arranca el mismo
+        # aparato y no puede esperar menos que el camino que falló.
+        tarjetas: "{{ cambio.tarjetas | default(0) }}"
         guest:
           name: "{{ cambio.name }}"
           vmid: "{{ cambio.vmid }}"

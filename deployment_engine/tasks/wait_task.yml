@@ -2,12 +2,30 @@
 #              estado con un tope y, si la tarea no dijo «OK», se decide con el estado
 #              REAL del invitado —no con la tarea muerta— si el motor sigue.
 # INVARIANTES: el sondeo pasa por la puerta (`pve.yml`), no por un `uri` suelto.
-#              El tope se declara siempre; no hay `sleep` fijo ni reintentos infinitos.
+#              El tope existe siempre —ahora se deriva del aparato—; no hay `sleep` fijo
+#              ni reintentos infinitos.
 #              Cuando quien llama marca la tarea como arranque (`pve_arranque`), un
 #              `got timeout` con el invitado en pie es un AVISO y se sigue; si el
 #              invitado no está en pie, se falla con el motivo real. La decisión vive
 #              en `tools/arranque.py` (pura y probada), no en Jinja.
 # VER:         AGENTS.md §2, §3.5; docs/decisiones/0036-el-arranque-lento-no-aborta-el-apply.md
+
+# El tope del sondeo se deriva del aparato. PVE cobra su tarea de arranque como
+# `30 s + 5 s por tarjeta` y la corta al llegar ahí, pero aquí cada tarjeta cuesta ~9 s
+# (medido en `g_bocas_del_aparato`), así que con un aparato grande la tarea caduca con el
+# invitado todavía arrancando. Un tope fijo se agotaba antes que la tarea y el `apply` se
+# cortaba a medio converger. El tope sigue estando —y su fallo—; lo que crece es su valor,
+# calculado en `tools/arranque.py` (puro y probado) a partir de las tarjetas del invitado.
+# `tarjetas` lo pasa quien lo sabe: los invitados del plan traen su lista de interfaces, y
+# el `guest_set` de un invitado que ya existe sólo trae el número en su paso del plan.
+# El hecho se escribe SIEMPRE —vacío cuando no es un arranque—: un hecho que sobreviviera
+# de un arranque anterior daría su tope largo a la espera de cualquier otra tarea.
+- name: "PVE · el tope de espera de esta tarea"
+  ansible.builtin.set_fact:
+    pve_espera_arranque: >-
+      {{ ((tarjetas | default((guest.interfaces | default([], true)) | length))
+          | netlabs_arranque_espera)
+         if (pve_arranque | default(false) | bool) else {} }}
 
 - name: "PVE · esperar a la tarea {{ pve_do | default('') }}"
   include_tasks: pve.yml
@@ -16,7 +34,7 @@
     pve_path: "/nodes/{{ env.proxmox.node }}/tasks/{{ upid | urlencode }}/status"
     pve_do: "leer el estado de la tarea {{ upid }}"
     pve_until: "{{ pve_r.json.data.status | default('') == 'stopped' }}"
-    pve_retries: "{{ pve_tarea_intentos | default(60) }}"
+    pve_retries: "{{ pve_tarea_intentos | default((pve_espera_arranque | default({})).tarea | default(60)) }}"
     pve_delay: 2
 
 # El estado de la tarea se guarda ANTES de cualquier otra lectura: `pve_r` es una sola
@@ -43,7 +61,7 @@
     pve_do: "leer el estado real de {{ guest.name }}"
     pve_status: [200, 500]
     pve_until: "{{ (pve_r.json | default({}, true)).get('data', {}).get('status', '') == 'running' }}"
-    pve_retries: "{{ pve_arranque_intentos | default(15) }}"
+    pve_retries: "{{ pve_arranque_intentos | default((pve_espera_arranque | default({})).invitado | default(15)) }}"
     pve_delay: 2
     # Se lee el estado aunque el tope se agote: la decisión —y el motivo— la pone el
     # veredicto de abajo, no un «Retries exceeded» que no dice nada del invitado.

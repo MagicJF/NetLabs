@@ -97,6 +97,51 @@ class ElVeredictoDeUnArranque(unittest.TestCase):
         self.assertTrue(aviso["aviso"])
 
 
+class LaEsperaDeUnArranque(unittest.TestCase):
+    """El tope del sondeo se deriva del aparato, y sigue siendo un tope.
+
+    Demuestra que un aparato de veintisiete tarjetas ya no se espera los 120 s fijos que
+    se agotaban con la tarea del hipervisor todavía viva: la espera cubre lo que PVE cobra
+    por su tarea y lo que cuesta de verdad cablear las tarjetas, sin volverse infinita.
+    """
+
+    def test_un_aparato_de_veintisiete_tarjetas_cubre_su_arranque_medido(self):
+        e = arranque.espera_de_arranque(27)
+        # PVE corta su tarea a los `30 + 5·27` = 165 s: el primer sondeo tiene que llegar.
+        self.assertGreaterEqual(e["tarea"] * 2, 30 + 5 * 27)
+        # Y el arranque medido cuesta ~9 s por tarjeta —243 s—: los dos tramos lo cubren.
+        self.assertGreaterEqual(e["tarea"] * 2 + e["invitado"] * 2, 9 * 27)
+        # Con el tope de antes (120 s) esto no se cumplía, y de ahí el `apply` cortado.
+        self.assertGreater(e["tarea"] * 2, 120)
+
+    def test_un_invitado_pequeno_no_espera_menos_que_antes(self):
+        # Un invitado de dos tarjetas conserva los topes que había: calcular no puede
+        # convertir una espera suficiente en una que se agote antes.
+        e = arranque.espera_de_arranque(2)
+        self.assertGreaterEqual(e["tarea"], 60)
+        self.assertGreaterEqual(e["invitado"], 15)
+
+    def test_la_espera_siempre_tiene_tope(self):
+        # Ni infinito ni negativo: el tope crece con el aparato y se acaba.
+        for tarjetas in (0, 1, 5, 27, 31):
+            with self.subTest(tarjetas=tarjetas):
+                e = arranque.espera_de_arranque(tarjetas)
+                self.assertGreater(e["tarea"], 0)
+                self.assertGreater(e["invitado"], 0)
+                self.assertLess(e["tarea"] * 2, 600)
+                self.assertLess(e["invitado"] * 2, 300)
+        # Más tarjetas, más espera: el tope no es el mismo número con otro nombre.
+        self.assertGreater(arranque.espera_de_arranque(27)["tarea"],
+                           arranque.espera_de_arranque(6)["tarea"])
+
+    def test_un_numero_que_no_es_un_numero_no_revienta(self):
+        # El paso de un invitado sin interfaces llega como 0, y un valor vacío no puede
+        # tumbar el apply justo cuando se está esperando a que arranque.
+        for valor in (0, None, ""):
+            with self.subTest(valor=valor):
+                self.assertGreaterEqual(arranque.espera_de_arranque(valor)["tarea"], 60)
+
+
 class ElSaneadoDeUnError(unittest.TestCase):
     """El error se ve; la credencial, no."""
 
@@ -278,11 +323,14 @@ class ElMotorContraUnHipervisorDeMentira(unittest.TestCase):
         self.hilo.join(timeout=5)
 
     def _jugar(self, tarea: str, variables: dict):
+        return self._jugar_tareas([{"include_tasks": str(TAREAS / tarea)}], variables)
+
+    def _jugar_tareas(self, tareas: list, variables: dict):
         play = [{
             "hosts": "localhost",
             "gather_facts": False,
             "vars": variables,
-            "tasks": [{"include_tasks": str(TAREAS / tarea)}],
+            "tasks": tareas,
         }]
         ruta = pathlib.Path(self.carpeta.name) / "play.yml"
         ruta.write_text(json.dumps(play))
@@ -342,6 +390,36 @@ class ElMotorContraUnHipervisorDeMentira(unittest.TestCase):
         self.assertEqual(codigo, 0, salida)
         self.assertIn("AVISO — arranque lento", salida)
         self.assertIn("corriendo", salida)
+
+    def test_el_tope_del_sondeo_sale_del_aparato_y_no_se_queda_pegado(self):
+        """La espera de un arranque se deriva de sus tarjetas, y no contamina la siguiente.
+
+        Demuestra dos cosas que la constante no distinguía: un switch de veintisiete
+        tarjetas espera mucho más que los 120 s de antes —su tarea de arranque tarda más
+        que eso en cerrarse—, y el tope largo no se queda pegado a la espera de una tarea
+        que no es un arranque, que volvería a esperar minutos por nada.
+        """
+        variables = self._variables_de_arranque()
+        variables["tarjetas"] = 27
+        tareas = [
+            {"include_tasks": str(TAREAS / "wait_task.yml"),
+             "vars": {"upid": "UPID:pve:00000000:00000000:00000000:qmstart:100:root@pam:",
+                      "pve_do": "arrancar swc1 (100)", "pve_arranque": True}},
+            {"ansible.builtin.debug": {"var": "pve_espera_arranque"}},
+            {"include_tasks": str(TAREAS / "wait_task.yml"),
+             "vars": {"upid": "UPID:pve:00000000:00000000:00000000:nodo:100:root@pam:",
+                      "pve_do": "aplicar las redes del nodo", "pve_tarea_intentos": 1}},
+            {"ansible.builtin.debug": {"var": "pve_espera_arranque"}},
+        ]
+        codigo, salida = self._jugar_tareas(tareas, variables)
+        self.assertEqual(codigo, 0, salida)
+        # 27 tarjetas: 137 sondeos de 2 s cubren la tarea de PVE y 54 más el margen del
+        # invitado. Ninguno de los dos es el 60 fijo de antes.
+        self.assertIn("\"tarea\": 137", salida)
+        self.assertIn("\"invitado\": 54", salida)
+        # Y después de una espera que no es un arranque, el hecho queda vacío: el tope
+        # del switch no se aplica a la red del nodo.
+        self.assertIn("\"pve_espera_arranque\": {}", salida)
 
     def test_un_error_con_no_log_se_ve_y_no_lleva_la_credencial(self):
         # `ros.yml` resuelve la clave del router en un paso con `no_log`. Un nombre que

@@ -26,6 +26,47 @@ RUNNING = "running"
 # el final, que es donde PVE escribe «failed: got timeout».
 _LARGO = 220
 
+# Un arranque no cuesta lo mismo con dos tarjetas que con veintisiete. PVE cobra su tarea
+# como `30 s + 5 s por tarjeta` y la corta al llegar ahí, pero en este nodo cada tarjeta
+# cuesta ~9 s de verdad —medido en `g_bocas_del_aparato`: el `pve-bridge` que cablea cada
+# tap tarda eso—, así que el arranque de un aparato grande sigue en marcha cuando la tarea
+# ya caducó. Un tope fijo de 120 s se agota antes que cualquiera de los dos y el `apply` se
+# corta a medio converger, con el laboratorio a medio configurar. Por eso los topes se
+# derivan del aparato; y siguen siendo topes, porque una espera sin número es el `sleep`
+# que el repositorio prohíbe (AGENTS.md §3.5).
+SEGUNDOS_BASE = 30
+SEGUNDOS_POR_TARJETA_DE_PVE = 5
+SEGUNDOS_POR_TARJETA_MEDIDOS = 9
+# El margen que se le da al invitado para estar en pie una vez cableadas sus tarjetas: el
+# hipervisor cierra la tarea al cablear la última, y el sistema de dentro aún arranca.
+MARGEN_DE_ARRANQUE = 30
+# Los topes que ya había cuando la espera era una constante: un invitado pequeño no puede
+# acabar esperando menos que antes por el hecho de que ahora se calcule.
+INTENTOS_DE_TAREA_MINIMOS = 60
+INTENTOS_DE_INVITADO_MINIMOS = 15
+
+
+def espera_de_arranque(tarjetas: int, espera: int = 2) -> dict:
+    """Los sondeos —de `espera` segundos cada uno— que cubren el arranque de N tarjetas.
+
+    Devuelve dos topes porque un arranque se espera en dos tramos: `tarea` sondea la tarea
+    del hipervisor hasta que se cierra, e `invitado` es el margen que queda para verlo en
+    pie cuando la tarea caducó antes que el arranque. Entre los dos cubren el coste medido
+    —9 s por tarjeta, más que los 5 que cobra PVE— más un margen, y ninguno es infinito.
+    Se toma el mayor de los dos costes: el de PVE puede caducar la tarea antes de que el
+    invitado esté en pie, y el medido puede quedarse corto en un nodo más rápido.
+    """
+    tarjetas = max(int(tarjetas or 0), 0)
+    tope_de_pve = SEGUNDOS_BASE + SEGUNDOS_POR_TARJETA_DE_PVE * tarjetas
+    coste = max(tope_de_pve, SEGUNDOS_POR_TARJETA_MEDIDOS * tarjetas)
+    total = coste + MARGEN_DE_ARRANQUE
+    de_tarea = max(INTENTOS_DE_TAREA_MINIMOS, -(-total // espera))
+    # Lo que el primer sondeo no puede ver: la tarea ya se cerró y el invitado sigue
+    # arrancando. Se mide desde el tope de PVE, que es cuando la tarea se cierra.
+    restante = max(0, total - tope_de_pve)
+    de_invitado = max(INTENTOS_DE_INVITADO_MINIMOS, -(-restante // espera))
+    return {"tarea": de_tarea, "invitado": de_invitado}
+
 
 def _corto(dicho: str) -> str:
     texto = " ".join(str(dicho).split())
