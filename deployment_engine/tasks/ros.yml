@@ -203,6 +203,7 @@
     - include_tasks: wait_task.yml
       vars:
         upid: "{{ pve_r.json.data }}"
+        guest: "{{ router }}"
         pve_do: "apagar {{ router.name }} ({{ router.vmid }})"
 
     - name: "RouterOS · arrancar {{ router.name }} otra vez"
@@ -213,9 +214,12 @@
         pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
         pve_status: [200]
 
+    # `wait_task` decide el veredicto del arranque con el invitado delante (`guest`): se
+    # le pasa el aparato que se está convergiendo, no el que traiga el bucle del plan.
     - include_tasks: wait_task.yml
       vars:
         upid: "{{ pve_r.json.data }}"
+        guest: "{{ router }}"
         pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
         pve_arranque: true
         tarjetas: "{{ router.interfaces | length }}"
