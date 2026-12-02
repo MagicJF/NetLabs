@@ -142,6 +142,12 @@ Están aquí para que no las pagues otra vez. Si encuentras una nueva, añádela
   re-ejecuta la unidad (`systemctl restart netlabs-nat`) y se comprueba con el invitado
   (`ping` a la salida) — no se supone. Medido: tras borrar `vmbr30` por el API para
   probar el alta desde cero, el túnel no subió hasta volver a poner la regla.
+- **Un reinicio del invitado no reenumera sus tarjetas**: la máquina sigue con el
+  mismo proceso y el mismo juego de tarjetas, así que la que no se enumeró al
+  arrancar no aparece; hace falta apagarla y arrancarla. Y la que aparece tarde
+  entra la última, con lo que las bocas quedan corridas: el nombre es el suyo y
+  el número ya no. El motor lo comprueba contra el modelo y lo arregla una vez;
+  si sigue mal, se para nombrándolas.
 - **Un `permission check failed` no se rodea**: dice la ruta y el privilegio que falta, y se para.
 
 ## 8. Dónde mirar

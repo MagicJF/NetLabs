@@ -149,6 +149,47 @@ def management_interface_name(node: dict) -> str | None:
     return gestión.get("default_name") or f"ether{gestión['index'] + 1}"
 
 
+def bocas_descolocadas(node: dict, interfaces: list | None) -> list[str]:
+    """Qué bocas del aparato no están donde su modelo dice, por su número.
+
+    RouterOS numera sus interfaces por ORDEN DE CREACIÓN, y el `ifIndex` con el que las
+    ve el servicio de gestión es ese número. Una tarjeta que el invitado no enumera en su
+    primer arranque —un aparato con veintisiete tarjetas no siempre las ve todas— deja al
+    aparato con una boca de menos, y la que llega tarde entra AL FINAL: el nombre sigue
+    siendo el suyo, pero los números de las demás ya no coinciden con su sitio. El plano y
+    la vista dicen entonces `boca 20` y enseñan `ether19`, que es una mentira con la firma
+    del hipervisor, no del laboratorio.
+
+    Se comprueba el ORDEN, no sólo la cuenta: una boca puede faltar y otra estar de más.
+    La comparación es contra las bocas del modelo en su orden, y las tarjetas se toman del
+    mismo orden en que el equipo las enumera (la lectura de `/rest/interface`).
+    """
+    modelo = [str(i.get("name")) for i in node.get("interfaces") or []
+              if not i.get("management") and i.get("name")]
+    if not modelo:
+        return []
+    # La tarjeta se reconoce por su nombre de FÁBRICA (`default-name`), no por el que el
+    # motor le pone después: esta comprobación corre ANTES de renombrar, así que en un
+    # aparato recién nacido los SFP aún se llaman `ether25`/`ether26` y sus bocas finales
+    # todavía no existen. Y es el nombre de fábrica el que numera el aparato: RouterOS lo
+    # asigna por orden de creación, que es justo lo que se quiere comprobar.
+    tarjetas = [i for i in interfaces or [] if str(i.get("type")) == "ether"]
+    if not tarjetas:
+        return []
+    problemas: list[str] = []
+    for sitio, nombre in enumerate(modelo, start=1):
+        if sitio > len(tarjetas):
+            problemas.append(f"no hay boca {sitio}: su aparato la llama {nombre}")
+            continue
+        fabrica = str(tarjetas[sitio - 1].get("default-name")
+                      or tarjetas[sitio - 1].get("name") or "")
+        if fabrica != f"ether{sitio}":
+            problemas.append(
+                f"la boca {sitio} la numera {fabrica} y su aparato la llama {nombre}"
+            )
+    return problemas
+
+
 def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     """Las llamadas que ponen a cada boca el nombre que su aparato le da de verdad.
 
