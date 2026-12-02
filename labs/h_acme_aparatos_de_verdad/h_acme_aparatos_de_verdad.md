@@ -131,7 +131,7 @@ Address spaces: `10.80.0.0/16`, `10.81.0.0/16`, `192.0.2.0/24`
 | `rte1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`ny`, `ether3`→`ny_salida` | management (derived) | cores=2, disk=1, memory=512 |
 | `rte2` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`tk`, `ether3`→`tk_salida` | management (derived) | cores=2, disk=1, memory=512 |
 | `rtp1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito` | management (derived) | cores=2, disk=1, memory=512 |
-| `swc3` | switch · CRS354-48G-4S+2Q+RM | 1 | `ether1`→`transito`, `ether2`→`transito`, `ether3`→`transito` | management (derived) | cores=2, disk=1, memory=512 |
+| `swc3` | switch · CRS326-24G-2S+RM | 1 | `ether1`→`transito`, `ether2`→`transito`, `ether3`→`transito` | management (derived) | cores=2, disk=1, memory=512 |
 | `rta1` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ventas` | management (derived) | cores=2, disk=1, memory=512 |
 | `rta2` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ingenieria` | management (derived) | cores=2, disk=1, memory=512 |
 | `rta3` | router · RB5009UG+S+IN | 2 | `ether1`→`tk`, `ether2`→`tk_ventas` | management (derived) | cores=2, disk=1, memory=512 |
