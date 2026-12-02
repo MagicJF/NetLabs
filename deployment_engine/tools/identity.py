@@ -1264,13 +1264,28 @@ def _validate_modelo(node: dict) -> None:
             )
         nombres = {b["name"] for b in ficha["ports"]}
         cableadas = {b for b, _ in patas_declaradas(node)}
+        # Lo que el invitado tendrá de verdad: con `bocas: cableadas` no hay tarjeta para
+        # una boca libre. Aceptar su estado sería aceptar una reserva encendida que nunca
+        # se va a escribir, y el `apply` terminaría con menos aparato del que el
+        # laboratorio cree haber pedido.
+        emuladas = {b["name"] for b in tarjetas_de(node)}
         for boca, dicho in puertos.items():
             if boca not in nombres:
                 raise LabError(
                     f"el nodo {role!r} declara 'puertos: {boca}', y el {modelo} no tiene esa "
                     f"boca. Sus bocas son {', '.join(sorted(nombres))}"
                 )
-            if dicho not in PUERTOS:
+            if boca not in emuladas:
+                raise LabError(
+                    f"el nodo {role!r} declara 'puertos: {boca}: {dicho}' y su aparato "
+                    f"emula sólo las bocas cableadas ('bocas: cableadas'): {boca} no "
+                    "existe en el invitado y su estado no se podría escribir. Sus bocas "
+                    f"emuladas son {', '.join(sorted(emuladas))}"
+                )
+            # El estado tiene que ser texto antes de buscarlo en el vocabulario: una lista
+            # o un mapa de YAML no son un estado inválido, son un valor que ni siquiera se
+            # puede comparar, y el usuario perdería el mensaje que nombra la boca.
+            if not isinstance(dicho, str) or dicho not in PUERTOS:
                 raise LabError(
                     f"el estado de la boca {boca!r} del nodo {role!r} es {dicho!r} y tiene "
                     f"que ser uno de {', '.join(sorted(PUERTOS))}"

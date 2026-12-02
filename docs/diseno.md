@@ -675,7 +675,9 @@ anuncia enlace en una boca que nadie va a usar, y un NMS deja de gritar por lo q
 avería. Cuando el laboratorio declara el cable, el motor la vuelve a encender sola, porque el estado
 sale del cableado. Y puede decir lo contrario para una boca concreta con `puertos: {ether5: up}`
 —la boca de reserva encendida de un armario real—; apagar una boca **cableada** es un error de
-validación, con su motivo, porque un cable a un puerto apagado no lleva tráfico.
+validación, con su motivo, porque un cable a un puerto apagado no lleva tráfico. Con `bocas:
+cableadas` sólo valen las bocas que se emulan: la que no tiene tarjeta en el invitado no tiene
+estado que escribir, y pedirlo es un error con su motivo en vez de una reserva que nunca existirá.
 Al nacer, RouterOS nombra las tarjetas `ether1..etherN` por orden de creación; el
 motor mapea cada cable a su tarjeta y **renombra** cada una al nombre real de su boca por el
 `default-name` de fábrica (el mismo truco que la pata de gestión, ADR 0032), así que el nombre del
@@ -851,6 +853,9 @@ nodes:
                                          # —por defecto, con las bocas sin cable caídas— o
                                          # sólo las patas cableadas, para un aparato que no
                                          # cabe entero en un invitado
+    puertos: {<boca>: up | down}         # opcional (sólo con model): el estado de una boca,
+                                         # boca a boca; sin él se deriva del cable. Con
+                                         # `bocas: cableadas` sólo valen las emuladas
     resources: {cores, memory, disk}
     image: <imagen, cuando aplica>
     networks: [<nombre-de-red>, ...]     # el orden numera las interfaces: net0, net1...
