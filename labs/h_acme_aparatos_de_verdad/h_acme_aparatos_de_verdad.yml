@@ -371,6 +371,11 @@ nodes:
     model: CRS326-24G-2S+RM
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, ether4: ny_ingenieria}
+    # Cinco bocas de reserva: el armario de Nueva York deja cinco libres encendidas para
+    # el que llegue con un latiguillo. El resto de las libres sigue apagada, como todas:
+    # una boca sin cable se apaga salvo que el laboratorio diga lo contrario, y aquí lo
+    # dice cinco veces.
+    puertos: {ether20: up, ether21: up, ether22: up, ether23: up, ether24: up}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
