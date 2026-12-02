@@ -485,6 +485,17 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         self.assertEqual(estado["ether1"], "up")            # lleva cable
         self.assertEqual(estado["sfp-sfpplus4"], "down")    # boca libre
 
+    def test_el_plan_desplegado_tambien_dice_el_estado_de_sus_tarjetas(self):
+        # El nodo que llega a la convergencia no trae `model`: el aparato ya está
+        # resuelto en sus tarjetas. Ahí una boca libre es una tarjeta sin red, y el
+        # estado tiene que salir igual —si no, la convergencia no apaga nada y el plan
+        # dice que todo está bien—.
+        built, _ = construido(laboratorio(), "swa1")
+        estado = identity.estado_de_bocas(built)
+        self.assertEqual(estado["ether1"], "up")
+        self.assertEqual(estado["sfp-sfpplus4"], "down")
+        self.assertEqual(sum(1 for v in estado.values() if v == "down"), 1)
+
     def test_el_laboratorio_puede_dejar_encendida_una_boca_libre(self):
         lab = laboratorio()
         nodo(lab, "swa1")["puertos"] = {"sfp-sfpplus4": "up"}

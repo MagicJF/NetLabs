@@ -219,13 +219,25 @@ def estado_de_bocas(node: dict) -> dict[str, str]:
     cableadas = {boca for boca, _ in patas_declaradas(node)}
     estado: dict[str, str] = {nombre: ("up" if ident in cableadas else "down")
                               for nombre, ident in ident_de.items()}
+    # En el plan desplegado el nodo ya trae sus tarjetas resueltas (`interfaces`, cada
+    # una con su red o con `network: None`), y es esa la forma que ve la convergencia:
+    # ahí el aparato entero se lee sin volver al catálogo. Se prefiere porque es la
+    # misma verdad que se va a escribir, y porque una boca libre es exactamente una
+    # tarjeta sin red.
+    if node.get("interfaces"):
+        tarjetas = [i for i in node["interfaces"]
+                    if i.get("name") and not i.get("management")]
+        if tarjetas:
+            estado = {i["name"]: ("up" if i.get("network") is not None else "down")
+                      for i in tarjetas}
+            cableadas = {i["name"] for i in tarjetas if i.get("network") is not None}
     for boca, dicho in (node.get("puertos") or {}).items():
         if estado.get(boca) is None:
             raise LabError(
                 f"el equipo {node['role']!r} declara 'puertos: {boca}: {dicho}', y su "
                 f"aparato no tiene esa boca. Sus bocas son {', '.join(sorted(estado))}"
             )
-        if dicho == "down" and ident_de[boca] in cableadas:
+        if dicho == "down" and boca in cableadas:
             raise LabError(
                 f"el equipo {node['role']!r} apaga la boca {boca}, y ésa lleva cable: un "
                 "puerto apagado no pasa tráfico. Quita el cable de 'networks' o deja la "
@@ -2521,6 +2533,10 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         "image": node.get("image") or (
             env["proxmox"]["template_router"] if kind in ("router", "switch") else None
         ),
+        # El estado declarado de cada boca cruza hasta aquí: el plan despliega con este
+        # nodo, y una boca que el laboratorio deja encendida sin cable tiene que seguir
+        # encendida al converger, no sólo al validar.
+        "puertos": copy.deepcopy(node.get("puertos") or {}),
         "interfaces": interfaces,
         "management": management,
         "mgmt_address": str(derive_management(vmid, env["management"]["address_space"])) if management else None,
