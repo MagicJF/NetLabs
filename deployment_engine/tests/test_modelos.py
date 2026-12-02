@@ -496,6 +496,33 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         self.assertEqual(estado["sfp-sfpplus4"], "down")
         self.assertEqual(sum(1 for v in estado.values() if v == "down"), 1)
 
+    def test_la_convergencia_apaga_la_boca_libre_que_el_plan_desplega(self):
+        # El camino entero: la declaración pasa por `identity.plan` y el nodo que sale de
+        # ahí es el que ve `ros_ops`. Si el plan perdiera las bocas resueltas, la jaula
+        # vacía seguiría encendida y el `apply` dejaría un aparato distinto del prometido.
+        built, _ = construido(laboratorio(), "swa1")
+        # La lectura del equipo ya con los nombres que tendrá tras la renombrada: el
+        # aparato entero, con todas sus bocas encendidas de fábrica.
+        actuales = [
+            {"name": "ether1", ".id": "*1", "default-name": "ether1", "disabled": "false"},
+            {"name": "sfp-sfpplus1", ".id": "*2", "default-name": "ether2", "disabled": "false"},
+            {"name": "sfp-sfpplus2", ".id": "*3", "default-name": "ether3", "disabled": "false"},
+            {"name": "sfp-sfpplus3", ".id": "*4", "default-name": "ether4", "disabled": "false"},
+            {"name": "sfp-sfpplus4", ".id": "*5", "default-name": "ether5", "disabled": "false"},
+            {"name": "mgmt", ".id": "*6", "default-name": "ether6", "disabled": "false"},
+        ]
+        ops = converge.ros_ops(built, {"identity": {"name": "swa1"}, "interfaces": actuales},
+                               "clave", {"snmp_comunidad": "lab-ro"}, "10.30.0.0/16",
+                               {"snmp": {"version": 2,
+                                         "credencial_from": "secrets.snmp_comunidad"}})
+        apagadas = [o for o in ops if o["method"] == "PATCH"
+                    and o["path"] == "/rest/interface/*5"]
+        self.assertEqual([o["body"] for o in apagadas], [{"disabled": "yes"}])
+        self.assertIn("sin cable", apagadas[0]["effect"])
+        # Y ninguna de las que llevan cable se apaga: el cable manda.
+        self.assertEqual([o for o in ops if o.get("body", {}).get("disabled") == "yes"
+                          and o["path"] != "/rest/interface/*5"], [])
+
     def test_el_laboratorio_puede_dejar_encendida_una_boca_libre(self):
         lab = laboratorio()
         nodo(lab, "swa1")["puertos"] = {"sfp-sfpplus4": "up"}
@@ -520,6 +547,27 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         lab = laboratorio()
         nodo(lab, "swa1")["puertos"] = {"ether1": "medio"}
         with self.assertRaisesRegex(identity.LabError, "tiene que ser uno de"):
+            identity.validate(lab, entorno())
+
+    def test_un_estado_que_no_es_texto_conserva_el_mensaje(self):
+        # Una lista o un mapa de YAML no es un estado inválido: es un valor que ni
+        # siquiera se puede buscar en el vocabulario. El usuario tiene que ver el mismo
+        # mensaje que nombra la boca y los valores admitidos, no un TypeError.
+        for dicho in (["up"], {"estado": "up"}):
+            with self.subTest(dicho=dicho):
+                lab = laboratorio()
+                nodo(lab, "swa1")["puertos"] = {"ether1": dicho}
+                with self.assertRaisesRegex(identity.LabError, "tiene que ser uno de"):
+                    identity.validate(lab, entorno())
+
+    def test_una_boca_no_emulada_no_admite_estado(self):
+        # Con `bocas: cableadas` el invitado no tiene tarjeta para una boca libre:
+        # aceptar su estado sería prometer una reserva encendida que nunca se escribe.
+        lab = laboratorio()
+        swa1 = nodo(lab, "swa1")
+        swa1["bocas"] = "cableadas"
+        swa1["puertos"] = {"sfp-sfpplus4": "up"}
+        with self.assertRaisesRegex(identity.LabError, "emula sólo las bocas cableadas"):
             identity.validate(lab, entorno())
 
     def test_puertos_sin_modelo_se_dice(self):
