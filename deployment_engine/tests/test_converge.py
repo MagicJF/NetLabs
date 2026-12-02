@@ -99,25 +99,42 @@ class LasBocasEnSuSitio(unittest.TestCase):
                              "management": True})
         return {"role": "swa2", "name": "swa2", "interfaces": tarjetas}
 
-    def leido(self, *nombres):
-        return [{"type": "ether", "name": n} for n in nombres]
+    def leido(self, *pares):
+        """La lectura de `/rest/interface`: cada tarjeta con su nombre y su `default-name`."""
+        return [{"type": "ether", "name": nombre, "default-name": fabrica}
+                for nombre, fabrica in pares]
 
     def test_el_aparato_que_enumera_en_orden_no_dice_nada(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
-        self.assertEqual(converge.bocas_descolocadas(aparato,
-                         self.leido("ether1", "ether2", "ether3", "mgmt")), [])
+        self.assertEqual(converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether2", "ether2"), ("ether3", "ether3"),
+            ("mgmt", "ether4"))), [])
+
+    def test_un_aparato_recien_nacido_no_canta_sus_sfp_sin_renombrar(self):
+        # La comprobación corre ANTES de renombrar: los SFP todavía se llaman
+        # `ether25`/`ether26` y su boca final no existe aún. Mirar el nombre puesto acusaba
+        # al aparato de tener las bocas corridas sin tenerlas (medido en swc3).
+        aparato = self.aparato("ether1", "ether2", "sfp-sfpplus1")
+        self.assertEqual(converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether2", "ether2"), ("ether3", "ether3"),
+            ("mgmt", "ether4"))), [])
 
     def test_una_boca_que_llega_la_ultima_desplaza_a_las_demas(self):
-        # El caso medido en swa2: `ether20` reaparece al final y la 20 pasa a ser ether19.
-        aparato = self.aparato("ether19", "ether20", "ether21")
-        problemas = converge.bocas_descolocadas(
-            aparato, self.leido("ether19", "ether21", "mgmt", "ether20"))
-        self.assertEqual(problemas[0], "la boca 2 es ether21 y su aparato la llama ether20")
-        self.assertEqual(len(problemas), 2)
+        # El caso medido en swa2: `ether20` reaparece al final, así que la vigésima
+        # tarjeta lleva el nombre de fábrica de la decimonovena.
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        problemas = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether3", "ether3"), ("ether2", "ether2"),
+            ("mgmt", "ether4")))
+        self.assertEqual(problemas, [
+            "la boca 2 la numera ether3 y su aparato la llama ether2",
+            "la boca 3 la numera ether2 y su aparato la llama ether3",
+        ])
 
     def test_una_boca_de_menos_se_canta_por_su_nombre(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
-        problemas = converge.bocas_descolocadas(aparato, self.leido("ether1", "ether2"))
+        problemas = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether2", "ether2")))
         self.assertEqual(problemas, ["no hay boca 3: su aparato la llama ether3"])
 
 

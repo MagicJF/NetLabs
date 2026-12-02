@@ -168,8 +168,12 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> list[str]:
               if not i.get("management") and i.get("name")]
     if not modelo:
         return []
-    nombres = set(modelo) | {"mgmt"}
-    tarjetas = [str(i.get("name")) for i in interfaces or [] if str(i.get("name")) in nombres]
+    # La tarjeta se reconoce por su nombre de FÁBRICA (`default-name`), no por el que el
+    # motor le pone después: esta comprobación corre ANTES de renombrar, así que en un
+    # aparato recién nacido los SFP aún se llaman `ether25`/`ether26` y sus bocas finales
+    # todavía no existen. Y es el nombre de fábrica el que numera el aparato: RouterOS lo
+    # asigna por orden de creación, que es justo lo que se quiere comprobar.
+    tarjetas = [i for i in interfaces or [] if str(i.get("type")) == "ether"]
     if not tarjetas:
         return []
     problemas: list[str] = []
@@ -177,9 +181,11 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> list[str]:
         if sitio > len(tarjetas):
             problemas.append(f"no hay boca {sitio}: su aparato la llama {nombre}")
             continue
-        if tarjetas[sitio - 1] != nombre:
+        fabrica = str(tarjetas[sitio - 1].get("default-name")
+                      or tarjetas[sitio - 1].get("name") or "")
+        if fabrica != f"ether{sitio}":
             problemas.append(
-                f"la boca {sitio} es {tarjetas[sitio - 1]} y su aparato la llama {nombre}"
+                f"la boca {sitio} la numera {fabrica} y su aparato la llama {nombre}"
             )
     return problemas
 
