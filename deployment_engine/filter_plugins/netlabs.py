@@ -217,6 +217,10 @@ class FilterModule:
             # error de un paso con `no_log` se dice sin la credencial.
             "netlabs_arranque_veredicto": lambda dicho, estado, nombre, vmid, que="arrancar":
                 arranque.veredicto(dicho, estado, nombre, vmid, que),
+            # El tope del sondeo de un arranque se deriva del aparato: PVE cierra su
+            # tarea mucho antes de que un aparato grande esté en pie.
+            "netlabs_arranque_espera": lambda tarjetas, espera=2:
+                arranque.espera_de_arranque(tarjetas, espera),
             "netlabs_saneado": lambda texto, secretos=None: fallos.saneado(texto, secretos),
             # El rescate de un bucle sabe qué elemento falló —operación, estado y
             # motivo—, no sólo que «alguno falló».

@@ -2636,6 +2636,11 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
         "status": existing.get("status") or "unknown",
         "cores": int(built["cores"]),
         "memory": int(built["memory"]),
+        # Cuántas tarjetas tiene este invitado. El paso no lleva la lista de interfaces —la
+        # tiene el nodo del plan—, pero el tope de espera del arranque que este paso
+        # provoca se deriva de ellas: se para y se vuelve a arrancar, y un aparato de
+        # veintisiete tarjetas tarda mucho más que uno de cinco.
+        "tarjetas": len(built.get("interfaces") or []),
         # Lo que tenía, para poder contarlo en el plan y en el informe: un plan que
         # dice el valor nuevo y calla el viejo no enseña la diferencia.
         "tenia": {"cores": cores_vivos, "memory": memoria_mb},

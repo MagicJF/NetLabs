@@ -42,33 +42,45 @@
 # piden por DHCP con reserva (.50 y .51): siguen siendo clientes DHCP, pero siempre
 # reciben la misma dirección, que es lo que permite verlos en el mapa de la vista.
 #
-# LOS APARATOS SON MÁS GRANDES, Y SÓLO CON COBRE.
+# LOS APARATOS SE EMULAN ENTEROS, Y SÓLO CON COBRE.
 #
-#   - Todo switch es un CRS310-8G+2S+IN: ocho bocas 2.5G de cobre y dos jaulas de 10G.
+# Un laboratorio no enseña «un switch parecido»: enseña EL aparato, con sus bocas todas
+# —las cableadas y las vacías—, que es lo que se ve al abrir su webfig o su vista: un
+# armario con puertos libres, no un aparato recortado a los cables del día.
+#
+#   - El núcleo del proveedor (swc3) y los de sede y de planta (swc1, swc2, swa1..swa4)
+#     son CRS326-24G-2S+RM: veinticuatro bocas de cobre de 1G y dos jaulas de 10G, chip
+#     Marvell 98DX3236 y 512 MB de RAM. Veintiséis puertos por aparato.
 #   - Todo router es un RB5009UG+S+IN: ocho bocas de cobre (siete de 1G y una de 2.5G),
 #     una jaula de 10G, cuad-core ARM a 1.4 GHz y 1 GB de RAM.
-#   - En lugar del CRS305-1G-4S+IN de `f` —una sola boca de cobre y cuatro jaulas— aquí
-#     hay ocho de cobre: el cableado entero cabe por cobre y no se toca ni una jaula.
+#
+# POR QUÉ NO HAY UN APARATO MÁS GRANDE. Un invitado de este hipervisor no pasa de treinta
+# y dos tarjetas de red —net0..net31—, y a eso se le suma la de gestión: treinta y una
+# bocas de aparato como mucho. El CRS354-48G-4S+2Q+RM tiene sesenta, así que emularlo
+# entero no se puede; y dejarlo a medias sería un aparato que miente, justo lo que un banco
+# de pruebas no debe hacer. El más grande del catálogo que CABE ENTERO es el CRS326, y por
+# eso los siete son iguales: el núcleo no es más ancho que las plantas, y el propio
+# laboratorio lo dice en voz alta al desplegar.
 #
 # Y el cableado NO USA NINGUNA BOCA DE FIBRA: cada punta de cada cable va a un `etherN`.
-# Las jaulas existen en el aparato —el modelo las declara, y un CRS310 las tiene— pero
-# ninguna lleva cable, así que aquí no hay ni un enlace óptico que emular.
+# Las jaulas de 10G existen en el aparato y se emulan como lo que son —`sfp-sfpplus1` y
+# `sfp-sfpplus2`, caídas y visibles— pero ninguna lleva cable, así que aquí no hay ni un
+# enlace óptico. Lo que sí se pierde respecto al CRS310 de `g` es el cobre de 2.5G: estas
+# bocas son de 1G. Los 10G entre aparatos, si algún día se quieren, van por DAC en la
+# jaula, que es cobre directo y no fibra.
 #
-# Por eso cada equipo de red declara `bocas: cableadas`. Un aparato de ocho o nueve bocas
-# de cobre más dos jaulas puesto ENTERO en un invitado son once o doce tarjetas virtio, y
-# este nodo no arranca eso: `qm start` cobra 30 s más 5 s por tarjeta y aquí cada tarjeta
-# cuesta unos 9 s (medido en `g_bocas_del_aparato`, con la tabla y la causa). Emulando
-# sólo las bocas que llevan cable —el router de tres cables son tres tarjetas, el switch
-# de cuatro son cuatro— cada invitado se queda en cinco tarjetas como mucho, que es lo que
-# `f` ya demostró que arranca. El aparato sigue siendo el que dice el modelo; lo que no se
-# emula son sus bocas vacías, y el plan lo dice en voz alta al desplegar.
+# EL PRECIO, DICHO: cada aparato arranca con veintisiete tarjetas en vez de cinco, y
+# `qm start` cobra 30 s más 5 s por tarjeta —aquí cada tarjeta cuesta unos 9 s, medido en
+# `g_bocas_del_aparato`, con la tabla y la causa—. Es un arranque de minutos por aparato
+# la primera vez; después queda arrancado. Se paga una vez por fidelidad, y es lo que
+# convierte el laboratorio en un banco de pruebas.
 #
 # Los recursos de cada equipo tampoco los pone el modelo: el catálogo sólo le da la forma
-# —las bocas— y quien dimensiona el invitado es `resources`, como en `f`. Cada router
-# lleva 2 núcleos y 512 MB y cada switch 1 núcleo y 256 MB: lo que pide RouterOS con sus
-# tarjetas, no lo que dice la ficha del aparato. Y lo que NO se emula es el silicio: la
-# conmutación en hardware, el 2.5G o el caudal no existen aquí. Es un aparato de verdad
-# por su forma, no por su motor (docs/decisiones/0034).
+# —las bocas— y quien dimensiona el invitado es `resources`. Cada router y cada switch
+# lleva 2 núcleos y 512 MB: veintisiete tarjetas no se sostienen con un núcleo y 256 MB.
+# Y lo que NO se emula es el silicio: la conmutación en hardware, el 2.5G o el caudal no
+# existen aquí. Es un aparato de verdad por su forma y por sus bocas, no por su motor
+# (docs/decisiones/0034).
 
 lab: h_acme_aparatos_de_verdad
 
@@ -104,14 +116,13 @@ networks:
 nodes:
   # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
   # `swc3` junta tres cables de cobre: el router del proveedor y los dos de borde, y le
-  # quedan cinco bocas de cobre y las dos jaulas libres, que es lo que enseña un armario
-  # de proveedor de verdad.
+  # quedan veintiuna bocas de cobre y las dos jaulas libres, caídas y visibles: es lo que
+  # enseña un armario de proveedor de verdad, con sitio para lo que venga.
   - role: swc3
     type: switch
     stage: 1
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: transito, ether3: transito}
     configure:
       users:
@@ -125,7 +136,6 @@ nodes:
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito}
     address: 192.0.2.1/26
@@ -143,13 +153,12 @@ nodes:
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   # Tres patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
-  # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene ocho bocas de
-  # cobre.
+  # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene veinticuatro
+  # bocas de cobre y aquí no hay ni un enlace óptico.
   - role: rte1
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: ny, ether3: ny_salida}
     address: 192.0.2.2/26
@@ -182,7 +191,6 @@ nodes:
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: tk, ether3: tk_salida}
     address: 192.0.2.3/26
@@ -208,14 +216,14 @@ nodes:
 
   # --- el switch de la red de cada sede: aquí se juntan el borde y los dos routers --
   # Un switch no enruta: conmuta. Tres cables de cobre —el borde y los dos routers de
-  # departamento— sobre ocho bocas: el troncal de la sede ya no gasta jaulas.
+  # departamento— sobre veinticuatro bocas: el troncal de la sede ya no gasta jaulas, y la
+  # sede puede crecer sin cambiar el aparato.
   - role: swc1
     type: switch
     stage: 2
     after: [rte1]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny, ether3: ny}
     configure:
       users:
@@ -226,9 +234,8 @@ nodes:
     type: switch
     stage: 2
     after: [rte2]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk, ether3: tk}
     configure:
       users:
@@ -242,7 +249,6 @@ nodes:
     stage: 2
     after: [swc1]
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny_ventas}
     address: 10.80.0.11/28
@@ -267,7 +273,6 @@ nodes:
     stage: 2
     after: [swc1]
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny_ingenieria}
     address: 10.80.0.12/28
@@ -290,7 +295,6 @@ nodes:
     stage: 2
     after: [swc2]
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk_ventas}
     address: 10.81.0.11/28
@@ -313,7 +317,6 @@ nodes:
     stage: 2
     after: [swc2]
     model: RB5009UG+S+IN
-    bocas: cableadas
     resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk_ingenieria}
     address: 10.81.0.12/28
@@ -332,16 +335,15 @@ nodes:
       snmp: {enabled: true}
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
-  # Cuatro cables de cobre —el router, los dos puestos y el servidor— sobre las ocho
-  # bocas 2.5G: el armario de departamento ya no tiene nada de fibra, y le sobran cuatro
-  # bocas para lo que venga.
+  # Cuatro cables de cobre —el router, los dos puestos y el servidor— sobre veinticuatro
+  # bocas de 1G: el armario de departamento no tiene nada de fibra y le sobran veinte bocas
+  # para lo que venga. Es donde se nota el cambio: con ocho, una planta se quedaba corta.
   - role: swa1
     type: switch
     stage: 3
     after: [rta1]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, ether4: ny_ventas}
     configure:
       users:
@@ -352,9 +354,8 @@ nodes:
     type: switch
     stage: 3
     after: [rta2]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, ether4: ny_ingenieria}
     configure:
       users:
@@ -365,9 +366,8 @@ nodes:
     type: switch
     stage: 3
     after: [rta3]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas, ether4: tk_ventas}
     configure:
       users:
@@ -378,9 +378,8 @@ nodes:
     type: switch
     stage: 3
     after: [rta4]
-    model: CRS310-8G+2S+IN
-    bocas: cableadas
-    resources: {cores: 1, memory: 256, disk: 1}
+    model: CRS326-24G-2S+RM
+    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria, ether4: tk_ingenieria}
     configure:
       users:

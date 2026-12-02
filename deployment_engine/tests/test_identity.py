@@ -464,6 +464,10 @@ class ElPlan(unittest.TestCase):
         paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
         self.assertEqual(paso["cores"], declarado_cores)
         self.assertEqual(paso["tenia"]["cores"], 0)
+        # El paso dice cuántas tarjetas tiene el invitado: el arranque que provoca se
+        # espera con un tope derivado de ellas, y el paso no lleva su lista completa.
+        self.assertEqual(paso["tarjetas"],
+                         len(next(n for n in plan["nodes"] if n["vmid"] == 210)["interfaces"]))
         # El paso lleva siempre el estado deseado entero —cores y memoria—, que es lo
         # que se escribe en el config: mandar sólo la mitad deja la otra a expensas de
         # lo que hubiera, y el plan dejaría de decir a qué se converge.
