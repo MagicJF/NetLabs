@@ -62,6 +62,20 @@
 # eso los siete son iguales: el núcleo no es más ancho que las plantas, y el propio
 # laboratorio lo dice en voz alta al desplegar.
 #
+# LAS BOCAS QUE NO LLEVAN CABLE ESTÁN APAGADAS. El aparato las tiene —se ven en su webfig,
+# en su SNMP y en el mapa—, pero el motor las deja administrativamente caídas, que es lo que
+# hace un administrador con los puertos que no usa: un puerto apagado no anuncia un enlace
+# que nadie va a usar, y quien observa el sitio no grita por lo que nunca fue una avería.
+# El estado sale del cableado: la boca con cable está encendida, y en cuanto un cable se
+# declara la boca se vuelve a encender sola. Si alguna vez se quiere lo contrario —una boca
+# de reserva encendida, a la espera de un DAC—, se dice en el equipo:
+#
+#     puertos:
+#       sfp-sfpplus1: up
+#
+# Y apagar una boca cableada es un error que el motor dice antes de desplegar: un cable a un
+# puerto apagado no lleva tráfico.
+#
 # Y el cableado NO USA NINGUNA BOCA DE FIBRA: cada punta de cada cable va a un `etherN`.
 # Las jaulas de 10G existen en el aparato y se emulan como lo que son —`sfp-sfpplus1` y
 # `sfp-sfpplus2`, caídas y visibles— pero ninguna lleva cable, así que aquí no hay ni un

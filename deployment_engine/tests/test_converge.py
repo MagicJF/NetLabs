@@ -1059,8 +1059,9 @@ class ElSwitchConmuta(unittest.TestCase):
         }
         ops = converge.ros_ops(nodo, actual, "clave", {}, None)
         # Sólo la renombrada: ni un alta que ya estaba, ni una baja del puerto válido.
-        self.assertEqual([(o["method"], o["path"]) for o in ops],
-                         [("PATCH", "/rest/interface/*1")])
+        # (La boca libre que queda apagada es otra área y se prueba en test_modelos.)
+        renombradas = [(o["method"], o["path"]) for o in ops if "name" in (o["body"] or {})]
+        self.assertEqual(renombradas, [("PATCH", "/rest/interface/*1")])
         self.assertEqual(ops[0]["body"]["name"], "sfp-sfpplus1")
 
 
@@ -1104,8 +1105,9 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
     @staticmethod
     def renombradas(ops):
         """Sólo las llamadas de renombrada, en el orden en que se van a ejecutar."""
-        return [(o["path"], o["body"].get("name")) for o in ops
-                if o["path"].startswith("/rest/interface/") and "/bridge" not in o["path"]]
+        return [(o["path"], o["body"]["name"]) for o in ops
+                if o["path"].startswith("/rest/interface/") and "/bridge" not in o["path"]
+                and "name" in (o["body"] or {})]
 
     def test_renombrar_una_boca_no_repite_la_direccion_que_ya_lleva(self):
         """La dirección que ya vive en `ether1` no se vuelve a dar de alta en `sfp1`.
