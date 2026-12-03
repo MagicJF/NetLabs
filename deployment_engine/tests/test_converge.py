@@ -137,6 +137,19 @@ class LasBocasEnSuSitio(unittest.TestCase):
         self.assertEqual(dicho["faltan"], ["ether3"])
         self.assertEqual(dicho["corridas"], [])
 
+    def test_una_boca_que_falta_en_medio_se_nombra_aunque_la_lista_no_encoga(self):
+        # La tarjeta de gestión ocupa un sitio en la lista: con `ether2` ausente y la de
+        # gestión presente hay tantas tarjetas como bocas, y contar por longitud decía
+        # «no falta ninguna» —el apply seguía y reventaba al añadir `ether2` al puente—.
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether3", "ether3"), ("mgmt", "ether4")))
+        self.assertEqual(dicho["faltan"], ["ether2"])
+        # La boca que no está no se cuenta ADEMÁS como corrida: un defecto, un aviso. La 3
+        # sí lo está y su tarjeta es la del cuarto sitio de fábrica, así que se dice.
+        self.assertEqual(dicho["corridas"],
+                         ["la boca 3 la numera ether4 y su aparato la llama ether3"])
+
 
 class LaPataDeGestionSeRenombra(unittest.TestCase):
     """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0032).

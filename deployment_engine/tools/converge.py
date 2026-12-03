@@ -177,12 +177,17 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     if not tarjetas:
         return {"faltan": [], "corridas": []}
     fabricas = [str(i.get("default-name") or i.get("name") or "") for i in tarjetas]
+    # Una boca falta cuando no hay ninguna tarjeta con el nombre de fábrica que le toca. Se
+    # busca por ese nombre y no por la longitud de la lista: una boca que falta en MEDIO
+    # —y no al final— deja la lista con el mismo tamaño y antes se colaba (medido por
+    # revisión: tres tarjetas con `ether2` ausente daban «no falta ninguna»).
     faltan = [nombre for sitio, nombre in enumerate(modelo, start=1)
-              if sitio > len(tarjetas)]
+              if f"ether{sitio}" not in fabricas]
     corridas = [
         f"la boca {sitio} la numera {fabricas[sitio - 1]} y su aparato la llama {nombre}"
         for sitio, nombre in enumerate(modelo, start=1)
-        if sitio <= len(tarjetas) and fabricas[sitio - 1] != f"ether{sitio}"
+        if sitio <= len(tarjetas) and f"ether{sitio}" in fabricas
+        and fabricas[sitio - 1] != f"ether{sitio}"
     ]
     return {"faltan": faltan, "corridas": corridas}
 
