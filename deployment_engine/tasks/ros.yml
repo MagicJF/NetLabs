@@ -193,30 +193,32 @@
   ansible.builtin.set_fact:
     ros_bocas: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"
 
-- name: "AVISO · {{ router.name }} numera sus bocas en otro orden"
-  ansible.builtin.debug:
-    msg: >-
-      {{ router.name }}: el aparato tiene todas sus bocas y las numera en otro orden
-      ({{ ros_bocas.corridas | join('; ') }}). Cada cable va a la boca que le toca; el
-      número con el que las enseña la vista no es el de su sitio.
-  when: ros_bocas.corridas | length > 0
+- name: "RouterOS · ¿numera {{ router.name }} sus bocas en su sitio?"
+  ansible.builtin.set_fact:
+    ros_bocas_mal: >-
+      {{ (ros_bocas.corridas | length > 0) or (ros_bocas.faltan | length > 0) }}
 
-- name: "RouterOS · a {{ router.name }} le falta una boca que un cable usa"
+# Rehacer es lo ÚNICO que se ha medido que endereza la numeración: apagar y arrancar el
+# mismo aparato lo deja igual de torcido (probado dos veces), y uno rehecho desde cero salió
+# en su sitio. Se hace antes de escribirle nada, así que se pierde el cuerpo y no la
+# configuración. Con tope: si a la tercera sigue torcido, se para y se dice.
+- name: "RouterOS · {{ router.name }} tiene que nacer otra vez para numerar en su sitio"
+  include_tasks: rehacer_bocas.yml
+  when:
+    - ros_bocas_mal | bool
+    - (ros_intentos | default({})).get(router.name, 0) < (ros_reintentos | default(3) | int)
+
+- name: "RouterOS · {{ router.name }} no numera sus bocas en su sitio"
   ansible.builtin.fail:
     msg: >-
-      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }} y entre ellas hay
-      bocas con cable: el aparato no es el que el laboratorio declara. Se rehace el
-      aparato (destroy y apply); apagarlo no lo arregla.
-  when: >-
-    ros_bocas.faltan | intersect(
-      router.interfaces | selectattr('network') | map(attribute='name') | list) | length > 0
-
-- name: "AVISO · {{ router.name }} no enumera todas sus bocas libres"
-  ansible.builtin.debug:
-    msg: >-
-      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }}; son bocas libres,
-      así que ningún cable las usa. El aparato se queda con las que tiene.
-  when: ros_bocas.faltan | length > 0
+      {{ router.name }} se ha rehecho {{ (ros_intentos | default({})).get(router.name, 0) }} veces y sigue sin
+      numerar sus bocas en su sitio ({{ (ros_bocas.corridas + ros_bocas.faltan) | join('; ') }}).
+      Es el hipervisor repartiendo las ranuras de las tarjetas, no algo que el motor pueda
+      escribir; ver docs/decisiones/0041. Se para aquí en vez de dar por bueno un aparato
+      que la vista numera distinto de como lo declara el laboratorio.
+  when:
+    - ros_bocas_mal | bool
+    - (ros_intentos | default({})).get(router.name, 0) >= (ros_reintentos | default(3) | int)
 
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
   block:
@@ -244,6 +246,29 @@
   ansible.builtin.debug:
     msg: "{{ ros_ops | map(attribute='effect') | list }}"
   when: ros_ops | length > 0
+
+# Un CHR recién nacido atiende las LECTURAS antes que las ESCRITURAS: medido en un aparato
+# recreado —las 26 primeras escrituras entraron y las siguientes, las que crean el puente,
+# volvieron 400 hasta que el aparato terminó de arrancar—. Se sondea con una escritura que
+# no cambia nada (poner la identidad que ya tiene) en vez de esperar a ciegas.
+- name: "RouterOS · esperar a que {{ router.name }} admita escrituras"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity/set"
+    method: POST
+    body_format: json
+    body: {name: "{{ router.name }}"}
+    url_username: "{{ ros_user }}"
+    url_password: "{{ ros_clave }}"
+    force_basic_auth: true
+    status_code: [200]
+    timeout: 30
+  register: ros_escritura
+  changed_when: false
+  failed_when: false
+  ignore_errors: true
+  until: ros_escritura.status | default(0) == 200
+  retries: 40
+  delay: 5
 
 - name: "RouterOS · escribir en {{ router.name }}"
   block:
