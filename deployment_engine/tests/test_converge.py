@@ -149,6 +149,16 @@ class LasBocasEnSuSitio(unittest.TestCase):
             ("mgmt", "ether4", "*5"), ("sfp-sfpplus1", "ether3", "*4")))
         self.assertEqual(dicho, {"faltan": [], "corridas": []})
 
+    def test_el_orden_es_numerico_cruzando_el_salto_de_la_letra(self):
+        # El `.id` es hexadecimal: `*9`, `*A`, `*B`, `*10`. Ordenado como texto, `*10` se
+        # colaría el primero y un switch de 27 tarjetas —que cruza ese salto— quedaría con
+        # las bocas corridas sin estarlo.
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
+            ("mgmt", "ether4", "*10"), ("ether1", "ether1", "*9"),
+            ("ether3", "ether3", "*B"), ("ether2", "ether2", "*A")))
+        self.assertEqual(dicho, {"faltan": [], "corridas": []})
+
     def test_una_boca_de_menos_se_nombra(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
         dicho = converge.bocas_descolocadas(aparato, self.leido(
