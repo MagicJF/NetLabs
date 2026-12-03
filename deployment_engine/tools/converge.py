@@ -4115,9 +4115,13 @@ def netxms_mapa_ops(lab: dict, nodes: list[dict], censo: list | None, actual: di
     # llamarlo «áreas» es contar mal lo que se está mirando.
     cajas = sum(1 for e in deseado["elements"] if int(e.get("type") or 0) == mapa.ELEMENTO_ADORNO)
     rotulos = sum(1 for e in deseado["elements"] if int(e.get("type") or 0) == mapa.ELEMENTO_TEXTO)
+    # La vista sabe qué objetos existen: sin eso, un equipo que alguien colocó a mano en el
+    # mapa no se distingue de un resto de un objeto borrado, y el siguiente `apply` lo barría.
+    vivos = {int(o["id"]) for o in censo or [] if (o or {}).get("id")}
     cuenta = {"equipos": len(objetos), "interfaces": cuantas, "cables": len(deseado["links"]),
-              "areas": cajas, "rotulos": rotulos}
-    escribir = mapa.que_escribir(actual, deseado, netxms_huella_guardada(comentarios))
+              "areas": cajas, "rotulos": rotulos,
+              "ajenos": mapa.iconos_ajenos(actual, deseado, vivos)}
+    escribir = mapa.que_escribir(actual, deseado, netxms_huella_guardada(comentarios), vivos)
     banderas = netxms_mapa_banderas(objeto)
     if not escribir["dibujo"] and not escribir["huella"] and banderas is None:
         return {"ops": [], "pendientes": faltan, "motivo": escribir["motivo"], **cuenta}

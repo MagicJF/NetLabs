@@ -645,7 +645,8 @@ def huella(mapa: dict | None) -> str:
     return hashlib.sha1(json.dumps(contenido, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "") -> dict:
+def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "",
+                 vivos: set | None = None) -> dict:
     """Qué hay que escribir del mapa —el dibujo, su huella o nada— y por qué.
 
     Manda quien lo ha ajustado a mano: si lo que la vista tiene dibujado no es lo que el
@@ -660,6 +661,11 @@ def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "") 
     cuando el dibujo ya es el del plano, no se reescribe: sólo se pone su huella. Y sin
     huella —un mapa de antes de esta regla— pasa lo mismo: está bien dibujado y le falta
     la marca del motor, que es lo único que falta para protegerlo.
+
+    Un icono que apunta a un objeto que **ya no existe** es un resto, y el mapa se redibuja;
+    uno que apunta a un objeto **vivo** que el plano no declara es un equipo ajeno, y ahí manda
+    quien lo puso: no se redibuja y se dice cuántos son. Sin la lista de vivos (`censo`) los dos
+    casos son indistinguibles y se sigue juzgando por el plano, como antes.
     """
     if not actual:
         return {"dibujo": True, "huella": True, "motivo": "no hay mapa todavía"}
@@ -670,7 +676,7 @@ def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "") 
             return {"dibujo": False, "huella": False, "motivo": "ya es el del plano"}
         return {"dibujo": False, "huella": True,
                 "motivo": "la huella no cuadraba" if huella_guardada else "faltaba la huella"}
-    if _tiene_iconos_muertos(actual, deseado):
+    if _tiene_iconos_muertos(actual, deseado, vivos):
         # Un icono que apunta a un objeto que ya no existe no lo ha puesto nadie a mano: es un
         # resto. Pasa al retirar la ficha de un aparato y volver a darla de alta —la vista deja
         # el icono apuntando al objeto borrado y se lleva por delante sus cables—, y sin esta
@@ -682,13 +688,43 @@ def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "") 
         # se respeta y el equipo nuevo entra cuando el mapa se redibuje por otra razón—.
         return {"dibujo": True, "huella": True,
                 "motivo": "el mapa conserva iconos de equipos que ya no existen"}
+    ajenos = iconos_ajenos(actual, deseado, vivos)
+    if ajenos:
+        # Un icono que apunta a un objeto VIVO que el plano no declara no es un resto: es un
+        # equipo que alguien dio de alta en la vista y colocó en el mapa a mano. Redibujar lo
+        # borraría —el `PUT` reemplaza el dibujo entero—, así que manda quien lo puso, igual
+        # que con cualquier otro ajuste, y se dice cuántos son.
+        return {"dibujo": False, "huella": False,
+                "motivo": f"el mapa tiene {ajenos} equipo(s) que este laboratorio no declara"}
     if cuadra or not huella_guardada:
         # Sin huella no se puede acusar a nadie de haber tocado lo que nadie tocó.
         return {"dibujo": True, "huella": True, "motivo": "el plano ha cambiado"}
     return {"dibujo": False, "huella": False, "motivo": "ajustado a mano"}
 
 
-def _tiene_iconos_muertos(actual: dict | None, deseado: dict | None) -> bool:
+def iconos_ajenos(actual: dict | None, deseado: dict | None,
+                  vivos: set | None = None) -> int:
+    """Cuántos equipos del mapa NO declara el plano y siguen existiendo en la vista.
+
+    Sin la lista de objetos vivos no se puede distinguir un equipo ajeno de un resto, y se
+    devuelve 0: el motor no acusa a nadie de lo que no puede saber.
+    """
+    if not actual or not deseado or vivos is None:
+        return 0
+    del_plano = {int(e.get("objectId") or 0) for e in deseado.get("elements") or []
+                 if int(e.get("type") or 0) == ELEMENTO_OBJETO}
+    return sum(1 for oid in _iconos_de_objeto(actual)
+               if oid in vivos and oid not in del_plano)
+
+
+def _iconos_de_objeto(mapa: dict | None) -> list[int]:
+    """Los objetos a los que apunta cada icono del mapa, en el orden en que están."""
+    return [int(e.get("objectId") or 0) for e in (mapa or {}).get("elements") or []
+            if int(e.get("type") or 0) == ELEMENTO_OBJETO]
+
+
+def _tiene_iconos_muertos(actual: dict | None, deseado: dict | None,
+                          vivos: set | None = None) -> bool:
     """¿El mapa que hay conserva iconos de equipos que el plano ya no conoce?
 
     Se compara por el objeto al que apunta cada icono, no por su número ni por su posición:
@@ -698,12 +734,17 @@ def _tiene_iconos_muertos(actual: dict | None, deseado: dict | None) -> bool:
     """
     if not actual or not deseado:
         return False
-    vivos = {int(e.get("objectId") or 0) for e in deseado.get("elements") or []
-             if int(e.get("type") or 0) == ELEMENTO_OBJETO}
-    for elemento in actual.get("elements") or []:
-        if int(elemento.get("type") or 0) != ELEMENTO_OBJETO:
-            continue
-        if int(elemento.get("objectId") or 0) not in vivos:
+    del_plano = {int(e.get("objectId") or 0) for e in deseado.get("elements") or []
+                 if int(e.get("type") or 0) == ELEMENTO_OBJETO}
+    # Con la lista de vivos, un icono de un equipo que el plano no declara pero que EXISTE en
+    # la vista no es un resto: es uno que alguien dio de alta y colocó a mano. Se cuenta
+    # aparte (`iconos_ajenos`) y el mapa no se toca. Sin esa lista sólo se puede juzgar por el
+    # plano, que es lo que se hacía antes de saber quién está vivo.
+    for oid in _iconos_de_objeto(actual):
+        if vivos is None:
+            if oid not in del_plano:
+                return True
+        elif oid not in set(vivos):
             return True
     return False
 
