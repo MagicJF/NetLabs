@@ -28,15 +28,20 @@ número.
 
 ## Lo que se midió (y lo que se descartó con la medida)
 
-- **Apagar y arrancar el invitado no lo arregla.** Se probó: el orden no cambia con un ciclo de
-  encendido. Y peor: un apagado forzado de un CHR **se llevó por delante su configuración** —volvió
-  con identidad `CHR` y sin usuario—, y el motor escribió después sobre un puente que ya no existía
-  (`400 input does not match any value of bridge`). El remedio hacía más daño que el defecto.
+- **Apagar y arrancar el invitado no lo arregla.** Se probó sobre un aparato ya torcido y siguió
+  torcido: el ciclo de encendido no le devuelve el orden. Y peor: un apagado forzado de un CHR **se
+  llevó por delante su configuración** —volvió con identidad `CHR` y sin usuario—, y el motor escribió
+  después sobre un puente que ya no existía (`400 input does not match any value of bridge`). El
+  remedio hacía más daño que el defecto.
 - **El orden no viene de cómo el laboratorio declara los cables.** Los dos aparatos que salieron
   bien tienen la misma forma de plan que los doce torcidos.
-- **El orden no está en manos del invitado.** El hipervisor escribe las tarjetas en su config y el
-  invitado las enumera al arrancar; apagar, arrancar o renombrar no cambia ni una coma de ese
-  orden. Ref: `netlabs_bocas_descolocadas` compara el `default-name` de fábrica contra el puesto,
+- **El orden ni siquiera es estable entre arranques.** Medido hoy: `swa3` y `swa4` salieron con sus 26
+  bocas en orden en el primer despliegue y, dos pasadas después —sin recrearlas—, ya numeraban la 25
+  como `ether27` y la 26 como `ether25`. Los nombres siguen siendo los de su tarjeta; el número que
+  enseña la vista se mueve solo. Esto descarta cualquier arreglo que consista en «dejarlo bien una vez».
+- **El orden no está en manos del invitado.** Lo fija cómo el hipervisor escribe las tarjetas en su
+  config, y el invitado se limita a enumerarlas al arrancar: ni apagar, ni arrancar, ni renombrar lo
+  ponen en el orden que uno quiera — el aparato no obedece, y a veces ni se mantiene (punto anterior). Ref: `netlabs_bocas_descolocadas` compara el `default-name` de fábrica contra el puesto,
   que es el único dato que sobrevive a la renombrada.
 
 ## Las opciones
@@ -63,3 +68,6 @@ respuesta es (2) con el porqué escrito aquí, porque (1) no es una norma sino u
 
 Mientras no se decida, el motor **no miente ni se para**: dice en voz alta qué bocas numera en otro
 orden (`AVISO` en el informe) y para el `apply` sólo cuando falta una boca **que un cable usa**.
+
+La segunda medida —que el mismo aparato pase de ordenado a torcido sin que nadie lo toque— es la que
+más pesa: no hay «dejarlo bien una vez» posible, porque el número no se queda donde se le deja.
