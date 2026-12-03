@@ -90,7 +90,7 @@ class Interfaces(unittest.TestCase):
 
 
 class LasBocasEnSuSitio(unittest.TestCase):
-    """Una tarjeta que el invitado enumera tarde deja las bocas corridas: el número miente."""
+    """Bocas corridas y bocas que faltan: se separan porque no pesan igual."""
 
     def aparato(self, *nombres, gestion=True):
         tarjetas = [{"index": k, "name": n, "network": "lan"} for k, n in enumerate(nombres)]
@@ -108,34 +108,47 @@ class LasBocasEnSuSitio(unittest.TestCase):
         aparato = self.aparato("ether1", "ether2", "ether3")
         self.assertEqual(converge.bocas_descolocadas(aparato, self.leido(
             ("ether1", "ether1"), ("ether2", "ether2"), ("ether3", "ether3"),
-            ("mgmt", "ether4"))), [])
+            ("mgmt", "ether4"))), {"faltan": [], "corridas": []})
 
     def test_un_aparato_recien_nacido_no_canta_sus_sfp_sin_renombrar(self):
         # La comprobación corre ANTES de renombrar: los SFP todavía se llaman
         # `ether25`/`ether26` y su boca final no existe aún. Mirar el nombre puesto acusaba
-        # al aparato de tener las bocas corridas sin tenerlas (medido en swc3).
+        # al aparato de tener las bocas corridas sin tenerlas (medido).
         aparato = self.aparato("ether1", "ether2", "sfp-sfpplus1")
         self.assertEqual(converge.bocas_descolocadas(aparato, self.leido(
             ("ether1", "ether1"), ("ether2", "ether2"), ("ether3", "ether3"),
-            ("mgmt", "ether4"))), [])
+            ("mgmt", "ether4"))), {"faltan": [], "corridas": []})
 
-    def test_una_boca_que_llega_la_ultima_desplaza_a_las_demas(self):
-        # El caso medido en swa2: `ether20` reaparece al final, así que la vigésima
-        # tarjeta lleva el nombre de fábrica de la decimonovena.
+    def test_una_boca_que_llega_la_ultima_deja_las_demas_corridas(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
-        problemas = converge.bocas_descolocadas(aparato, self.leido(
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
             ("ether1", "ether1"), ("ether3", "ether3"), ("ether2", "ether2"),
             ("mgmt", "ether4")))
-        self.assertEqual(problemas, [
+        self.assertEqual(dicho["faltan"], [])
+        self.assertEqual(dicho["corridas"], [
             "la boca 2 la numera ether3 y su aparato la llama ether2",
             "la boca 3 la numera ether2 y su aparato la llama ether3",
         ])
 
-    def test_una_boca_de_menos_se_canta_por_su_nombre(self):
+    def test_una_boca_de_menos_se_nombra(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
-        problemas = converge.bocas_descolocadas(aparato, self.leido(
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
             ("ether1", "ether1"), ("ether2", "ether2")))
-        self.assertEqual(problemas, ["no hay boca 3: su aparato la llama ether3"])
+        self.assertEqual(dicho["faltan"], ["ether3"])
+        self.assertEqual(dicho["corridas"], [])
+
+    def test_una_boca_que_falta_en_medio_se_nombra_aunque_la_lista_no_encoga(self):
+        # La tarjeta de gestión ocupa un sitio en la lista: con `ether2` ausente y la de
+        # gestión presente hay tantas tarjetas como bocas, y contar por longitud decía
+        # «no falta ninguna» —el apply seguía y reventaba al añadir `ether2` al puente—.
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether3", "ether3"), ("mgmt", "ether4")))
+        self.assertEqual(dicho["faltan"], ["ether2"])
+        # La boca que no está no se cuenta ADEMÁS como corrida: un defecto, un aviso. La 3
+        # sí lo está y su tarjeta es la del cuarto sitio de fábrica, así que se dice.
+        self.assertEqual(dicho["corridas"],
+                         ["la boca 3 la numera ether4 y su aparato la llama ether3"])
 
 
 class LaPataDeGestionSeRenombra(unittest.TestCase):

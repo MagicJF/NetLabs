@@ -149,45 +149,47 @@ def management_interface_name(node: dict) -> str | None:
     return gestión.get("default_name") or f"ether{gestión['index'] + 1}"
 
 
-def bocas_descolocadas(node: dict, interfaces: list | None) -> list[str]:
-    """Qué bocas del aparato no están donde su modelo dice, por su número.
+def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
+    """Qué bocas del aparato no están donde su modelo dice: las que faltan y las corridas.
 
-    RouterOS numera sus interfaces por ORDEN DE CREACIÓN, y el `ifIndex` con el que las
-    ve el servicio de gestión es ese número. Una tarjeta que el invitado no enumera en su
-    primer arranque —un aparato con veintisiete tarjetas no siempre las ve todas— deja al
-    aparato con una boca de menos, y la que llega tarde entra AL FINAL: el nombre sigue
-    siendo el suyo, pero los números de las demás ya no coinciden con su sitio. El plano y
-    la vista dicen entonces `boca 20` y enseñan `ether19`, que es una mentira con la firma
-    del hipervisor, no del laboratorio.
+    RouterOS numera sus interfaces por el orden en que las crea, y el `ifIndex` con el que
+    las ve el servicio de gestión es ese número. Cuando el invitado no enumera todas sus
+    tarjetas al arrancar, la que llega tarde entra AL FINAL: las bocas quedan corridas,
+    con su nombre bueno y su número cambiado. Y una que no llega deja el aparato con una
+    boca de menos.
 
-    Se comprueba el ORDEN, no sólo la cuenta: una boca puede faltar y otra estar de más.
-    La comparación es contra las bocas del modelo en su orden, y las tarjetas se toman del
-    mismo orden en que el equipo las enumera (la lectura de `/rest/interface`).
+    Se devuelven las dos cosas por separado porque no pesan igual:
+    - `faltan`: bocas del modelo que el aparato no tiene. Si es una boca cableada, el
+      laboratorio no es el que declara y el `apply` se para.
+    - `corridas`: están todas, pero el orden no es el de fábrica. El nombre de cada cable
+      sigue siendo el suyo; lo que no cuadra es el número que enseña la vista.
+
+    Se compara por el nombre de FÁBRICA (`default-name`) y no por el puesto: esta
+    comprobación corre ANTES de renombrar, así que en un aparato recién nacido los SFP aún
+    se llaman `ether25`/`ether26` y sus bocas finales no existen todavía. Y el nombre de
+    fábrica es justo el que numera: RouterOS lo asigna por orden de creación.
     """
     modelo = [str(i.get("name")) for i in node.get("interfaces") or []
               if not i.get("management") and i.get("name")]
     if not modelo:
-        return []
-    # La tarjeta se reconoce por su nombre de FÁBRICA (`default-name`), no por el que el
-    # motor le pone después: esta comprobación corre ANTES de renombrar, así que en un
-    # aparato recién nacido los SFP aún se llaman `ether25`/`ether26` y sus bocas finales
-    # todavía no existen. Y es el nombre de fábrica el que numera el aparato: RouterOS lo
-    # asigna por orden de creación, que es justo lo que se quiere comprobar.
+        return {"faltan": [], "corridas": []}
     tarjetas = [i for i in interfaces or [] if str(i.get("type")) == "ether"]
     if not tarjetas:
-        return []
-    problemas: list[str] = []
-    for sitio, nombre in enumerate(modelo, start=1):
-        if sitio > len(tarjetas):
-            problemas.append(f"no hay boca {sitio}: su aparato la llama {nombre}")
-            continue
-        fabrica = str(tarjetas[sitio - 1].get("default-name")
-                      or tarjetas[sitio - 1].get("name") or "")
-        if fabrica != f"ether{sitio}":
-            problemas.append(
-                f"la boca {sitio} la numera {fabrica} y su aparato la llama {nombre}"
-            )
-    return problemas
+        return {"faltan": [], "corridas": []}
+    fabricas = [str(i.get("default-name") or i.get("name") or "") for i in tarjetas]
+    # Una boca falta cuando no hay ninguna tarjeta con el nombre de fábrica que le toca. Se
+    # busca por ese nombre y no por la longitud de la lista: una boca que falta en MEDIO
+    # —y no al final— deja la lista con el mismo tamaño y antes se colaba (medido por
+    # revisión: tres tarjetas con `ether2` ausente daban «no falta ninguna»).
+    faltan = [nombre for sitio, nombre in enumerate(modelo, start=1)
+              if f"ether{sitio}" not in fabricas]
+    corridas = [
+        f"la boca {sitio} la numera {fabricas[sitio - 1]} y su aparato la llama {nombre}"
+        for sitio, nombre in enumerate(modelo, start=1)
+        if sitio <= len(tarjetas) and f"ether{sitio}" in fabricas
+        and fabricas[sitio - 1] != f"ether{sitio}"
+    ]
+    return {"faltan": faltan, "corridas": corridas}
 
 
 def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
