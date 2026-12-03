@@ -59,6 +59,11 @@ por_defecto:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
+  router:
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
 
 nodes:
   # El switch del núcleo: tres patas, una por router. No declara dirección de
@@ -86,10 +91,7 @@ nodes:
         - {destination: 10.48.13.0/24, gateway: 10.48.0.13}
       dhcp_server:
         - {network: ventas, pool: 10.48.11.100-10.48.11.199, gateway: 10.48.11.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta2
     stage: 2
@@ -106,10 +108,7 @@ nodes:
         - {destination: 10.48.13.0/24, gateway: 10.48.0.13}
       dhcp_server:
         - {network: almacen, pool: 10.48.12.100-10.48.12.199, gateway: 10.48.12.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta3
     stage: 2
@@ -126,10 +125,7 @@ nodes:
         - {destination: 10.48.12.0/24, gateway: 10.48.0.12}
       dhcp_server:
         - {network: taller, pool: 10.48.13.100-10.48.13.199, gateway: 10.48.13.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # El switch de cada departamento: conmuta entre el router y sus puestos. Todas sus
   # patas son de su red; la de gestión va fuera del puente y no se declara.

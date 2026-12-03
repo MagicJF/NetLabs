@@ -147,6 +147,10 @@ por_defecto:
       snmp: {enabled: true}
   router:
     model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
   workstation:
     configure:
       agente: {enabled: true}
@@ -177,10 +181,7 @@ nodes:
       routes:
         - {destination: 10.80.0.0/16, gateway: 192.0.2.2}
         - {destination: 10.81.0.0/16, gateway: 192.0.2.3}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   # Tres patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
@@ -210,10 +211,7 @@ nodes:
       # que sirve su DHCP lo aprenden como servidor y no hay que tocarles nada. Con qué
       # resolutor aguas arriba lo hace es del entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rte2
     stage: 1
@@ -234,10 +232,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de la red de cada sede: aquí se juntan el borde y los dos routers --
   # Un switch no enruta: conmuta. Tres cables de cobre —el borde y los dos routers de
@@ -271,10 +266,7 @@ nodes:
         - {network: ny_ventas, pool: 10.80.55.100-10.80.55.199, gateway: 10.80.55.1}
       # Resuelve hacia fuera: es lo que hace que un puesto resuelva nombres.
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta2
     stage: 2
@@ -290,10 +282,7 @@ nodes:
       dhcp_server:
         - {network: ny_ingenieria, pool: 10.80.66.100-10.80.66.199, gateway: 10.80.66.1}
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta3
     stage: 2
@@ -309,10 +298,7 @@ nodes:
       dhcp_server:
         - {network: tk_ventas, pool: 10.81.55.100-10.81.55.199, gateway: 10.81.55.1}
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta4
     stage: 2
@@ -328,10 +314,7 @@ nodes:
       dhcp_server:
         - {network: tk_ingenieria, pool: 10.81.66.100-10.81.66.199, gateway: 10.81.66.1}
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
   # Cuatro cables de cobre —el router, los dos puestos y el servidor— sobre ocho bocas de
