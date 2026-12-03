@@ -663,10 +663,42 @@ def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "") 
             return {"dibujo": False, "huella": False, "motivo": "ya es el del plano"}
         return {"dibujo": False, "huella": True,
                 "motivo": "la huella no cuadraba" if huella_guardada else "faltaba la huella"}
+    if _tiene_iconos_muertos(actual, deseado):
+        # Un icono que apunta a un objeto que ya no existe no lo ha puesto nadie a mano: es un
+        # resto. Pasa al retirar la ficha de un aparato y volver a darla de alta —la vista deja
+        # el icono apuntando al objeto borrado y se lleva por delante sus cables—, y sin esta
+        # salida la huella no cuadraría, el mapa se quedaría congelado con el hueco y el motor
+        # acusaría a una persona de algo que hizo la propia vista.
+        #
+        # Se mira por referencias muertas y no por equipos que faltan: al AÑADIR un equipo al
+        # plano también «falta» uno en el mapa, y ahí manda quien lo movió a mano —su reparto
+        # se respeta y el equipo nuevo entra cuando el mapa se redibuje por otra razón—.
+        return {"dibujo": True, "huella": True,
+                "motivo": "el mapa conserva iconos de equipos que ya no existen"}
     if cuadra or not huella_guardada:
         # Sin huella no se puede acusar a nadie de haber tocado lo que nadie tocó.
         return {"dibujo": True, "huella": True, "motivo": "el plano ha cambiado"}
     return {"dibujo": False, "huella": False, "motivo": "ajustado a mano"}
+
+
+def _tiene_iconos_muertos(actual: dict | None, deseado: dict | None) -> bool:
+    """¿El mapa que hay conserva iconos de equipos que el plano ya no conoce?
+
+    Se compara por el objeto al que apunta cada icono, no por su número ni por su posición:
+    los números los reparte la vista y las posiciones se mueven a mano sin dejar de ser el
+    mismo mapa. Un icono que apunta a un objeto que no está entre los equipos del plano es un
+    resto de algo que ya no existe, y con él se fueron sus cables.
+    """
+    if not actual or not deseado:
+        return False
+    vivos = {int(e.get("objectId") or 0) for e in deseado.get("elements") or []
+             if int(e.get("type") or 0) == ELEMENTO_OBJETO}
+    for elemento in actual.get("elements") or []:
+        if int(elemento.get("type") or 0) != ELEMENTO_OBJETO:
+            continue
+        if int(elemento.get("objectId") or 0) not in vivos:
+            return True
+    return False
 
 
 def esta_al_dia(actual: dict | None, deseado: dict) -> bool:

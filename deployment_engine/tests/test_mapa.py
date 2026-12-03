@@ -265,6 +265,49 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         self.assertFalse(escribir["huella"], "se ha sellado un dibujo que no es del motor")
         self.assertEqual(escribir["motivo"], "ajustado a mano")
 
+    def test_un_mapa_con_iconos_de_objetos_que_ya_no_existen_se_redibuja(self):
+        """Un resto no es un ajuste: lo dejó la vista al desaparecer el objeto del aparato.
+
+        Medido: al retirar la ficha de cuatro equipos y volver a darla de alta, la vista dejó
+        sus cuatro iconos apuntando a objetos borrados y se llevó por delante sus diez cables;
+        la huella dejó de cuadrar, el motor concluyó «ajustado a mano» y el mapa se quedó
+        congelado con el hueco. El `apply` decía `changed=0`.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        deseado = mapa.contenido(lab, svg, con_vista_toda(lab))
+        sello = mapa.huella(deseado)
+        roto = json.loads(json.dumps(deseado))
+        icono = [e for e in roto["elements"] if e.get("type") == 1][0]
+        # El aparato renació con otro objeto: el icono sigue apuntando al que ya no está.
+        icono["objectId"] = 999999
+        roto["links"] = [l for l in roto["links"]
+                         if icono["id"] not in (l.get("element1"), l.get("element2"))]
+        escribir = mapa.que_escribir(roto, deseado, sello)
+        self.assertTrue(escribir["dibujo"], "el mapa con restos se ha quedado congelado")
+        self.assertEqual(escribir["motivo"],
+                         "el mapa conserva iconos de equipos que ya no existen")
+
+    def test_anadir_un_equipo_no_borra_el_mapa_ajustado_a_mano(self):
+        """Añadir un equipo al plano no es un resto: manda quien movió los iconos.
+
+        El equipo nuevo entra cuando el mapa se redibuje por otra razón (el plano cambió o
+        nadie lo había tocado); redibujar por su llegada borraría el reparto de una persona.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        con_vista = con_vista_toda(lab)
+        deseado = mapa.contenido(lab, svg, con_vista)
+        sello = mapa.huella(deseado)
+        viejo = json.loads(json.dumps(deseado))
+        # Un mapa de antes: le falta el equipo recién añadido al plano y está movido a mano.
+        fuera = [e for e in viejo["elements"] if e.get("type") == 1][0]
+        viejo["elements"] = [e for e in viejo["elements"] if e.get("id") != fuera["id"]]
+        viejo["elements"][0]["posX"] = viejo["elements"][0]["posX"] + 40
+        escribir = mapa.que_escribir(viejo, deseado, sello)
+        self.assertFalse(escribir["dibujo"], "se ha pisado el mapa de una persona")
+        self.assertEqual(escribir["motivo"], "ajustado a mano")
+
     def test_sin_ajuste_el_mapa_sigue_al_plano(self):
         """La huella guardada distingue «lo tocó una persona» de «cambió el plano»."""
         lab = laboratorio()
