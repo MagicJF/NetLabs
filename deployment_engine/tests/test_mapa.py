@@ -265,6 +265,27 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         self.assertFalse(escribir["huella"], "se ha sellado un dibujo que no es del motor")
         self.assertEqual(escribir["motivo"], "ajustado a mano")
 
+    def test_un_mapa_al_que_le_falta_un_equipo_se_redibuja(self):
+        """Un hueco no es un ajuste: lo hizo la vista al quedarse sin el objeto del aparato.
+
+        Medido: al retirar la ficha de un equipo y volver a darla de alta, NetXMS borró su
+        icono y sus cables; la huella dejó de cuadrar y el mapa se quedó congelado con el
+        hueco, con diez cables menos, acusando a una persona de algo que hizo la vista.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        deseado = mapa.contenido(lab, svg, con_vista_toda(lab))
+        sello = mapa.huella(deseado)
+        # Falta un equipo (el que la vista se llevó) y su cable: el resto sigue igual.
+        roto = json.loads(json.dumps(deseado))
+        fuera = [e for e in roto["elements"] if e.get("type") == 1][0]
+        roto["elements"] = [e for e in roto["elements"] if e.get("id") != fuera["id"]]
+        roto["links"] = [l for l in roto["links"]
+                         if fuera["id"] not in (l.get("element1"), l.get("element2"))]
+        escribir = mapa.que_escribir(roto, deseado, sello)
+        self.assertTrue(escribir["dibujo"], "el mapa con un hueco se ha quedado congelado")
+        self.assertEqual(escribir["motivo"], "al mapa le falta un equipo del plano")
+
     def test_sin_ajuste_el_mapa_sigue_al_plano(self):
         """La huella guardada distingue «lo tocó una persona» de «cambió el plano»."""
         lab = laboratorio()
