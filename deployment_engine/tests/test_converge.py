@@ -180,6 +180,43 @@ class LasBocasEnSuSitio(unittest.TestCase):
                          ["la boca 3 la numera ether4 y su aparato la llama ether3"])
 
 
+class ElRemedioDeLasBocas(unittest.TestCase):
+    """Qué se hace con un aparato que numera mal: rehacerlo o pararlo, nunca destruirlo a ciegas."""
+
+    corridas = {"corridas": ["la boca 2 la numera ether3 y su aparato la llama ether2"],
+                "faltan": []}
+
+    def test_un_aparato_que_ya_existia_no_se_destruye(self):
+        # Rehacer un invitado que ya existía se lleva por delante su configuración, incluidas
+        # las áreas que el laboratorio no declara. Se para y se dice; no se toca.
+        dicho = converge.remedio_de_bocas(self.corridas, recien_nacido=False, intentos=0, tope=3)
+        self.assertEqual(dicho["accion"], "parar_existente")
+        self.assertIn("la boca 2", dicho["motivo"])
+
+    def test_un_aparato_recien_nacido_se_rehace_hasta_el_tope(self):
+        self.assertEqual(
+            converge.remedio_de_bocas(self.corridas, True, 0, 3)["accion"], "rehacer")
+        # Con dos recreaciones hechas aún cabe la tercera; con tres, el tope está agotado.
+        self.assertEqual(
+            converge.remedio_de_bocas(self.corridas, True, 2, 3)["accion"], "rehacer")
+        self.assertEqual(
+            converge.remedio_de_bocas(self.corridas, True, 3, 3)["accion"], "parar_agotado")
+
+    def test_sin_bocas_fuera_de_sitio_no_se_hace_nada(self):
+        dicho = converge.remedio_de_bocas({"corridas": [], "faltan": []}, recien_nacido=True,
+                                          intentos=0, tope=3)
+        self.assertEqual(dicho["accion"], "nada")
+        self.assertEqual(dicho["motivo"], "")
+
+    def test_una_boca_que_falta_tambien_se_remedia(self):
+        # Un aparato al que le falta una tarjeta no es el declarado: cuenta igual que una
+        # boca corrida, y el motivo la nombra.
+        dicho = converge.remedio_de_bocas({"corridas": [], "faltan": ["ether7"]},
+                                          recien_nacido=True, intentos=0, tope=3)
+        self.assertEqual(dicho["accion"], "rehacer")
+        self.assertIn("ether7", dicho["motivo"])
+
+
 class LaPataDeGestionSeRenombra(unittest.TestCase):
     """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0032).
 

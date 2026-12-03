@@ -1,78 +1,85 @@
 # PROPÓSITO:   que un aparato recién nacido numere sus bocas en su sitio, rehaciéndolo
-#              mientras haga falta (con un tope) o diciendo que no se ha podido.
+#              mientras haga falta (con un tope que lleva el bucle de ros.yml) o dejando
+#              que ros.yml diga que no se ha podido.
 # INVARIANTES: se rehace el APARATO, no se apaga: medido —un aparato que sale rotado sigue
 #              rotado tras apagarlo y arrancarlo, y en cambio uno rehecho desde cero salió
-#              en su sitio—. El invitado se rehace antes de que el motor le escriba nada,
-#              así que no se pierde configuración: sólo su cuerpo.
+#              en su sitio—. SÓLO se llama con un invitado nacido en esta misma pasada: uno
+#              que ya existía puede tener configuración de áreas no declaradas, y destruirlo
+#              se la llevaría por delante. Tras recrear se RELEE y se vuelve a mirar el
+#              orden, pero NO se reentra en la configuración: repetir la pasada de escritura
+#              es lo que pedía el alta duplicada del puente (medido). La contraseña no se
+#              sondea aquí: la pone y la comprueba `bocas_en_su_sitio.yml`, que corre antes
+#              de cualquier escritura de configuración.
+# LÍMITES:     no decide si hay que rehacer: eso lo decide `remedio_de_bocas` en ros.yml, y
+#              aquí sólo se obedece esa decisión (el `when` del bloque, no el del include).
+#              No escribe configuración del laboratorio ni espera a ciegas: el tope lo lleva
+#              el `loop` de ros.yml. No se llama con un aparato que no nació en esta pasada.
 # VER:         docs/decisiones/0041-el-numero-de-boca-lo-pone-el-hipervisor.md
 
-- name: "AVISO · {{ router.name }} vuelve a nacer para numerar sus bocas en su sitio"
-  ansible.builtin.debug:
-    msg: >-
-      {{ router.name }} ({{ router.vmid }}) no numera sus bocas en su sitio; se rehace el
-      aparato (intento {{ (ros_intento | default(0) | int) + 1 }} de {{ ros_reintentos | default(3) }}).
-      No se apaga: medido, un aparato rotado sigue rotado después de apagarlo y arrancarlo.
+# La condición va DENTRO del bloque y no en el `include_tasks` que llama a este fichero:
+# el `when` de un include con `loop` se evalúa para todas las vueltas antes de ejecutar
+# ninguna (medido con Ansible 2.22: las tres se programan aunque la primera pase la decisión
+# a «nada»), así que un `when` exterior no cancelaría las recreaciones que quedan. Aquí cada
+# tarea vuelve a mirar la decisión antes de correr, y la vuelta siguiente no destruye un
+# aparato que la anterior ya dejó bien.
+- name: "RouterOS · {{ router.name }} vuelve a nacer para numerar sus bocas en su sitio"
+  block:
+    - name: "AVISO · {{ router.name }} vuelve a nacer para numerar sus bocas en su sitio"
+      ansible.builtin.debug:
+        msg: >-
+          {{ router.name }} ({{ router.vmid }}) no numera sus bocas en su sitio; se rehace el
+          aparato (intento {{ (ros_intentos | default({})).get(router.name, 0) + 1 }} de
+          {{ ros_reintentos | default(3) }}).
+          No se apaga: medido, un aparato rotado sigue rotado después de apagarlo y arrancarlo.
 
-- name: "RouterOS · retirar a {{ router.name }} para volver a crearlo"
-  include_tasks: destroy_guest.yml
-  vars:
-    guest: "{{ router }}"
+    - name: "RouterOS · retirar a {{ router.name }} para volver a crearlo"
+      include_tasks: destroy_guest.yml
+      vars:
+        guest: "{{ router }}"
 
-- name: "RouterOS · volver a crear a {{ router.name }}"
-  include_tasks: create_guest.yml
-  vars:
-    guest: "{{ router }}"
-    ssh_public_key: "{{ publica }}"
+    - name: "RouterOS · volver a crear a {{ router.name }}"
+      include_tasks: create_guest.yml
+      vars:
+        guest: "{{ router }}"
+        ssh_public_key: "{{ publica }}"
 
-- name: "RouterOS · volver a arrancar a {{ router.name }}"
-  include_tasks: bootstrap_router.yml
-  vars:
-    guest: "{{ router }}"
+    - name: "RouterOS · volver a arrancar a {{ router.name }}"
+      include_tasks: bootstrap_router.yml
+      vars:
+        guest: "{{ router }}"
 
-- name: "RouterOS · contar el intento de {{ router.name }}"
-  ansible.builtin.set_fact:
-    ros_intentos_previos: "{{ ros_intentos | default({}) }}"
+    - name: "RouterOS · contar el intento de {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_intentos_previos: "{{ ros_intentos | default({}) }}"
 
-# En dos tareas: un `set_fact` que nombra la misma variable que lee se cuelga con
-# «Recursive loop detected in template» (medido), y deja el hecho envenenado para el resto.
-# Un CHR recién nacido atiende LECTURAS antes que ESCRITURAS: medido, las 26 primeras
-# escrituras de un aparato recién creado entran y las siguientes —las que crean el puente—
-# vuelven 400 hasta que el aparato termina de arrancar. Se sondea con una escritura que no
-# cambia nada (poner la identidad que ya tiene) en vez de esperar a ciegas.
-- name: "RouterOS · esperar a que {{ router.name }} admita escrituras"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
-    method: PATCH
-    body_format: json
-    body: {name: "{{ router.name }}"}
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    status_code: [200]
-    timeout: 30
-  register: ros_escritura
-  changed_when: false
-  failed_when: false
-  ignore_errors: true
-  until: ros_escritura.status | default(0) == 200
-  retries: 40
-  delay: 5
+    # En dos tareas: un `set_fact` que nombra la misma variable que lee se cuelga con
+    # «Recursive loop detected in template» (medido), y deja el hecho envenenado para el resto.
+    - name: "RouterOS · contar el intento de {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_intentos: >-
+          {{ ros_intentos_previos | combine({router.name:
+             ros_intentos_previos.get(router.name, 0) + 1}) }}
 
-- name: "RouterOS · contar el intento de {{ router.name }}"
-  ansible.builtin.set_fact:
-    ros_intentos: >-
-      {{ ros_intentos_previos | combine({router.name:
-         ros_intentos_previos.get(router.name, 0) + 1}) }}
+    # Se relee el interior y se vuelven a mirar las bocas: es justo lo que hay que comprobar
+    # tras el rehacer. No se reentra en ros.yml —ni, por tanto, en sus escrituras—: el bucle de
+    # ros.yml decide, con el resultado de esta lectura, si hace falta otra vuelta.
+    - name: "RouterOS · mirar otra vez las bocas de {{ router.name }}"
+      include_tasks: bocas_en_su_sitio.yml
 
-# Queda apuntado para el registro: un aparato rehecho es otro aparato con el mismo
-# nombre, y su ficha en la vista es la del anterior (por eso la vista lo pinta en rojo
-# aunque conteste). La retira quien registra, antes de darlo de alta otra vez.
-- name: "RouterOS · apuntar que {{ router.name }} se ha rehecho"
-  ansible.builtin.set_fact:
-    ros_rehechos: "{{ (ros_rehechos | default([])) + [router.name] }}"
+    # Queda apuntado para el registro: un aparato rehecho es otro aparato con el mismo
+    # nombre, y su ficha en la vista es la del anterior (por eso la vista lo pinta en rojo
+    # aunque conteste a SNMP). La retira quien registra, antes de darlo de alta otra vez.
+    - name: "RouterOS · apuntar que {{ router.name }} se ha rehecho"
+      ansible.builtin.set_fact:
+        ros_rehechos: "{{ (ros_rehechos | default([])) + [router.name] }}"
 
-- name: "RouterOS · mirar otra vez las bocas de {{ router.name }}"
-  # Sin `vars`: `router: "{{ router }}"` es una variable que se define con sigo misma y
-  # Ansible se cuelga con «Recursive loop detected in template» (medido). El include ya
-  # hereda el contexto de quien lo llama.
-  include_tasks: ros.yml
+    # El resultado de la relectura se traduce otra vez a una decisión, para que el bucle de
+    # ros.yml sepa si sigue o para. Aquí el aparato es por construcción recién nacido.
+    - name: "RouterOS · qué se hace ahora con las bocas de {{ router.name }}"
+      ansible.builtin.set_fact:
+        ros_remedio: >-
+          {{ ros_bocas | netlabs_remedio_de_bocas(
+               true,
+               (ros_intentos | default({})).get(router.name, 0) | int,
+               ros_reintentos | default(3) | int) }}
+  when: ros_remedio.accion == 'rehacer'
