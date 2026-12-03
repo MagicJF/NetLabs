@@ -196,7 +196,9 @@ def bocas_libres(node: dict) -> list[str]:
     if node.get("bocas", "completas") == "cableadas":
         return []
     cableadas = {boca for boca, _ in patas_declaradas(node)}
-    return [b["name"] for b in bocas_de(node) if b["ident"] not in cableadas]
+    gestion = boca_de_gestion(node)
+    return [b["name"] for b in bocas_de(node)
+            if b["ident"] not in cableadas and b["name"] != gestion]
 
 
 def estado_de_bocas(node: dict) -> dict[str, str]:
@@ -217,6 +219,11 @@ def estado_de_bocas(node: dict) -> dict[str, str]:
     """
     ident_de = {b["name"]: b["ident"] for b in bocas_de(node)}
     cableadas = {boca for boca, _ in patas_declaradas(node)}
+    # La boca de gestión lleva cable aunque el laboratorio no lo declare: va al puente de
+    # gestión. Apagarla dejaría el aparato sin la única puerta por la que se le habla.
+    gestion = boca_de_gestion(node)
+    if gestion is not None:
+        cableadas = cableadas | {ident_de.get(gestion)}
     estado: dict[str, str] = {nombre: ("up" if ident in cableadas else "down")
                               for nombre, ident in ident_de.items()}
     # En el plan desplegado el nodo ya trae sus tarjetas resueltas (`interfaces`, cada
@@ -264,6 +271,24 @@ def red_de_pata(node: dict, port) -> str | None:
     return redes[port - 1]
 
 
+def boca_de_gestion(node: dict) -> str | None:
+    """La boca del aparato que lleva el cable de gestión: la ÚLTIMA DE COBRE.
+
+    En un armario de verdad el switch no tiene un puerto «MGMT» aparte: se le lleva un
+    cable desde una de sus bocas al switch de gestión, y se elige la última de cobre para
+    no partir la fila de las útiles. El invitado no gana tarjetas por ello —tiene las de
+    su panel— y desaparece la tarjeta de más que el hipervisor colaba en medio y corría la
+    numeración de las bocas (docs/decisiones/0041).
+
+    Un equipo sin modelo no promete panel: ahí no hay «última boca» que valga, y el motor
+    sigue añadiendo la pata de gestión como tarjeta aparte. Devuelve None.
+    """
+    if not node.get("model"):
+        return None
+    cobre = [b["name"] for b in bocas_de(node) if b["type"] == "rj45"]
+    return cobre[-1] if cobre else None
+
+
 def tarjetas_de(node: dict) -> list[dict]:
     """Las bocas que de verdad se emulan como tarjeta, en el orden en que se crean.
 
@@ -276,7 +301,9 @@ def tarjetas_de(node: dict) -> list[dict]:
     bocas = bocas_de(node)
     if node.get("bocas", "completas") == "cableadas":
         cableadas = {boca for boca, _ in patas_declaradas(node)}
-        bocas = [b for b in bocas if b["ident"] in cableadas]
+        gestion = boca_de_gestion(node)
+        bocas = [b for b in bocas
+                 if b["ident"] in cableadas or (gestion is not None and b["name"] == gestion)]
     return [{"ident": b["ident"], "name": b["name"], "type": b["type"],
              "default_name": f"ether{i + 1}", "index": i}
             for i, b in enumerate(bocas)]
@@ -1253,6 +1280,16 @@ def _validate_modelo(node: dict) -> None:
             + (f", o elige un aparato del catálogo que sí quepa (por ejemplo {ejemplo})" if ejemplo else "")
         )
 
+    # La última boca de cobre es la de gestión: lleva el cable al switch de gestión y no
+    # es una boca del laboratorio. Cablearla sería pedir dos dueños para el mismo puerto.
+    gestion = boca_de_gestion(node)
+    if gestion is not None and gestion in {b for b, _ in patas_declaradas(node)}:
+        raise LabError(
+            f"el nodo {role!r} cablea la boca {gestion!r}, que es la de gestión —la última "
+            f"de cobre de un {modelo}— y ese cable va al puente de gestión, no al "
+            "laboratorio. O se le da un aparato con más bocas de cobre, o se cablea otra"
+        )
+
     # El estado de las bocas: o se deriva del cableado, o se dice boca a boca. Lo que no
     # vale es decirlo mal —una boca que el aparato no tiene, un estado que no es up/down,
     # o apagar la boca que lleva el cable—, y eso se dice aquí, antes de desplegar.
@@ -1269,6 +1306,13 @@ def _validate_modelo(node: dict) -> None:
         # se va a escribir, y el `apply` terminaría con menos aparato del que el
         # laboratorio cree haber pedido.
         emuladas = {b["name"] for b in tarjetas_de(node)}
+        gestion_declarada = boca_de_gestion(node)
+        if gestion_declarada is not None and gestion_declarada in puertos:
+            raise LabError(
+                f"el nodo {role!r} declara 'puertos: {gestion_declarada}' y ésa es la boca de "
+                "gestión —la última de cobre del aparato—: su estado no lo decide el "
+                "laboratorio, lo pone el cable que va al puente de gestión"
+            )
         for boca, dicho in puertos.items():
             if boca not in nombres:
                 raise LabError(
@@ -2497,8 +2541,28 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
             "address": None,
             "gateway": None,
         })
+    # La pata de gestión no es una tarjeta de más: es la última boca de cobre del aparato,
+    # cableada al puente de gestión. Un equipo sin modelo no promete panel y sigue ganando
+    # la tarjeta aparte, que es como se desplegaban los laboratorios pequeños.
     management = TYPES[kind]["network_device"]
-    if management:
+    boca_de_la_gestion = boca_de_gestion(node) if management else None
+    if boca_de_la_gestion is not None:
+        boca = next(i for i in interfaces if i["name"] == boca_de_la_gestion)
+        if not boca["dummy"]:
+            raise LabError(
+                f"la boca {boca['name']!r} de {node.get('role')!r} es la de gestión —la "
+                "última de cobre, como el cable al switch de gestión de un armario— y el "
+                "laboratorio la está cableando. O se le da un aparato con más bocas de "
+                "cobre, o se deja libre esa")
+        direccion = derive_management(vmid, env["management"]["address_space"])
+        boca.update({
+            "network": None,
+            "bridge": env["management"]["bridge"],
+            "label": f"net{boca['index']}=oob({direccion})",
+            "dummy": False,
+            "management": True,
+        })
+    elif management:
         index = len(interfaces)
         address = derive_management(vmid, env["management"]["address_space"])
         interfaces.append({

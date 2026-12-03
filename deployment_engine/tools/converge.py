@@ -192,8 +192,11 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     se llaman `ether25`/`ether26` y sus bocas finales no existen todavía. Y el nombre de
     fábrica es justo el que numera: RouterOS lo asigna por orden de creación.
     """
-    modelo = [str(i.get("name")) for i in node.get("interfaces") or []
-              if not i.get("management") and i.get("name")]
+    # Se compara por el SITIO de cada tarjeta en el panel, gestión incluida: desde que la
+    # gestión es una boca del aparato (ADR 0042), saltársela dejaría sin comprobar la
+    # última boca del panel —y las de después, porque el sitio dejaría de cuadrar—.
+    modelo = [(int(i["index"]) + 1, str(i["name"]))
+              for i in node.get("interfaces") or [] if i.get("name")]
     if not modelo:
         return {"faltan": [], "corridas": []}
     tarjetas = _tarjetas_en_orden_de_creacion(interfaces)
@@ -204,11 +207,10 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     # busca por ese nombre y no por la longitud de la lista: una boca que falta en MEDIO
     # —y no al final— deja la lista con el mismo tamaño y antes se colaba (medido por
     # revisión: tres tarjetas con `ether2` ausente daban «no falta ninguna»).
-    faltan = [nombre for sitio, nombre in enumerate(modelo, start=1)
-              if f"ether{sitio}" not in fabricas]
+    faltan = [nombre for sitio, nombre in modelo if f"ether{sitio}" not in fabricas]
     corridas = [
         f"la boca {sitio} la numera {fabricas[sitio - 1]} y su aparato la llama {nombre}"
-        for sitio, nombre in enumerate(modelo, start=1)
+        for sitio, nombre in modelo
         if sitio <= len(tarjetas) and f"ether{sitio}" in fabricas
         and fabricas[sitio - 1] != f"ether{sitio}"
     ]
@@ -468,7 +470,9 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
     El mismo script vuelve a ejecutarse sobre un router que perdió su dirección
     (`apply.yml` lo rehace cuando el agente no la ve), así que localiza la pata de
     gestión por su `default-name` —la marca de fábrica que sobrevive a la renombrada
-    a `mgmt` (ADR 0032)— y no por `ether{N}`, que puede haber dejado de ser su nombre.
+    a `mgmt` (ADR 0032)— y no por `ether{N}`, que puede haber dejado de ser su nombre. Y
+    espera a que esa boca exista: un invitado de 26 tarjetas tarda en enumerarlas, y
+    escribir la dirección «en ninguna parte» deja al equipo sin red en silencio.
     """
     if not TYPES[node["type"]]["network_device"]:
         raise LabError(f"el nodo {node['role']!r} no es un equipo de red y no se arranca por el agente")
@@ -487,8 +491,18 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
         # es su nombre. Sin esto, un router que perdió su dirección no la recuperaría
         # —el arranque escribiría en una `ether{N}` que no existe y el equipo se quedaría
         # sin red—; con esto, la encuentra con el nombre que tenga.
-        f':local pata [/interface get [find where default-name="{management_interface(node)}"] name]',
-        f"/ip address add address={mgmt}/16 interface=$pata",
+        # El invitado de un aparato grande tarda en enumerar sus tarjetas: la boca de
+        # gestión puede no existir todavía cuando el agente ejecuta esto la primera vez.
+        # Se espera a que aparezca en vez de escribir en ninguna parte: una vez se ejecutó
+        # en vacío, terminó «bootstrap done» y el equipo se quedó sin red —lo peor que
+        # puede pasar aquí—.
+        ':local pata ""',
+        ':local vueltas 0',
+        ':while ([:len $pata] = 0 and $vueltas < 30) do={ '
+        ':set pata [/interface get [find where default-name="%s"] name]; '
+        ':if ([:len $pata] = 0) do={ :delay 2s; :set vueltas ($vueltas + 1) } }'
+        % (management_interface_name(node) or management_interface(node)),
+        '/ip address add address=%s/16 interface=$pata' % mgmt,
         ':if ([:len [/user find where name="%s"]] = 0) do={/user add name="%s" group=full}'
         % (username, username),
         # El agente ejecuta con una política sin `sensitive`: `/user set` falla con

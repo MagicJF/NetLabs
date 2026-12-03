@@ -79,6 +79,27 @@ class Interfaces(unittest.TestCase):
         self.assertIn('default-name="ether3"', script)
         self.assertIn("interface=$pata", script)
 
+    def test_el_arranque_espera_a_que_la_pata_aparezca(self):
+        # Un invitado de 26 tarjetas puede tardar en enumerarlas: el arranque espera a que
+        # la boca de gestión exista en vez de escribir en ninguna parte y terminar «done».
+        script = converge.bootstrap_script(router(), entorno(), "clave")
+        self.assertIn(":while", script)
+        self.assertIn(":delay 2s", script)
+        self.assertIn("/ip address add", script)
+
+    def test_el_arranque_busca_la_pata_por_su_nombre_de_fabrica(self):
+        # Con `bocas: cableadas` la pata de gestión conserva el nombre de su boca
+        # (`ether5`) pero RouterOS la creó en el segundo sitio (`ether2`). El script la
+        # busca por el nombre de FÁBRICA: buscar `ether5` no encontraría nada y el equipo
+        # se quedaría sin dirección de gestión.
+        nodo = router()
+        gestion = [i for i in nodo["interfaces"] if i.get("network") is None][-1]
+        gestion["name"] = "ether5"
+        gestion["default_name"] = "ether2"
+        script = converge.bootstrap_script(nodo, entorno(), "clave")
+        self.assertIn('default-name="ether2"', script)
+        self.assertNotIn('default-name="ether5"', script)
+
     def test_una_red_de_laboratorio_se_nombra_desde_uno(self):
         # `net0` de la API es `ether1` del router. Contar desde cero daría ether0,
         # que no existe y hace que la dirección se escriba en ninguna interfaz.
@@ -163,7 +184,19 @@ class LasBocasEnSuSitio(unittest.TestCase):
         aparato = self.aparato("ether1", "ether2", "ether3")
         dicho = converge.bocas_descolocadas(aparato, self.leido(
             ("ether1", "ether1"), ("ether2", "ether2")))
-        self.assertEqual(dicho["faltan"], ["ether3"])
+        # Faltan dos: la tercera boca y la de gestión, que también es una tarjeta del
+        # aparato desde ADR 0042 y en esta lectura no ha llegado.
+        self.assertEqual(dicho["faltan"], ["ether3", "mgmt"])
+        self.assertEqual(dicho["corridas"], [])
+
+    def test_falta_la_ultima_tarjeta_del_panel(self):
+        # La última tarjeta es la de gestión, y también es una boca del aparato (ADR
+        # 0042): si no llega, el panel está incompleto y se dice. Antes se saltaba por
+        # llevar la marca de gestión y el `apply` aceptaba un aparato con una boca menos.
+        aparato = self.aparato("ether1", "ether2", "ether3")
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1"), ("ether2", "ether2"), ("ether3", "ether3")))
+        self.assertEqual(dicho["faltan"], ["mgmt"])
         self.assertEqual(dicho["corridas"], [])
 
     def test_una_boca_que_falta_en_medio_se_nombra_aunque_la_lista_no_encoga(self):
