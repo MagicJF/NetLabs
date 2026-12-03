@@ -24,10 +24,10 @@
 # sedes), Nueva York (10.80.0.0/16), Tokio (10.81.0.0/16) y los cuatro departamentos. La
 # jerarquía es la del plano: el /24 dentro del /16 dentro del /15, como capas de cebolla.
 #
-# El tramo del proveedor y los de salida son PROPIOS de este laboratorio —192.0.2.0/24 es
-# el TEST-NET-1 y 172.30.30.0/24 y 172.30.40.0/24 dos tramos del espacio de salida del
-# sitio—: `d` usa 203.0.113.0/24 y `f` usa 198.51.100.0/24 con 172.30.10.0/24 y
-# 172.30.20.0/24, así que los tres pueden estar desplegados a la vez sin que dos sedes
+# El tramo del proveedor y el de salida son PROPIOS de este laboratorio —192.0.2.0/24 es
+# el TEST-NET-1 y 172.30.30.0/24 un tramo del espacio de salida del sitio, el ÚNICO, que
+# cuelga del proveedor—: `d` usa 203.0.113.0/24 y `f` usa 198.51.100.0/24 con
+# 172.30.10.0/24, así que los tres pueden estar desplegados a la vez sin que dos sedes
 # compartan un cable ni un espacio de traducción (ADR 0018).
 #
 # Dentro de cada sede, la red de la sede —`ny`, 10.80.0.0/16— es el segmento donde se
@@ -118,14 +118,13 @@ address_spaces:
 networks:
   # `shape: cloud` no cambia nada del despliegue: es un puente como los demás. Cambia
   # cómo se dibuja —una nube, fuera de las áreas del cliente— porque no es un segmento
-  # de ACME sino el exterior, al que cada sede se asoma por su cuenta.
+  # de ACME sino el exterior.
   - {name: transito, address: 192.0.2.0/24, title: Transito del proveedor, shape: cloud}
   # La salida a la red pública: `exit: true` la saca del plan de direcciones de ACME y su
-  # puente lo pone el entorno, uno por sede, con la primera dirección de su tramo
-  # (172.30.30.1 y 172.30.40.1) como puerta del hipervisor. Dos tramos distintos de los
-  # de `f`, para que los dos laboratorios puedan vivir a la vez.
-  - {name: ny_salida, address: 172.30.30.0/24, title: Salida de New York, shape: cloud, exit: true}
-  - {name: tk_salida, address: 172.30.40.0/24, title: Salida de Tokyo, shape: cloud, exit: true}
+  # puente lo pone el entorno, con la primera dirección de su tramo (172.30.30.1) como
+  # puerta del hipervisor. Es UNA y es del PROVEEDOR: ACME no tiene puerta propia, sale
+  # por quien le da el tránsito. El tramo no se repite en `f`, que usa 172.30.10.0/24.
+  - {name: salida_wan, address: 172.30.30.0/24, title: Salida a internet, shape: cloud, exit: true}
   # El área de la sede: el segmento donde se juntan el router de borde y los dos routers
   # de departamento. Las interfaces van con máscara /28 (10.80.0.0/28) y no con el /16.
   - {name: ny, address: 10.80.0.0/16, title: New York}
@@ -167,70 +166,70 @@ nodes:
     stage: 1
     networks: {ether1: transito, ether2: transito, ether3: transito}
 
-  # El router del proveedor con una sola pata de laboratorio. Aquí sí es un router de
-  # operador: el RB5009 le da ocho bocas de cobre y un cuad-core, no el trasto de cinco
-  # bocas de `f`.
+  # El router del proveedor: dos patas, y es la ÚNICA puerta al mundo. Aquí sí es un
+  # router de operador: el RB5009 le da ocho bocas de cobre y un cuad-core, no el trasto
+  # de cinco bocas de `f`.
   - role: rtp1
     stage: 1
-    networks: {ether1: transito}
+    networks: {ether1: transito, ether2: salida_wan}
     address: 192.0.2.1/26
     configure:
       addresses:
         - {network: transito, address: 192.0.2.1/26}
-      # Sabe volver a cada sede, y nada más: el cliente no le anuncia rutas.
+        - {network: salida_wan, address: 172.30.30.2/24}
+      # Sabe volver a cada sede, y nada más: el cliente no le anuncia rutas. Y es quien
+      # saca al mundo lo que le llega: el cliente enruta, el proveedor traduce.
       routes:
         - {destination: 10.80.0.0/16, gateway: 192.0.2.2}
         - {destination: 10.81.0.0/16, gateway: 192.0.2.3}
+        - {destination: 0.0.0.0/0, gateway: 172.30.30.1}
+      # Un solo NAT en todo el laboratorio, y está en el borde de lo ajeno.
+      nat:
+        - {out: salida_wan, action: masquerade}
       services: {www: true}
 
-  # --- los dos routers de borde: entre Internet y la red de su sede -----------------
-  # Tres patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
+  # --- los dos routers de borde: entre el proveedor y la red de su sede -----------
+  # Dos patas de laboratorio y todas por cobre: el tránsito del proveedor ya no necesita
   # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene ocho bocas de
-  # cobre y aquí no hay ni un enlace óptico.
+  # cobre y aquí no hay ni un enlace óptico. No tienen puerta propia: salen por `rtp1`.
   - role: rte1
     stage: 1
-    networks: {ether1: transito, ether2: ny, ether3: ny_salida}
+    networks: {ether1: transito, ether2: ny}
     address: 192.0.2.2/26
     configure:
       addresses:
         - {network: transito, address: 192.0.2.2/26}
         - {network: ny, address: 10.80.0.1/28}
-        - {network: ny_salida, address: 172.30.30.2/24}
       # Los dos departamentos están detrás de su router: el de borde sólo aprende por
-      # dónde salir. Lo que no es su sede ni la otra sede sale a internet por su propia
-      # pata; la otra sede va por el proveedor, que es quien tiene el tránsito.
+      # dónde salir. La otra sede y el mundo, por el proveedor: el borde enruta y no
+      # traduce —el único NAT del laboratorio está en `rtp1`—, así que entre sedes las
+      # direcciones privadas viajan intactas.
       routes:
         - {destination: 10.80.55.0/24, gateway: 10.80.0.11}
         - {destination: 10.80.66.0/24, gateway: 10.80.0.12}
         - {destination: 10.81.0.0/16, gateway: 192.0.2.1}
-        - {destination: 0.0.0.0/0, gateway: 172.30.30.1}
-      # Lo de dentro sale traducido: el mundo no sabe volver a 10.80.0.0/16.
-      nat:
-        - {out: ny_salida, action: masquerade}
-      # Resuelve y reenvía por la salida de su sede, y atiende a los suyos: los puestos
-      # que sirve su DHCP lo aprenden como servidor y no hay que tocarles nada. Con qué
-      # resolutor aguas arriba lo hace es del entorno (`dns.servers`).
+        - {destination: 0.0.0.0/0, gateway: 192.0.2.1}
+      # Resuelve por el proveedor y atiende a los suyos: los puestos que sirve su DHCP lo
+      # aprenden como servidor y no hay que tocarles nada. Con qué resolutor aguas arriba
+      # lo hace es del entorno (`dns.servers`).
       dns: {enabled: true}
       services: {www: true}
 
   - role: rte2
     stage: 1
-    networks: {ether1: transito, ether2: tk, ether3: tk_salida}
+    networks: {ether1: transito, ether2: tk}
     address: 192.0.2.3/26
     configure:
       addresses:
         - {network: transito, address: 192.0.2.3/26}
         - {network: tk, address: 10.81.0.1/28}
-        - {network: tk_salida, address: 172.30.40.2/24}
       routes:
         - {destination: 10.81.55.0/24, gateway: 10.81.0.11}
         - {destination: 10.81.66.0/24, gateway: 10.81.0.12}
         - {destination: 10.80.0.0/16, gateway: 192.0.2.1}
-        - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
-      nat:
-        - {out: tk_salida, action: masquerade}
-      # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
-      # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
+        - {destination: 0.0.0.0/0, gateway: 192.0.2.1}
+      # Resuelve por el proveedor —la única puerta— y atiende a los suyos: el resolutor
+      # aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
       services: {www: true}
 

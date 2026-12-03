@@ -219,7 +219,11 @@ bloque y su nombre («172.30.10.0 - 172.30.10.255 (/24)», «Salida de New York�
 el enlace. Una nube por sede —tres nubes en el plano— se leería como tres internets y la
 salida no se distingue del tránsito; en el enlace se ve que cada sede sale por su cuenta sin
 multiplicar el exterior. El tránsito es del centro; la salida, de su sede
-(`docs/decisiones/0022`). Sin tránsito declarado —una sede y su salida, sin proveedor— el enlace
+(`docs/decisiones/0022`). **La excepción es la salida del que ya está dentro de la nube**: un
+equipo que pisa el tránsito y no tiene otra pata fuera de él —el router del proveedor cuando es
+él quien traduce y sale— nace de la nube y no de la empresa, así que su enlace no se dibuja:
+una línea de la nube a la nube no dice nada y su rótulo tapaba el cable de al lado
+(`docs/decisiones/0045`). Sin tránsito declarado —una sede y su salida, sin proveedor— el enlace
 sube igual hasta el borde del dibujo, y los rótulos de dos sedes hermanas cuyos routers comparten
 techo se reparten en filas: a la misma altura se escribirían uno encima del otro. Una nube sin
 equipos nuestros —el tránsito entre dos sedes, sin nada de proveedor dentro— se alcanza con una

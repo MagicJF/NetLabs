@@ -863,6 +863,19 @@ class LasSalidasDeCadaSede(unittest.TestCase):
     una nube por sede, tres nubes se leerían como tres internets.
     """
 
+    def test_la_salida_del_que_vive_en_la_nube_no_se_dibuja(self):
+        # El router del proveedor tiene su pata al mundo DENTRO de la nube: una línea de la
+        # nube a la nube no dice nada, y su rótulo caía sobre el cable del tránsito. En `h`
+        # la salida cuelga de él, así que no hay enlace de salida que dibujar; en `f` cuelga
+        # de los routers de borde, que están fuera, y se dibuja como siempre.
+        svg = plano.plano(laboratorio("h_acme_aparatos_de_verdad"), "topologia")
+        self.assertEqual(patas_de_salida(svg), [],
+                         "la salida del proveedor se dibuja de la nube a la nube")
+        self.assertNotIn("Salida a internet", svg)
+        self.assertGreaterEqual(len(patas_de_salida(
+            plano.plano(laboratorio("f_acme_cuatro_departamentos"), "topologia"))), 2,
+            "las salidas de los routers de borde han dejado de dibujarse")
+
     def test_cada_salida_tiene_su_pata_y_no_cruza_la_de_otra(self):
         lab = laboratorio("f_acme_cuatro_departamentos")
         svg = plano.plano(lab, "topologia")
