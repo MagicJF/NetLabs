@@ -34,6 +34,10 @@ número.
   (`400 input does not match any value of bridge`). El remedio hacía más daño que el defecto.
 - **El orden no viene de cómo el laboratorio declara los cables.** Los dos aparatos que salieron
   bien tienen la misma forma de plan que los doce torcidos.
+- **El orden ni siquiera es estable entre arranques.** Medido hoy: `swa3` y `swa4` salieron con sus 26
+  bocas en orden en el primer despliegue y, dos pasadas después —sin recrearlas—, ya numeraban la 25
+  como `ether27` y la 26 como `ether25`. Los nombres siguen siendo los de su tarjeta; el número que
+  enseña la vista se mueve solo. Esto descarta cualquier arreglo que consista en «dejarlo bien una vez».
 - **El orden no está en manos del invitado.** El hipervisor escribe las tarjetas en su config y el
   invitado las enumera al arrancar; apagar, arrancar o renombrar no cambia ni una coma de ese
   orden. Ref: `netlabs_bocas_descolocadas` compara el `default-name` de fábrica contra el puesto,
