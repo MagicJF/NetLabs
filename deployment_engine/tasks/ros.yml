@@ -247,13 +247,29 @@
       ansible.builtin.set_fact:
         ros_bocas_mal: "{{ router | netlabs_bocas_descolocadas(ros_bocas_relectura.json) }}"
 
-    - name: "RouterOS · {{ router.name }} sigue con las bocas corridas"
+    - name: "RouterOS · a {{ router.name }} le falta una boca y apagar y arrancar no la trajo"
       ansible.builtin.fail:
         msg: >-
-          {{ router.name }} enumera sus tarjetas fuera de sitio y apagar y arrancar no lo
-          arregló: {{ ros_bocas_mal | join('; ') }}. Un aparato así miente en el plano y en
-          la vista; se rehace el aparato (destroy y apply) en vez de renombrar a mano.
-      when: ros_bocas_mal | length > 0
+          {{ router.name }} no enumera todas las bocas de su aparato y apagar y arrancar no
+          lo arregló: {{ ros_bocas_mal | join('; ') }}. Un aparato al que le falta una boca
+          no es el que el laboratorio declara; se rehace el aparato (destroy y apply).
+      when: >-
+        ros_bocas_mal | select('match', '^no hay boca') | list | length > 0
+
+# Las bocas están todas, pero el aparato las numera en otro orden: el nombre de cada una
+# es el suyo (va atado a su tarjeta) y el NÚMERO con el que las ve la vista no. Eso no lo
+# arregla apagar y arrancar —el orden lo fija cómo el hipervisor escribe las tarjetas—, así
+# que se dice en voz alta y se sigue: el laboratorio queda desplegado y la diferencia,
+# escrita. Un aparato al que le FALTA una boca sí para el apply: ése no es el declarado.
+- name: "AVISO · {{ router.name }} numera sus bocas en otro orden"
+  ansible.builtin.debug:
+    msg: >-
+      {{ router.name }}: el aparato enumera sus tarjetas fuera de su orden de fábrica
+      ({{ ros_bocas_mal | join('; ') }}). Las bocas están todas y cada cable va a la suya,
+      pero el número con el que las enseña la vista no es el de su sitio.
+  when: >-
+    (ros_bocas_mal | length > 0) and
+    (ros_bocas_mal | select('match', '^no hay boca') | list | length == 0)
 
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
   block:
