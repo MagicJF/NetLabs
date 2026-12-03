@@ -79,6 +79,14 @@ class Interfaces(unittest.TestCase):
         self.assertIn('default-name="ether3"', script)
         self.assertIn("interface=$pata", script)
 
+    def test_el_arranque_espera_a_que_la_pata_aparezca(self):
+        # Un invitado de 26 tarjetas puede tardar en enumerarlas: el arranque espera a que
+        # la boca de gestión exista en vez de escribir en ninguna parte y terminar «done».
+        script = converge.bootstrap_script(router(), entorno(), "clave")
+        self.assertIn(":while", script)
+        self.assertIn(":delay 2s", script)
+        self.assertIn("/ip address add", script)
+
     def test_el_arranque_busca_la_pata_por_su_nombre_de_fabrica(self):
         # Con `bocas: cableadas` la pata de gestión conserva el nombre de su boca
         # (`ether5`) pero RouterOS la creó en el segundo sitio (`ether2`). El script la
