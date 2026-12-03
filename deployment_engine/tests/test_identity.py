@@ -899,6 +899,43 @@ class ElPlanDeControl(unittest.TestCase):
         plan = identity.plan(mundo(), lab, entorno())
         self.assertEqual(plan["nodes"][0]["cores"], 4)
 
+    def test_un_aparato_de_red_sin_recursos_declarados_trae_su_tamano_de_fabrica(self):
+        """Un core, 256 MB y 1 GB de disco: lo que se mide en un aparato de red desplegado.
+
+        Medido: 61–74 MB y 0,6 % de CPU con sus bocas todas y el SNMP en marcha. El
+        laboratorio no tiene que repetir ese tamaño en cada equipo para no llevarse 512.
+        """
+        lab = laboratorio("b_router_dos_puestos")
+        for nodo in lab["nodes"]:
+            nodo.pop("resources", None)
+        plan = identity.plan(mundo(), lab, entorno())
+        red = [n for n in plan["nodes"] if n["type"] in ("router", "switch", "firewall")]
+        self.assertTrue(red, "el laboratorio de prueba no tiene aparatos de red")
+        for nodo in red:
+            self.assertEqual((nodo["cores"], nodo["memory"], nodo["disk"]), (1, 256, 1),
+                             f"{nodo['name']} no trae el tamaño de fábrica")
+
+    def test_un_nodo_final_sin_recursos_declarados_trae_dos_de_disco(self):
+        """El puesto y el servidor sí necesitan disco: dos de fábrica, y el suyo si lo dice."""
+        lab = laboratorio("b_router_dos_puestos")
+        for nodo in lab["nodes"]:
+            nodo.pop("resources", None)
+        plan = identity.plan(mundo(), lab, entorno())
+        finales = [n for n in plan["nodes"]
+                   if n["type"] not in ("router", "switch", "firewall", "control")]
+        self.assertTrue(finales, "el laboratorio de prueba no tiene nodos finales")
+        for nodo in finales:
+            self.assertEqual((nodo["cores"], nodo["memory"], nodo["disk"]), (1, 256, 2),
+                             f"{nodo['name']} no trae el tamaño de fábrica")
+
+    def test_lo_declarado_manda_sobre_el_tamano_de_fabrica(self):
+        lab = laboratorio("b_router_dos_puestos")
+        for nodo in lab["nodes"]:
+            nodo["resources"] = {"cores": 4, "memory": 2048, "disk": 8}
+        plan = identity.plan(mundo(), lab, entorno())
+        for nodo in plan["nodes"]:
+            self.assertEqual((nodo["cores"], nodo["memory"], nodo["disk"]), (4, 2048, 8))
+
     def test_control_sin_pool_ni_invitado_crea_el_que_falta(self):
         plan = identity.plan(mundo(), laboratorio("a_bootstrap"), entorno())
         self.assertEqual([s["op"] for s in plan["steps"]],

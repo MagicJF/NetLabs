@@ -90,8 +90,9 @@
 # convierte el laboratorio en un banco de pruebas.
 #
 # Los recursos de cada equipo tampoco los pone el modelo: el catálogo sólo le da la forma
-# —las bocas— y quien dimensiona el invitado es `resources`. Cada router y cada switch
-# lleva 2 núcleos y 512 MB: veintisiete tarjetas no se sostienen con un núcleo y 256 MB.
+# —las bocas— y el tamaño de fábrica lo trae el motor: un núcleo y 256 MB, más 1 GB de
+# disco por ser un CHR. No hace falta repetirlo aquí. Medido en un aparato desplegado con
+# sus tarjetas todas y el SNMP en marcha: 61–74 MB y 0,6 % de CPU, así que sobra aire.
 # Y lo que NO se emula es el silicio: la conmutación en hardware, el 2.5G o el caudal no
 # existen aquí. Es un aparato de verdad por su forma y por sus bocas, no por su motor
 # (docs/decisiones/0034).
@@ -136,7 +137,6 @@ nodes:
     type: switch
     stage: 1
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: transito, ether3: transito}
     configure:
       users:
@@ -150,7 +150,6 @@ nodes:
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito}
     address: 192.0.2.1/26
     configure:
@@ -173,7 +172,6 @@ nodes:
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: ny, ether3: ny_salida}
     address: 192.0.2.2/26
     configure:
@@ -205,7 +203,6 @@ nodes:
     type: router
     stage: 1
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: transito, ether2: tk, ether3: tk_salida}
     address: 192.0.2.3/26
     configure:
@@ -237,7 +234,6 @@ nodes:
     stage: 2
     after: [rte1]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny, ether3: ny}
     configure:
       users:
@@ -249,7 +245,6 @@ nodes:
     stage: 2
     after: [rte2]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk, ether3: tk}
     configure:
       users:
@@ -263,7 +258,6 @@ nodes:
     stage: 2
     after: [swc1]
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny_ventas}
     address: 10.80.0.11/28
     configure:
@@ -287,7 +281,6 @@ nodes:
     stage: 2
     after: [swc1]
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny, ether2: ny_ingenieria}
     address: 10.80.0.12/28
     configure:
@@ -309,7 +302,6 @@ nodes:
     stage: 2
     after: [swc2]
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk_ventas}
     address: 10.81.0.11/28
     configure:
@@ -331,7 +323,6 @@ nodes:
     stage: 2
     after: [swc2]
     model: RB5009UG+S+IN
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk, ether2: tk_ingenieria}
     address: 10.81.0.12/28
     configure:
@@ -357,7 +348,6 @@ nodes:
     stage: 3
     after: [rta1]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, ether4: ny_ventas}
     configure:
       users:
@@ -369,7 +359,6 @@ nodes:
     stage: 3
     after: [rta2]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, ether4: ny_ingenieria}
     # Cinco bocas de reserva: el armario de Nueva York deja cinco libres encendidas para
     # el que llegue con un latiguillo. El resto de las libres sigue apagada, como todas:
@@ -386,7 +375,6 @@ nodes:
     stage: 3
     after: [rta3]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas, ether4: tk_ventas}
     configure:
       users:
@@ -398,7 +386,6 @@ nodes:
     stage: 3
     after: [rta4]
     model: CRS326-24G-2S+RM
-    resources: {cores: 2, memory: 512, disk: 1}
     networks: {ether1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria, ether4: tk_ingenieria}
     configure:
       users:
@@ -409,14 +396,13 @@ nodes:
   # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
   # dirección, así que se les puede ver en el mapa sin adivinar dónde han caído.
   #
-  # Llevan la misma memoria que en `f` —256 MB—: el agente de la vista no está en el
-  # repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra está medida,
-  # no supuesta.
+  # Tamaño de fábrica del motor —un núcleo, 256 MB, 2 GB de disco—: el agente de la vista
+  # no está en el repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra
+  # está medida, no supuesta.
   - role: wsp1
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.80.55.50
@@ -429,7 +415,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.80.55.51
@@ -440,7 +425,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.80.66.50
@@ -451,7 +435,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.80.66.51
@@ -462,7 +445,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.81.55.50
@@ -473,7 +455,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.81.55.51
@@ -484,7 +465,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.81.66.50
@@ -495,7 +475,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.81.66.51
@@ -507,7 +486,7 @@ nodes:
     type: server
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [ny_ventas]
     address: 10.80.55.10/24
     configure:
@@ -517,7 +496,7 @@ nodes:
     type: server
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [ny_ingenieria]
     address: 10.80.66.10/24
     configure:
@@ -527,7 +506,7 @@ nodes:
     type: server
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [tk_ventas]
     address: 10.81.55.10/24
     configure:
@@ -537,7 +516,7 @@ nodes:
     type: server
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [tk_ingenieria]
     address: 10.81.66.10/24
     configure:
