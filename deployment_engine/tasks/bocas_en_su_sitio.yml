@@ -5,6 +5,10 @@
 #              pone la clave inicial, que es la puerta de la sesión y no configuración del
 #              laboratorio). Se incluye desde ros.yml antes de escribir y desde
 #              rehacer_bocas.yml después de recrear: una sola definición para las dos.
+# LÍMITES:     no configura nada del laboratorio: la clave inicial es la puerta de la sesión
+#              y se toca sólo cuando la del secreto no entra. No decide qué hacer con un
+#              aparato que numera mal —eso lo decide `remedio_de_bocas` en ros.yml— ni
+#              escribe la diferencia: aquí sólo se lee y se mide.
 # VER:         docs/decisiones/0041-el-numero-de-boca-lo-pone-el-hipervisor.md
 
 # La clave del router no puede ponerla el script de arranque: el agente ejecuta con
@@ -36,20 +40,38 @@
   retries: 20
   delay: 3
 
+# En bloque con rescate porque el cuerpo de este PATCH lleva la credencial: `url_password`
+# va vacío a propósito —es la sesión sin clave la que cambia la clave—, así que quien la
+# expondría es el `body`, no el módulo. Con `no_log` el informe de una escritura fallida sólo
+# diría «the output has been hidden»; el rescate nombra el estado HTTP —nunca el cuerpo— y
+# para, en vez de dejar el fallo mudo.
 - name: "RouterOS · poner la clave inicial de {{ router.name }}"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/user/*1"
-    method: PATCH
-    url_username: "{{ ros_user }}"
-    url_password: ""
-    force_basic_auth: true
-    body_format: json
-    body: {password: "{{ ros_clave }}"}
-    # Al cambiar su propia clave, RouterOS cierra la sesión y responde 400
-    # "Session closed" aunque el cambio sí se aplicó (medido).
-    status_code: [200, 204, 400]
-    timeout: 30
-  when: ros_login.status == 401
+  block:
+    - name: "RouterOS · poner la clave inicial de {{ router.name }}"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/user/*1"
+        method: PATCH
+        url_username: "{{ ros_user }}"
+        url_password: ""
+        force_basic_auth: true
+        body_format: json
+        body: {password: "{{ ros_clave }}"}
+        # Al cambiar su propia clave, RouterOS cierra la sesión y responde 400
+        # "Session closed" aunque el cambio sí se aplicó (medido).
+        status_code: [200, 204, 400]
+        timeout: 30
+      # El cuerpo lleva `ros_clave`: sin `no_log` la salida detallada con `-v` la imprimiría
+      # y el lanzador la guardaría en logs/. La credencial no sale en el informe.
+      no_log: true
+      when: ros_login.status == 401
+  rescue:
+    - name: "RouterOS · la clave inicial no se pudo poner en {{ router.name }}"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: el PATCH de la clave inicial falló
+          (HTTP {{ ansible_failed_result.status | default('sin respuesta') }}). El cuerpo
+          no se imprime —lleva la credencial—; la comprobación de abajo dice si la clave
+          del secreto entró o no.
 
 - name: "RouterOS · la clave del secreto tiene que entrar en {{ router.name }}"
   ansible.builtin.uri:

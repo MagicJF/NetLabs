@@ -54,6 +54,11 @@
 # se reentraba en este mismo `ros.yml`, con lo que la pasada exterior volvía a escribir la
 # configuración que la interior acababa de escribir —y el alta del puente repetida fallaba
 # por duplicada—. Una sola pasada de configuración, después.
+#
+# El `when` de aquí es un filtro basto, no la puerta: con `loop`, Ansible evalúa la condición
+# de las tres vueltas antes de ejecutar ninguna (medido), así que no cancelaría las que
+# quedan cuando la primera deja la decisión en «nada». La puerta de verdad es el `when` del
+# bloque dentro de `rehacer_bocas.yml`, que se vuelve a mirar antes de cada recreación.
 - name: "RouterOS · {{ router.name }} nace otra vez para numerar sus bocas en su sitio"
   include_tasks: rehacer_bocas.yml
   loop: "{{ range(0, ros_reintentos | default(3) | int) | list }}"
