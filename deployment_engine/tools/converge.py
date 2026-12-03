@@ -499,7 +499,7 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
         ':local pata ""',
         ':local vueltas 0',
         ':while ([:len $pata] = 0 and $vueltas < 30) do={ '
-        ':set pata [/interface get [find where default-name="%s"] name] '
+        ':set pata [/interface get [find where default-name="%s"] name]; '
         ':if ([:len $pata] = 0) do={ :delay 2s; :set vueltas ($vueltas + 1) } }'
         % (management_interface_name(node) or management_interface(node)),
         '/ip address add address=%s/16 interface=$pata' % mgmt,
