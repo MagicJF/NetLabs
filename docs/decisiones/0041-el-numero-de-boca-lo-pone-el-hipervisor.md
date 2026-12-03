@@ -1,7 +1,7 @@
 # 0041 — El número de boca lo pone el hipervisor; el nombre, el cable
 
 **Fecha:** 3 de diciembre de 2026
-**Estado:** propuesta — necesita decisión
+**Estado:** decidida — se rehace el aparato mientras no numere en su sitio; uno que ya existía se para sin destruirlo (ver «Lo que se hizo»).
 **Ámbito:** `deployment_engine/tools/converge.py` (`bocas_descolocadas`), `deployment_engine/tasks/ros.yml`, `deployment_engine/tools/identity.py` (modelos).
 
 ## El problema
@@ -89,10 +89,31 @@ Probar (3) con un aparato desechable. Si el orden se obedece, es la respuesta: e
 depender de la suerte y la vista numera como el plano. Si el hipervisor reordena por su cuenta, la
 respuesta es (2) con el porqué escrito aquí, porque (1) no es una norma sino una esperanza.
 
-Mientras no se decida, el motor **no miente ni se para**: mide el orden por el `.id` (el de
-creación, que es el que numera), dice en voz alta qué bocas quedan fuera de su sitio (`AVISO` con
-la boca nombrada) y para el `apply` sólo cuando falta una boca **que un cable usa**. Los nombres
-siguen siendo los de su cable en todos los casos: lo que se mueve es el número de la vista.
+## Lo que se hizo
+
+El motor **rehace el aparato** —sólo uno recién nacido en esta misma pasada— mientras no numere
+en su sitio, con tope (tres intentos) y antes de escribirle nada: se pierde el cuerpo y no la
+configuración. Medido en el laboratorio de verdad, no en teoría:
+
+- un aparato rotado **sigue rotado** después de apagarlo y arrancarlo dos veces;
+- un aparato **rehecho desde cero** salió numerando en su sitio, cuatro veces de cuatro;
+- un CHR recién nacido **atiende lecturas antes que escrituras**: las 26 primeras escrituras
+  entraron y las siguientes volvieron 400 hasta que terminó de arrancar. Se sondea con una
+  escritura que no cambia nada (`/system/identity/set` a su propio nombre) antes de escribir,
+  en vez de esperar a ciegas.
+
+Y queda comprobado por el número que ve la vista (SNMP `ifDescr`), no por el `.id`:
+`ether1…ether24, sfp1, sfp2, mgmt` en los 14 aparatos.
+
+Lo que hace el motor hoy —una sola explicación, la misma de «Lo que se hizo»—: mide el orden
+por el `.id` (el de creación, que es el que numera) y, si no está en su sitio, **rehace el
+aparato mientras nació en esta misma pasada**, con tope de tres intentos. Un aparato **que ya
+existía no se destruye**: puede tener configuración dentro de áreas que este laboratorio no
+declara, y recrearlo se la llevaría por delante (`docs/diseno.md` §4.4); el `apply` se para
+nombrando las bocas. Un `apply` sobre un laboratorio ya desplegado, por tanto, nunca borra y
+recrea sus aparatos por este motivo —sólo los que acaban de nacer en la misma pasada—. Los
+nombres siguen siendo los de su cable en todos los casos: lo que se mueve es el número de la
+vista.
 
 La segunda medida —que el mismo aparato pase de ordenado a torcido sin que nadie lo toque— es la que
 más pesa: no hay «dejarlo bien una vez» posible, porque el número no se queda donde se le deja.

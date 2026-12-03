@@ -31,192 +31,61 @@
           {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
              | netlabs_saneado(secrets) }}
 
-# La clave del router no puede ponerla el script de arranque: el agente ejecuta con
-# una política sin `sensitive` y `/user set` falla con "not enough permissions (9)"
-# (medido). La pone aquí la primera sesión REST, que corre con la política completa.
-# Sólo se toca cuando la clave del secreto NO entra: si ya entra, no se escribe nada.
-- name: "RouterOS · comprobar la clave de {{ router.name }}"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
-    method: GET
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    status_code: [200, 401]
-    timeout: 30
-  register: ros_login
-  changed_when: false
-  # El arranque acaba de mover la dirección de gestión: el REST puede tardar unos
-  # segundos en contestar. Se sondea con tope, no se da por caído al primer intento.
-  failed_when: false
-  # Agotar los reintentos marca la tarea como fallida aunque `failed_when` sea falso
-  # (medido, y `ignore_errors` sí vale sobre un `uri`): sin esto, el play se pararía aquí
-  # y la aserción de más abajo —la que dice que no hay camino hasta el router— no llegaría
-  # a hablar, que es justo el mensaje que se pagó una tarde por no tener.
-  ignore_errors: true
-  until: ros_login.status in [200, 401]
-  retries: 20
-  delay: 3
 
-- name: "RouterOS · poner la clave inicial de {{ router.name }}"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/user/*1"
-    method: PATCH
-    url_username: "{{ ros_user }}"
-    url_password: ""
-    force_basic_auth: true
-    body_format: json
-    body: {password: "{{ ros_clave }}"}
-    # Al cambiar su propia clave, RouterOS cierra la sesión y responde 400
-    # "Session closed" aunque el cambio sí se aplicó (medido).
-    status_code: [200, 204, 400]
-    timeout: 30
-  when: ros_login.status == 401
+# El interior (y las bocas) se leen en un fichero propio porque también se releen después
+# de rehacer el aparato: una sola definición para la primera pasada y para cada reintento.
+- name: "RouterOS · leer el interior de {{ router.name }} y mirar sus bocas"
+  include_tasks: bocas_en_su_sitio.yml
 
-- name: "RouterOS · la clave del secreto tiene que entrar en {{ router.name }}"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
-    method: GET
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    status_code: [200, 401]
-    timeout: 30
-  register: ros_login_ok
-  changed_when: false
-  failed_when: false
-  # Lo mismo que en el sondeo de arriba: el tope agotado no puede parar el play antes de
-  # las aserciones, que son las que dicen qué pasó y por dónde mirar.
-  ignore_errors: true
-  until: ros_login_ok.status in [200, 401]
-  retries: 10
-  delay: 3
-
-# Un `-1` no es una credencial rechazada: es que no hubo ni conexión. Decirlo con el
-# mensaje de la clave manda a mirar el router cuando el problema estaba en el camino
-# —el reenvío no escuchaba—, que es por donde se perdió una tarde.
-- name: "RouterOS · sin camino hasta {{ router.name }} no se puede ni preguntar"
-  ansible.builtin.assert:
-    that: ros_login_ok.status in [200, 401]
-    fail_msg: >-
-      no hay camino hasta {{ router.name }}: el reenvío
-      {{ router.vmid | netlabs_tunnel_port }} no contesta
-      ({{ ros_login_ok.status | default('sin respuesta') }}). No es la clave: es que
-      no se llegó a preguntar. Mira el reenvío y la dirección de gestión del invitado.
-
-- name: "RouterOS · sin la clave del secreto no se entra: se para"
-  ansible.builtin.assert:
-    that: ros_login_ok.status == 200
-    fail_msg: >-
-      {{ ros_user }} no entra en {{ router.name }} con la clave del secreto
-      (HTTP {{ ros_login_ok.status | default('sin respuesta') }}). El arranque no
-      pudo ponerla y el motor no sigue por un camino que no puede autenticar.
-
-# Una lectura que falla —un HTTP 403, verbigracia— para el play. El `no_log` oculta el
-# cuerpo, que trae las claves de `/rest/snmp/community` y `/rest/user`, pero con él calla
-# también la ruta y el estado, y entonces el informe no dice qué lectura ni por qué. La
-# regla prohíbe la credencial, no la ruta: se envuelve en un bloque que, al fallar, rescata
-# y nombra ruta y estado HTTP —nunca el cuerpo— antes de volver a parar.
-- name: "RouterOS · leer el interior de {{ router.name }}"
-  block:
-    - name: "RouterOS · leer el interior de {{ router.name }}"
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_lectura.ruta }}"
-        method: GET
-        url_username: "{{ ros_user }}"
-        url_password: "{{ ros_clave }}"
-        force_basic_auth: true
-        status_code: [200]
-        timeout: 30
-      # El nombre del bucle no puede ser `item`: este fichero se incluye con un `item`
-      # del llamante y el bucle interno lo pisaría (el `router` se volvería una cadena).
-      loop: "{{ router | netlabs_ros_reads }}"
-      loop_control:
-        loop_var: ros_lectura
-        label: "{{ ros_lectura.ruta }}"
-      register: ros_lecturas
-      changed_when: false
-      # Lo leído incluye `/rest/snmp/community`, cuyas entradas v3 traen las claves; y `/rest/user`.
-      # Con `-v` la salida detallada imprimiría esos cuerpos y el lanzador los guardaría en logs/.
-      # Se calla la tarea entera —el diagnóstico de qué se leyó no aporta nada que no diga `effect`—.
-      no_log: true
-  rescue:
-    # Sin `no_log`: sólo se nombran la ruta y el estado de cada lectura fallida, jamás el campo
-    # de respuesta. Es el diagnóstico que la regla permite y que el `no_log` de arriba se llevaba.
-    - name: "RouterOS · decir qué lectura del interior de {{ router.name }} falló"
-      ansible.builtin.debug:
-        msg: >-
-          {{ router.name }} no contestó a alguna lectura del interior. Ruta y estado
-          HTTP de las que fallaron:
-          {{ ros_lecturas.results | rejectattr('status', 'equalto', 200)
-             | map(attribute='ros_lectura') | map(attribute='ruta') | list }} —
-          {{ ros_lecturas.results | rejectattr('status', 'equalto', 200)
-             | map(attribute='status') | list }}.
-    - name: "RouterOS · sin leer el interior de {{ router.name }} no se sigue"
-      ansible.builtin.fail:
-        msg: "{{ router.name }}: lectura del interior fallida; la ruta y el estado están arriba."
-
-- name: "RouterOS · ordenar lo leído"
-  block:
-    - name: "RouterOS · ordenar lo leído"
-      # Lo leído se ordena por la clave que trae cada lectura, no por el orden en que
-      # salieron: un diccionario montado sobre dos listas paralelas miente en cuanto una se
-      # descuadra, y entonces el motor ve un equipo vacío y le propone escribir lo que ya
-      # tiene (y RouterOS le contesta «already have»).
-      ansible.builtin.set_fact:
-        ros_current: >-
-          {{ dict(ros_lecturas.results | map(attribute='ros_lectura') | map(attribute='clave')
-                  | zip(ros_lecturas.results | map(attribute='json') | list)) }}
-      # `ros_current` es lo leído, con las claves de `/rest/snmp/community` dentro: un `set_fact`
-      # sin `no_log` imprime el hecho entero con `-v` y el lanzador lo guarda en logs/.
-      no_log: true
-  rescue:
-    - name: "RouterOS · lo leído de {{ router.name }} no se pudo ordenar"
-      ansible.builtin.fail:
-        msg: >-
-          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
-             | netlabs_saneado(secrets) }}
-
-# --- las bocas, en su sitio --------------------------------------------------
-# Un aparato con muchas tarjetas no siempre las enumera todas al arrancar, y la que llega
-# tarde entra AL FINAL: el nombre sigue siendo el suyo y el número ya no, con lo que la
-# vista enseña la boca 20 donde está la 21. Se comprueba contra el modelo y se distinguen
-# dos casos, porque no pesan igual:
-#   · falta una boca que un cable usa → el aparato no es el declarado: se para el apply.
-#   · están todas y el orden es otro  → se dice en voz alta y se sigue: cada cable sigue
-#     yendo a la suya y lo único que no cuadra es el número de la vista.
-# NO se apaga el aparato para «arreglarlo»: medido, un apagado forzado se llevó por delante
-# la configuración del invitado y el motor escribió después sobre un puente que ya no
-# existía. Enderezar el orden es cosa de cómo el hipervisor escribe las tarjetas, no de un
-# ciclo de encendido.
-- name: "RouterOS · las bocas de {{ router.name }} están en su sitio"
+# Qué se hace con un aparato que no numera sus bocas en su sitio lo decide una función
+# pura (`remedio_de_bocas`). Se rehace SÓLO si nació en esta misma pasada: uno que ya
+# existía puede tener configuración de áreas que este laboratorio no declara, y destruirlo
+# se la llevaría por delante (docs/diseno.md §4.4). Si ya existía, se para y se dice.
+- name: "RouterOS · qué se hace con las bocas de {{ router.name }}"
   ansible.builtin.set_fact:
-    ros_bocas: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"
+    ros_remedio: >-
+      {{ ros_bocas | netlabs_remedio_de_bocas(
+           router.vmid | int in (nuevos | default([]) | map('int') | list),
+           (ros_intentos | default({})).get(router.name, 0) | int,
+           ros_reintentos | default(3) | int) }}
 
-- name: "AVISO · {{ router.name }} numera sus bocas en otro orden"
-  ansible.builtin.debug:
-    msg: >-
-      {{ router.name }}: el aparato tiene todas sus bocas y las numera en otro orden
-      ({{ ros_bocas.corridas | join('; ') }}). Cada cable va a la boca que le toca; el
-      número con el que las enseña la vista no es el de su sitio.
-  when: ros_bocas.corridas | length > 0
+# El tope lo lleva el bucle, no una recursión: cada vuelta rehace el aparato y relee sus
+# bocas, y deja de entrar en cuanto la función dice que ya no hay nada que rehacer. Antes
+# se reentraba en este mismo `ros.yml`, con lo que la pasada exterior volvía a escribir la
+# configuración que la interior acababa de escribir —y el alta del puente repetida fallaba
+# por duplicada—. Una sola pasada de configuración, después.
+#
+# El `when` de aquí es un filtro basto, no la puerta: con `loop`, Ansible evalúa la condición
+# de las tres vueltas antes de ejecutar ninguna (medido), así que no cancelaría las que
+# quedan cuando la primera deja la decisión en «nada». La puerta de verdad es el `when` del
+# bloque dentro de `rehacer_bocas.yml`, que se vuelve a mirar antes de cada recreación.
+- name: "RouterOS · {{ router.name }} nace otra vez para numerar sus bocas en su sitio"
+  include_tasks: rehacer_bocas.yml
+  loop: "{{ range(0, ros_reintentos | default(3) | int) | list }}"
+  loop_control:
+    loop_var: ros_intento
+    label: "{{ router.name }} (intento {{ ros_intento | int + 1 }})"
+  when: ros_remedio.accion == 'rehacer'
 
-- name: "RouterOS · a {{ router.name }} le falta una boca que un cable usa"
+- name: "RouterOS · {{ router.name }} ya existía y no numera sus bocas: se para sin destruirlo"
   ansible.builtin.fail:
     msg: >-
-      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }} y entre ellas hay
-      bocas con cable: el aparato no es el que el laboratorio declara. Se rehace el
-      aparato (destroy y apply); apagarlo no lo arregla.
-  when: >-
-    ros_bocas.faltan | intersect(
-      router.interfaces | selectattr('network') | map(attribute='name') | list) | length > 0
+      {{ router.name }} ({{ router.vmid }}) numera sus bocas fuera de su sitio
+      ({{ ros_remedio.motivo }}). No se rehace: ya existía y destruirlo se llevaría por
+      delante su configuración, incluidas las áreas que este laboratorio no declara
+      (docs/diseno.md §4.4). Si de verdad hay que rehacerlo, `./netlabs destroy` y vuelve
+      a desplegarlo.
+  when: ros_remedio.accion == 'parar_existente'
 
-- name: "AVISO · {{ router.name }} no enumera todas sus bocas libres"
-  ansible.builtin.debug:
+- name: "RouterOS · {{ router.name }} no numera sus bocas en su sitio"
+  ansible.builtin.fail:
     msg: >-
-      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }}; son bocas libres,
-      así que ningún cable las usa. El aparato se queda con las que tiene.
-  when: ros_bocas.faltan | length > 0
+      {{ router.name }} se ha rehecho {{ (ros_intentos | default({})).get(router.name, 0) }} veces y sigue sin
+      numerar sus bocas en su sitio ({{ ros_remedio.motivo }}).
+      Es el hipervisor repartiendo las ranuras de las tarjetas, no algo que el motor pueda
+      escribir; ver docs/decisiones/0041. Se para aquí en vez de dar por bueno un aparato
+      que la vista numera distinto de como lo declara el laboratorio.
+  when: ros_remedio.accion == 'parar_agotado'
 
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
   block:
@@ -243,6 +112,47 @@
 - name: "RouterOS · enseñar la diferencia de {{ router.name }}"
   ansible.builtin.debug:
     msg: "{{ ros_ops | map(attribute='effect') | list }}"
+  when: ros_ops | length > 0
+
+# Un CHR recién nacido atiende las LECTURAS antes que las ESCRITURAS: medido en un aparato
+# recreado —las 26 primeras escrituras entraron y las siguientes, las que crean el puente,
+# volvieron 400 hasta que el aparato terminó de arrancar—. Se sondea con una escritura que
+# no cambia nada (poner la identidad que ya tiene) en vez de esperar a ciegas.
+#
+# Sólo se sondea cuando hay diferencia que escribir: una petición es una escritura aunque
+# el valor sea el mismo, y el segundo `apply` no puede escribir nada (AGENTS.md §5). Y
+# agotar los reintentos es un fallo, no un aviso: la comprobación de abajo lo dice con el
+# nombre del router y para, en vez de seguir a escribir sobre un aparato que no admite.
+- name: "RouterOS · esperar a que {{ router.name }} admita escrituras"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity/set"
+    method: POST
+    body_format: json
+    body: {name: "{{ router.name }}"}
+    url_username: "{{ ros_user }}"
+    url_password: "{{ ros_clave }}"
+    force_basic_auth: true
+    status_code: [200]
+    timeout: 30
+  register: ros_escritura
+  changed_when: false
+  failed_when: false
+  # El tope agotado no puede parar aquí sin decir qué pasó: la aserción de abajo usa el
+  # resultado y falla con el nombre del router. `ignore_errors` sólo deja llegar hasta ella.
+  ignore_errors: true
+  until: ros_escritura.status | default(0) == 200
+  retries: 40
+  delay: 5
+  when: ros_ops | length > 0
+
+- name: "RouterOS · {{ router.name }} no admitió escrituras: se para"
+  ansible.builtin.assert:
+    that: (ros_escritura.status | default(0)) == 200
+    fail_msg: >-
+      {{ router.name }} no admitió escrituras tras 40 sondeos
+      (HTTP {{ ros_escritura.status | default('sin respuesta') }}). No se escribe sobre un
+      aparato que aún no las admite: el apply se para aquí en vez de dar el cambio por
+      perdido tres capas más abajo.
   when: ros_ops | length > 0
 
 - name: "RouterOS · escribir en {{ router.name }}"
