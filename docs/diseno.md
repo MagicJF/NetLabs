@@ -469,7 +469,12 @@ El dibujo **no se escribe a mano y lo que dice tampoco**: la geometría se lee d
 vista y el plano de la documentación **no pueden discrepar**: son el mismo dibujo—, y los nombres,
 puertos e interfaces salen del **YML** y viajan con esos mismos atributos. El mapa se
 nombra como el laboratorio, y se escribe **sólo si no es ya el que el plano pide** —escribirlo de
-más sería perder cualquier ajuste hecho a mano, porque el API lo reemplaza entero—.
+más sería perder cualquier ajuste hecho a mano, porque el API lo reemplaza entero—. Y **un equipo
+que el plano no declara pero que existe en la vista es un ajuste, no un resto**: si alguien lo da
+de alta y lo coloca en el mapa, el motor no lo borra —lo dice, y el mapa deja de redibujarse
+mientras esté ahí—. Lo que distingue un ajeno de un resto es que su objeto siga **vivo**: un icono
+que apunta a un objeto que ya no existe sí se redibuja, porque ése lo dejó la propia vista al
+retirar una ficha (ADR 0046).
 
 Dos cosas se dicen en voz alta. Los **puestos de trabajo no salen en el mapa**: la quinta vía
 registra equipos de red (§3.4), y un elemento del mapa sin equipo detrás lo rechaza la vista.

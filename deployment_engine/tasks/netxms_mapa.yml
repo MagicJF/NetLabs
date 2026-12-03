@@ -254,6 +254,17 @@
       patas y sus direcciones, y el nombre y el bloque de cada zona—.{% if
       netxms_mapa_plan.ops | length == 0 %} {{ netxms_mapa_plan.motivo }}.{% endif %}
 
+# Un equipo que alguien dio de alta en la vista y colocó en el mapa a mano no lo declara el
+# plano, y por eso el mapa no se redibuja: se dice cuántos son para que no parezca que el
+# motor los ha perdido ni que el mapa está al día cuando no lo está.
+- name: netxms · equipos en el mapa que este laboratorio no declara
+  ansible.builtin.debug:
+    msg: >-
+      mapa {{ lab.lab }}: {{ netxms_mapa_plan.ajenos }} equipo(s) del mapa no los declara este
+      laboratorio. El mapa no se redibuja mientras estén ahí —manda quien los puso a mano—:
+      si quieres que vuelva a ser el del plano, quítalos del mapa o bórralo.
+  when: netxms_mapa_plan.ajenos | default(0) | int > 0
+
 # Un equipo de red que la vista no conozca no se puede dibujar: se dice con su nombre,
 # porque un mapa al que le falta un router sin decirlo es un mapa que miente.
 - name: netxms · equipos del plano que la vista no conoce

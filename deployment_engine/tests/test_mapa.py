@@ -400,6 +400,32 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         # se lee de vuelta —el cuerpo que viaja al API— sigue coincidiendo con lo deseado.
         self.assertTrue(mapa.esta_al_dia(json.loads(mapa.cuerpo(deseado)), deseado))
 
+    def test_un_equipo_que_alguien_puso_a_mano_en_el_mapa_no_se_borra(self):
+        """Un icono de un objeto VIVO que el plano no declara es un equipo ajeno, no un resto.
+
+        Demuestra la diferencia en la que se apoya `que_escribir`: con la lista de objetos vivos
+        de la vista, un equipo dado de alta y colocado a mano sobrevive al `apply` —el `PUT`
+        reemplaza el dibujo entero, así que redibujar lo borraría— y se dice cuántos hay. El
+        mismo icono apuntando a un objeto que ya no existe sigue siendo un resto: se redibuja.
+        """
+        lab = laboratorio()
+        deseado = mapa.contenido(lab, plano.plano(lab, "topologia"), con_vista_toda(lab))
+        otro = json.loads(json.dumps(deseado))
+        base = next(e for e in deseado["elements"]
+                    if int(e.get("type") or 0) == mapa.ELEMENTO_OBJETO)
+        ajeno = json.loads(json.dumps(base))
+        ajeno["objectId"], ajeno["id"] = 4242, 9000
+        otro["elements"].append(ajeno)
+        viven = {int(e["objectId"]) for e in deseado["elements"] if e.get("objectId")} | {4242}
+        self.assertEqual(mapa.iconos_ajenos(otro, deseado, viven), 1)
+        escribir = mapa.que_escribir(otro, deseado, mapa.huella(deseado), viven)
+        self.assertFalse(escribir["dibujo"],
+                         "el apply se llevaría por delante el equipo puesto a mano")
+        self.assertIn("no declara", escribir["motivo"])
+        # El mismo icono, con su objeto ya fuera de la vista, es un resto y no un ajeno.
+        escribir = mapa.que_escribir(otro, deseado, mapa.huella(deseado), viven - {4242})
+        self.assertTrue(escribir["dibujo"], "un icono de un objeto borrado deja el hueco")
+
     def test_un_lienzo_cambiado_a_mano_no_hace_reescribir_el_comentario(self):
         """Un mapa al que sólo le cambian el lienzo es un ajuste a mano, no un sello roto.
 
