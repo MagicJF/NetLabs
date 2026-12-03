@@ -8,9 +8,25 @@ trabajo del repositorio, en [`AGENTS.md`](AGENTS.md).
 
 ## Estado
 
-**En curso.** El motor está completo y verificado contra el hipervisor real. El laboratorio de
-referencia `b_router_dos_puestos` se despliega con `./netlabs apply b_router_dos_puestos` y se retira
-con `./netlabs destroy b_router_dos_puestos`.
+**v1.0.0** — el motor está completo y verificado contra el hipervisor real: los ocho laboratorios se
+despliegan con `./netlabs apply <lab>`, se retiran con `./netlabs destroy <lab>`, y el segundo
+`apply` no escribe nada. Lo que hace, lo que todavía no y cómo comprobarlo, en las
+[notas de la versión](https://github.com/MagicJF/NetLabs/releases/tag/v1.0.0).
+
+| Laboratorio | Qué enseña |
+| --- | --- |
+| `a_bootstrap` | el invitado que observa el sitio: existe antes que los laboratorios y sobrevive a todos |
+| `b_router_dos_puestos` | el mínimo que se sostiene: un router, dos puestos, su DHCP y su salida |
+| `c_enrutar_y_conmutar` | varios equipos en un solo dominio de difusión: la frontera entre enrutar y conmutar, a la vista |
+| `d_acme_dos_sedes` | ACME con dos sedes: ocho routers y el switching donde toca |
+| `e_tres_routers` | tres RouterOS enrutando de verdad: el más pequeño con un mapa que mirar |
+| `f_acme_cuatro_departamentos` | dos sedes, dos departamentos en cada una y tres clientes por departamento |
+| `g_bocas_del_aparato` | el banco de pruebas del aparato grande: dónde se mide el techo de tarjetas del nodo |
+| `h_acme_aparatos_de_verdad` | el plano de `f` con aparatos de verdad: RB5009 y CRS310, todo cobre y una sola salida a internet |
+
+Cada laboratorio lleva su página (`labs/<lab>/<lab>.md`) con su plano, sus tablas y lo aprendido al
+ejecutarlo; su plano suelto, en `<lab>-topologia.svg`. Las dos salen de la declaración con
+`./netlabs docs`.
 
 ## Las cinco vías de acceso
 

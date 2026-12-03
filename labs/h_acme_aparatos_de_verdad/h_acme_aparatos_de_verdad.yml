@@ -1,9 +1,9 @@
 # ACME, Inc. — el mismo plan de cuatro departamentos, con aparatos de verdad.
 #
 # Es el plano de `f_acme_cuatro_departamentos`: dos sedes, dos departamentos en cada una,
-# dos puestos y un servidor por departamento, y cada sede saliendo al proveedor por su
-# cuenta. Lo que cambia es el APARATO de cada equipo de red: aquí ninguno es el pequeño
-# de cinco bocas que bastaba allí.
+# dos puestos y un servidor por departamento, y las dos sedes saliendo a internet por el
+# proveedor, que es el único que traduce (ADR 0045). Lo que cambia es el APARATO de cada
+# equipo de red: aquí ninguno es el pequeño de cinco bocas que bastaba allí.
 #
 #   Internet (192.0.2.0/24, la nube)            <- la nube no está dentro de ACME:
 #     swc3 · rtp1                                  es el exterior, y se dibuja fuera.
