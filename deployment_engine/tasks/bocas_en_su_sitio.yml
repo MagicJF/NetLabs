@@ -1,0 +1,170 @@
+# PROPÓSITO:   dejar el interior de un router legible y saber si numera sus bocas en su
+#              sitio: hacer que la clave del secreto entre, leer lo que hay y comparar las
+#              bocas contra el modelo.
+# INVARIANTES: aquí no se configura nada: se lee el interior (y, sólo si hace falta, se
+#              pone la clave inicial, que es la puerta de la sesión y no configuración del
+#              laboratorio). Se incluye desde ros.yml antes de escribir y desde
+#              rehacer_bocas.yml después de recrear: una sola definición para las dos.
+# VER:         docs/decisiones/0041-el-numero-de-boca-lo-pone-el-hipervisor.md
+
+# La clave del router no puede ponerla el script de arranque: el agente ejecuta con
+# una política sin `sensitive` y `/user set` falla con "not enough permissions (9)"
+# (medido). La pone aquí la primera sesión REST, que corre con la política completa.
+# Sólo se toca cuando la clave del secreto NO entra: si ya entra, no se escribe nada.
+# Va ANTES de cualquier otra escritura —y antes de leer— para que un aparato recién
+# nacido, que aún no tiene la clave, no agote un sondeo de escritura con la clave vacía.
+- name: "RouterOS · comprobar la clave de {{ router.name }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
+    method: GET
+    url_username: "{{ ros_user }}"
+    url_password: "{{ ros_clave }}"
+    force_basic_auth: true
+    status_code: [200, 401]
+    timeout: 30
+  register: ros_login
+  changed_when: false
+  # El arranque acaba de mover la dirección de gestión: el REST puede tardar unos
+  # segundos en contestar. Se sondea con tope, no se da por caído al primer intento.
+  failed_when: false
+  # Agotar los reintentos marca la tarea como fallida aunque `failed_when` sea falso
+  # (medido, y `ignore_errors` sí vale sobre un `uri`): sin esto, el play se pararía aquí
+  # y la aserción de más abajo —la que dice que no hay camino hasta el router— no llegaría
+  # a hablar, que es justo el mensaje que se pagó una tarde por no tener.
+  ignore_errors: true
+  until: ros_login.status in [200, 401]
+  retries: 20
+  delay: 3
+
+- name: "RouterOS · poner la clave inicial de {{ router.name }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/user/*1"
+    method: PATCH
+    url_username: "{{ ros_user }}"
+    url_password: ""
+    force_basic_auth: true
+    body_format: json
+    body: {password: "{{ ros_clave }}"}
+    # Al cambiar su propia clave, RouterOS cierra la sesión y responde 400
+    # "Session closed" aunque el cambio sí se aplicó (medido).
+    status_code: [200, 204, 400]
+    timeout: 30
+  when: ros_login.status == 401
+
+- name: "RouterOS · la clave del secreto tiene que entrar en {{ router.name }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
+    method: GET
+    url_username: "{{ ros_user }}"
+    url_password: "{{ ros_clave }}"
+    force_basic_auth: true
+    status_code: [200, 401]
+    timeout: 30
+  register: ros_login_ok
+  changed_when: false
+  failed_when: false
+  # Lo mismo que en el sondeo de arriba: el tope agotado no puede parar el play antes de
+  # las aserciones, que son las que dicen qué pasó y por dónde mirar.
+  ignore_errors: true
+  until: ros_login_ok.status in [200, 401]
+  retries: 10
+  delay: 3
+
+# Un `-1` no es una credencial rechazada: es que no hubo ni conexión. Decirlo con el
+# mensaje de la clave manda a mirar el router cuando el problema estaba en el camino
+# —el reenvío no escuchaba—, que es por donde se perdió una tarde.
+- name: "RouterOS · sin camino hasta {{ router.name }} no se puede ni preguntar"
+  ansible.builtin.assert:
+    that: ros_login_ok.status in [200, 401]
+    fail_msg: >-
+      no hay camino hasta {{ router.name }}: el reenvío
+      {{ router.vmid | netlabs_tunnel_port }} no contesta
+      ({{ ros_login_ok.status | default('sin respuesta') }}). No es la clave: es que
+      no se llegó a preguntar. Mira el reenvío y la dirección de gestión del invitado.
+
+- name: "RouterOS · sin la clave del secreto no se entra: se para"
+  ansible.builtin.assert:
+    that: ros_login_ok.status == 200
+    fail_msg: >-
+      {{ ros_user }} no entra en {{ router.name }} con la clave del secreto
+      (HTTP {{ ros_login_ok.status | default('sin respuesta') }}). El arranque no
+      pudo ponerla y el motor no sigue por un camino que no puede autenticar.
+
+# Una lectura que falla —un HTTP 403, verbigracia— para el play. El `no_log` oculta el
+# cuerpo, que trae las claves de `/rest/snmp/community` y `/rest/user`, pero con él calla
+# también la ruta y el estado, y entonces el informe no dice qué lectura ni por qué. La
+# regla prohíbe la credencial, no la ruta: se envuelve en un bloque que, al fallar, rescata
+# y nombra ruta y estado HTTP —nunca el cuerpo— antes de volver a parar.
+- name: "RouterOS · leer el interior de {{ router.name }}"
+  block:
+    - name: "RouterOS · leer el interior de {{ router.name }}"
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_lectura.ruta }}"
+        method: GET
+        url_username: "{{ ros_user }}"
+        url_password: "{{ ros_clave }}"
+        force_basic_auth: true
+        status_code: [200]
+        timeout: 30
+      # El nombre del bucle no puede ser `item`: este fichero se incluye con un `item`
+      # del llamante y el bucle interno lo pisaría (el `router` se volvería una cadena).
+      loop: "{{ router | netlabs_ros_reads }}"
+      loop_control:
+        loop_var: ros_lectura
+        label: "{{ ros_lectura.ruta }}"
+      register: ros_lecturas
+      changed_when: false
+      # Lo leído incluye `/rest/snmp/community`, cuyas entradas v3 traen las claves; y `/rest/user`.
+      # Con `-v` la salida detallada imprimiría esos cuerpos y el lanzador los guardaría en logs/.
+      # Se calla la tarea entera —el diagnóstico de qué se leyó no aporta nada que no diga `effect`—.
+      no_log: true
+  rescue:
+    # Sin `no_log`: sólo se nombran la ruta y el estado de cada lectura fallida, jamás el campo
+    # de respuesta. Es el diagnóstico que la regla permite y que el `no_log` de arriba se llevaba.
+    - name: "RouterOS · decir qué lectura del interior de {{ router.name }} falló"
+      ansible.builtin.debug:
+        msg: >-
+          {{ router.name }} no contestó a alguna lectura del interior. Ruta y estado
+          HTTP de las que fallaron:
+          {{ ros_lecturas.results | rejectattr('status', 'equalto', 200)
+             | map(attribute='ros_lectura') | map(attribute='ruta') | list }} —
+          {{ ros_lecturas.results | rejectattr('status', 'equalto', 200)
+             | map(attribute='status') | list }}.
+    - name: "RouterOS · sin leer el interior de {{ router.name }} no se sigue"
+      ansible.builtin.fail:
+        msg: "{{ router.name }}: lectura del interior fallida; la ruta y el estado están arriba."
+
+- name: "RouterOS · ordenar lo leído"
+  block:
+    - name: "RouterOS · ordenar lo leído"
+      # Lo leído se ordena por la clave que trae cada lectura, no por el orden en que
+      # salieron: un diccionario montado sobre dos listas paralelas miente en cuanto una se
+      # descuadra, y entonces el motor ve un equipo vacío y le propone escribir lo que ya
+      # tiene (y RouterOS le contesta «already have»).
+      ansible.builtin.set_fact:
+        ros_current: >-
+          {{ dict(ros_lecturas.results | map(attribute='ros_lectura') | map(attribute='clave')
+                  | zip(ros_lecturas.results | map(attribute='json') | list)) }}
+      # `ros_current` es lo leído, con las claves de `/rest/snmp/community` dentro: un `set_fact`
+      # sin `no_log` imprime el hecho entero con `-v` y el lanzador lo guarda en logs/.
+      no_log: true
+  rescue:
+    - name: "RouterOS · lo leído de {{ router.name }} no se pudo ordenar"
+      ansible.builtin.fail:
+        msg: >-
+          {{ router.name }}: {{ ansible_failed_result.msg | default('sin detalle', true)
+             | netlabs_saneado(secrets) }}
+
+# --- las bocas, en su sitio --------------------------------------------------
+# Un aparato con muchas tarjetas no siempre las enumera todas al arrancar, y la que llega
+# tarde entra AL FINAL: el nombre sigue siendo el suyo y el número ya no, con lo que la
+# vista enseña la boca 20 donde está la 21. Se comprueba contra el modelo y se distinguen
+# dos casos, porque no pesan igual:
+#   · falta una boca → el aparato no es el declarado: no puede darse por bueno.
+#   · están todas y el orden es otro → cada cable sigue yendo a la suya, pero el número
+#     que enseña la vista no es el de su sitio, y eso también hay que enderezarlo.
+# Lo que se HACE con ese defecto —rehacer el aparato, o parar si ya existía— lo decide
+# `remedio_de_bocas` en ros.yml: aquí sólo se mide.
+- name: "RouterOS · las bocas de {{ router.name }} están en su sitio"
+  ansible.builtin.set_fact:
+    ros_bocas: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"

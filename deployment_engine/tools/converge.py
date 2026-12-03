@@ -215,6 +215,38 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     return {"faltan": faltan, "corridas": corridas}
 
 
+def remedio_de_bocas(bocas: dict, recien_nacido: bool, intentos: int = 0,
+                     tope: int = 3) -> dict:
+    """Qué hacer con un aparato cuyas bocas no están en su sitio.
+
+    Tres desenlaces, y el orden importa:
+
+    - `nada`: no hay nada que enderezar (ni bocas corridas ni bocas que falten).
+    - `parar_existente`: el aparato ya existía. Rehacerlo perdería su cuerpo y todo lo que
+      tenga dentro de las áreas que este laboratorio NO declara —que el diseño manda
+      respetar (docs/diseno.md §4.4)—, así que no se destruye: se para y se dice.
+    - `rehacer`: nació en esta misma pasada y aún quedan intentos. Es lo único medido que
+      devuelve la numeración a su sitio (ADR 0041); se rehace el cuerpo, no la configuración,
+      porque todavía no se le ha escrito ninguna.
+    - `parar_agotado`: nació en esta pasada pero el tope de recreaciones se agotó. Se para
+      en vez de dar por bueno un aparato que la vista numera distinto de como lo declara el
+      laboratorio.
+
+    Devuelve la acción y el detalle de las bocas para que el mensaje nombre lo que falla y no
+    sólo el número de intentos.
+    """
+    corridas = list((bocas or {}).get("corridas") or [])
+    faltan = list((bocas or {}).get("faltan") or [])
+    if not corridas and not faltan:
+        return {"accion": "nada", "motivo": ""}
+    detalle = "; ".join(corridas + faltan)
+    if not recien_nacido:
+        return {"accion": "parar_existente", "motivo": detalle}
+    if int(intentos) >= int(tope):
+        return {"accion": "parar_agotado", "motivo": detalle}
+    return {"accion": "rehacer", "motivo": detalle}
+
+
 def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     """Las llamadas que ponen a cada boca el nombre que su aparato le da de verdad.
 

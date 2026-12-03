@@ -1,16 +1,23 @@
 # PROPÓSITO:   que un aparato recién nacido numere sus bocas en su sitio, rehaciéndolo
-#              mientras haga falta (con un tope) o diciendo que no se ha podido.
+#              mientras haga falta (con un tope que lleva el bucle de ros.yml) o dejando
+#              que ros.yml diga que no se ha podido.
 # INVARIANTES: se rehace el APARATO, no se apaga: medido —un aparato que sale rotado sigue
 #              rotado tras apagarlo y arrancarlo, y en cambio uno rehecho desde cero salió
-#              en su sitio—. El invitado se rehace antes de que el motor le escriba nada,
-#              así que no se pierde configuración: sólo su cuerpo.
+#              en su sitio—. SÓLO se llama con un invitado nacido en esta misma pasada: uno
+#              que ya existía puede tener configuración de áreas no declaradas, y destruirlo
+#              se la llevaría por delante. Tras recrear se RELEE y se vuelve a mirar el
+#              orden, pero NO se reentra en la configuración: repetir la pasada de escritura
+#              es lo que pedía el alta duplicada del puente (medido). La contraseña no se
+#              sondea aquí: la pone y la comprueba `bocas_en_su_sitio.yml`, que corre antes
+#              de cualquier escritura de configuración.
 # VER:         docs/decisiones/0041-el-numero-de-boca-lo-pone-el-hipervisor.md
 
 - name: "AVISO · {{ router.name }} vuelve a nacer para numerar sus bocas en su sitio"
   ansible.builtin.debug:
     msg: >-
       {{ router.name }} ({{ router.vmid }}) no numera sus bocas en su sitio; se rehace el
-      aparato (intento {{ (ros_intento | default(0) | int) + 1 }} de {{ ros_reintentos | default(3) }}).
+      aparato (intento {{ (ros_intentos | default({})).get(router.name, 0) + 1 }} de
+      {{ ros_reintentos | default(3) }}).
       No se apaga: medido, un aparato rotado sigue rotado después de apagarlo y arrancarlo.
 
 - name: "RouterOS · retirar a {{ router.name }} para volver a crearlo"
@@ -35,37 +42,24 @@
 
 # En dos tareas: un `set_fact` que nombra la misma variable que lee se cuelga con
 # «Recursive loop detected in template» (medido), y deja el hecho envenenado para el resto.
-# Un CHR recién nacido atiende LECTURAS antes que ESCRITURAS: medido, las 26 primeras
-# escrituras de un aparato recién creado entran y las siguientes —las que crean el puente—
-# vuelven 400 hasta que el aparato termina de arrancar. Se sondea con una escritura que no
-# cambia nada (poner la identidad que ya tiene) en vez de esperar a ciegas.
-- name: "RouterOS · esperar a que {{ router.name }} admita escrituras"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/system/identity"
-    method: PATCH
-    body_format: json
-    body: {name: "{{ router.name }}"}
-    url_username: "{{ ros_user }}"
-    url_password: "{{ ros_clave }}"
-    force_basic_auth: true
-    status_code: [200]
-    timeout: 30
-  register: ros_escritura
-  changed_when: false
-  failed_when: false
-  ignore_errors: true
-  until: ros_escritura.status | default(0) == 200
-  retries: 40
-  delay: 5
-
 - name: "RouterOS · contar el intento de {{ router.name }}"
   ansible.builtin.set_fact:
     ros_intentos: >-
       {{ ros_intentos_previos | combine({router.name:
          ros_intentos_previos.get(router.name, 0) + 1}) }}
 
+# Se relee el interior y se vuelven a mirar las bocas: es justo lo que hay que comprobar
+# tras el rehacer. No se reentra en ros.yml —ni, por tanto, en sus escrituras—: el bucle de
+# ros.yml decide, con el resultado de esta lectura, si hace falta otra vuelta.
 - name: "RouterOS · mirar otra vez las bocas de {{ router.name }}"
-  # Sin `vars`: `router: "{{ router }}"` es una variable que se define con sigo misma y
-  # Ansible se cuelga con «Recursive loop detected in template» (medido). El include ya
-  # hereda el contexto de quien lo llama.
-  include_tasks: ros.yml
+  include_tasks: bocas_en_su_sitio.yml
+
+# El resultado de la relectura se traduce otra vez a una decisión, para que el bucle de
+# ros.yml sepa si sigue o para. Aquí el aparato es por construcción recién nacido.
+- name: "RouterOS · qué se hace ahora con las bocas de {{ router.name }}"
+  ansible.builtin.set_fact:
+    ros_remedio: >-
+      {{ ros_bocas | netlabs_remedio_de_bocas(
+           true,
+           (ros_intentos | default({})).get(router.name, 0) | int,
+           ros_reintentos | default(3) | int) }}
