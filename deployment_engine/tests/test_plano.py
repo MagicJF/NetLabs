@@ -25,7 +25,8 @@ LAB = "d_acme_dos_sedes"
 
 
 def laboratorio(nombre=LAB):
-    return yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text())
+    # Lo derivado va derivado, como en el motor: el tipo sale del nombre del equipo.
+    return identity.normalizar(yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text()))
 
 
 def todos_los_laboratorios():

@@ -62,20 +62,24 @@ networks:
   - {name: tk_ingenieria, address: 10.40.66.0/24, title: Engineering}
   - {name: tk_marketing, address: 10.40.77.0/24, title: Marketing}
 
-nodes:
-  # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
-  - role: swc3
-    type: switch
-    stage: 1
-    resources: {cores: 1, memory: 256, disk: 1}
-    networks: [transito, transito, transito]   # rtp1, rte1, rte2
+por_defecto:
+  # Lo que comparten todos los equipos de su clase, dicho una vez: el aparato y su
+  # configuración mínima. Lo que un nodo declare manda sobre esto; lo que aquí
+  # falte, lo pone el nodo.
+  switch:
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
 
+nodes:
+  # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
+  - role: swc3
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: [transito, transito, transito]   # rtp1, rte1, rte2
+
   - role: rtp1
-    type: router
     stage: 1
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [transito]
@@ -94,7 +98,6 @@ nodes:
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   - role: rte1
-    type: router
     stage: 1
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [transito, ny]     # p1 = Internet, p2 = la red de Nueva York
@@ -116,7 +119,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rte2
-    type: router
     stage: 1
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [transito, tk]
@@ -139,30 +141,19 @@ nodes:
   # Un switch no enruta: conmuta. Lleva la mitad de memoria que un router (128 frente a
   # 256) y un núcleo, que es el mínimo; el disco ya está en el mínimo de 1 GB en ambos.
   - role: swc1
-    type: switch
     stage: 2
     after: [rte1]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [ny, ny, ny, ny]    # rte1, rta1, rta2, rta3
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swc2
-    type: switch
     stage: 2
     after: [rte2]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [tk, tk, tk, tk]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los seis routers de departamento: entre la red de la sede y su departamento ---
   - role: rta1
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -183,7 +174,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta2
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -203,7 +193,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta3
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -223,7 +212,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta4
-    type: router
     stage: 2
     after: [swc2]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -243,7 +231,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta5
-    type: router
     stage: 2
     after: [swc2]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -263,7 +250,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta6
-    type: router
     stage: 2
     after: [swc2]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -284,101 +270,64 @@ nodes:
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
   - role: swa1
-    type: switch
     stage: 3
     after: [rta1]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [ny_ventas, ny_ventas, ny_ventas]      # router, wsp1, wsp2
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa2
-    type: switch
     stage: 3
     after: [rta2]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [ny_ingenieria, ny_ingenieria, ny_ingenieria]   # router, wsp3, svs1
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa3
-    type: switch
     stage: 3
     after: [rta3]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [ny_marketing, ny_marketing]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa4
-    type: switch
     stage: 3
     after: [rta4]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [tk_ventas, tk_ventas]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa5
-    type: switch
     stage: 3
     after: [rta5]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [tk_ingenieria, tk_ingenieria]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa6
-    type: switch
     stage: 3
     after: [rta6]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [tk_marketing, tk_marketing]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los clientes: piden dirección al router de su departamento -------------------
   - role: wsp1
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.20.55.50
 
   - role: wsp2
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.20.55.51
 
   - role: wsp3
-    type: workstation
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ingenieria]
-    address: dhcp
     reserve: 10.20.66.50
 
   - role: svs1                    # el servidor de ingeniería, con dirección propia
-    type: server
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 4}
@@ -386,39 +335,31 @@ nodes:
     address: 10.20.66.10/24
 
   - role: wsp4
-    type: workstation
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_marketing]
-    address: dhcp
     reserve: 10.20.77.50
 
   - role: wsp5
-    type: workstation
     stage: 4
     after: [swa4]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_ventas]
-    address: dhcp
     reserve: 10.40.55.50
 
   - role: wsp6
-    type: workstation
     stage: 4
     after: [swa5]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_ingenieria]
-    address: dhcp
     reserve: 10.40.66.50
 
   - role: wsp7
-    type: workstation
     stage: 4
     after: [swa6]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_marketing]
-    address: dhcp
     reserve: 10.40.77.50
 
 links:

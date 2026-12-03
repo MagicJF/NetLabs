@@ -31,6 +31,13 @@ def entorno():
 
 
 def laboratorio(nombre=DEMO):
+    # Como en el motor: el laboratorio llega con lo derivable ya derivado (tipo, valores
+    # de fábrica, dirección del equipo final).
+    return identity.normalizar(yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text()))
+
+
+def crudo(nombre=DEMO):
+    """El YAML tal y como está escrito, sin derivar nada: lo que lee el normalizador."""
     return yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text())
 
 
@@ -115,6 +122,99 @@ class ElCatalogoDeAparatos(unittest.TestCase):
                 self.assertEqual(bocas(ficha), puertos)
                 self.assertEqual(ficha["type"], tipo)
 
+
+class LoQueSePuedeDerivar(unittest.TestCase):
+    """El laboratorio no repite lo que se sabe: tipo, valores de fábrica y dirección.
+
+    Cada prueba comprueba que lo derivado es lo que el nodo habría escrito, y que lo
+    declarado sigue mandando: un defecto que se come un valor del nodo es peor que
+    escribir diez líneas de más.
+    """
+
+    def test_el_tipo_sale_de_las_dos_letras_del_nombre(self):
+        lab = crudo()
+        for nodo_ in lab["nodes"]:
+            nodo_.pop("type", None)
+        identity.validate(lab, entorno())
+        normal = identity.normalizar(lab)
+        tipos = {n["role"]: n.get("type") for n in normal["nodes"]}
+        self.assertEqual(tipos["swa1"], "switch")
+        self.assertEqual(tipos["rta1"], "router")
+        self.assertEqual(tipos["wsp1"], "workstation")
+        self.assertEqual(tipos["svs1"], "server")
+
+    def test_un_nombre_que_no_dice_su_tipo_se_sigue_pidiendo(self):
+        lab = crudo()
+        nodo(lab, "swa1")["role"] = "cosa1"
+        for enlace in lab["links"]:
+            for punta in ("a", "b"):
+                if punta in enlace and enlace[punta].get("node") == "swa1":
+                    enlace[punta]["node"] = "cosa1"
+        nodo_ = nodo(lab, "cosa1")
+        nodo_.pop("type", None)
+        with self.assertRaisesRegex(identity.LabError, "type"):
+            identity.validate(lab, entorno())
+
+    def test_por_defecto_rellena_lo_que_el_nodo_no_dice(self):
+        lab = crudo()
+        lab.pop("por_defecto", None)
+        # `swa1` no dice su aparato; `swa2` dice otro: el defecto rellena uno y respeta el otro.
+        nodo(lab, "swa2")["model"] = "CRS326-24G-2S+RM"
+        lab["por_defecto"] = {"switch": {"model": "CRS310-8G+2S+IN"}}
+        identity.validate(lab, entorno())
+        normal = identity.normalizar(lab)
+        self.assertEqual(nodo(normal, "swa1")["model"], "CRS310-8G+2S+IN")
+        self.assertEqual(nodo(normal, "swa2")["model"], "CRS326-24G-2S+RM")
+
+    def test_lo_que_dice_el_nodo_manda_sobre_el_defecto(self):
+        lab = crudo()
+        lab.pop("por_defecto", None)
+        nodo(lab, "swa1")["configure"] = {
+            "users": [{"name": "admin", "password_from": "secrets.routeros_clave"}],
+            "snmp": {"enabled": True},
+        }
+        lab["por_defecto"] = {"switch": {"configure": {
+            "users": [{"name": "admin", "password_from": "secrets.routeros_clave"}],
+            "snmp": {"enabled": False}}}}
+        normal = identity.normalizar(lab)
+        # `swa1` declara su propio snmp: el defecto no lo pisa, y sí aporta los usuarios.
+        self.assertIs(nodo(normal, "swa1")["configure"]["snmp"]["enabled"], True)
+        self.assertIn("users", nodo(normal, "swa1")["configure"])
+        # Y a `swa2`, que no dice nada, le llega el defecto entero.
+        self.assertIs(nodo(normal, "swa2")["configure"]["snmp"]["enabled"], False)
+
+    def test_un_equipo_final_pide_direccion_si_no_dice_nada(self):
+        lab = crudo()
+        nodo(lab, "wsp1").pop("address", None)
+        identity.validate(lab, entorno())
+        normal = identity.normalizar(lab)
+        self.assertEqual(nodo(normal, "wsp1")["address"], "dhcp")
+        # Y el que declara una fija la conserva: el defecto no se la come.
+        fija = nodo(lab, "svs1").get("address")
+        self.assertEqual(nodo(normal, "svs1")["address"], fija)
+
+    def test_un_equipo_de_red_no_se_inventa_direccion(self):
+        lab = crudo()
+        normal = identity.normalizar(lab)
+        self.assertNotIn("address", nodo(normal, "swa1"))
+
+    def test_por_defecto_con_un_tipo_que_no_existe_se_dice(self):
+        lab = crudo()
+        lab["por_defecto"] = {"impresora": {"model": "CRS310-8G+2S+IN"}}
+        with self.assertRaisesRegex(identity.LabError, "impresora.*no existe"):
+            identity.validate(lab, entorno())
+
+    def test_por_defecto_no_repite_el_nombre_ni_el_tipo(self):
+        lab = crudo()
+        lab["por_defecto"] = {"switch": {"type": "switch"}}
+        with self.assertRaisesRegex(identity.LabError, "no puede declarar 'type'"):
+            identity.validate(lab, entorno())
+
+    def test_por_defecto_no_entiende_una_clave_de_nodo(self):
+        lab = crudo()
+        lab["por_defecto"] = {"switch": {"color": "azul"}}
+        with self.assertRaisesRegex(identity.LabError, "color"):
+            identity.validate(lab, entorno())
 
 class ElAparatoSeValida(unittest.TestCase):
     """Un aparato inventado, mal emparentado o que no cabe: errores con motivo."""

@@ -50,24 +50,28 @@ networks:
   - {name: almacen, address: 10.48.12.0/24, title: Almacén}
   - {name: taller, address: 10.48.13.0/24, title: Taller}
 
-nodes:
-  # El switch del núcleo: tres patas, una por router. No declara dirección de
-  # laboratorio —su gestión es la pata OOB derivada del vmid— y todas sus patas son de
-  # la misma red, porque un switch no une redes: eso lo hace el router.
-  - role: swc1
-    type: switch
-    stage: 1
-    resources: {cores: 1, memory: 256, disk: 1}
-    networks: [nucleo, nucleo, nucleo]
+por_defecto:
+  # Lo que comparten todos los equipos de su clase, dicho una vez: el aparato y su
+  # configuración mínima. Lo que un nodo declare manda sobre esto; lo que aquí
+  # falte, lo pone el nodo.
+  switch:
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
 
+nodes:
+  # El switch del núcleo: tres patas, una por router. No declara dirección de
+  # laboratorio —su gestión es la pata OOB derivada del vmid— y todas sus patas son de
+  # la misma red, porque un switch no une redes: eso lo hace el router.
+  - role: swc1
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: [nucleo, nucleo, nucleo]
+
   # Cada router de departamento: una pata en el núcleo y otra en su red. Dos patas en
   # dos redes distintas es lo que lo hace router; con una sola estaría conmutando.
   - role: rta1
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -88,7 +92,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta2
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -109,7 +112,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta3
-    type: router
     stage: 2
     after: [swc1]
     resources: {cores: 1, memory: 256, disk: 1}
@@ -132,92 +134,65 @@ nodes:
   # El switch de cada departamento: conmuta entre el router y sus puestos. Todas sus
   # patas son de su red; la de gestión va fuera del puente y no se declara.
   - role: swa1
-    type: switch
     stage: 3
     after: [rta1]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [ventas, ventas, ventas]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa2
-    type: switch
     stage: 3
     after: [rta2]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [almacen, almacen, almacen]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa3
-    type: switch
     stage: 3
     after: [rta3]
     resources: {cores: 1, memory: 256, disk: 1}
     networks: [taller, taller, taller]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # Dos puestos por departamento, para tener a quien pedirle la dirección por DHCP y
   # desde donde probar que se llega a los otros dos departamentos.
   - role: wsp1
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ventas]
-    address: dhcp
     reserve: 10.48.11.50
 
   - role: wsp4
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ventas]
-    address: dhcp
     reserve: 10.48.11.51
 
   - role: wsp2
-    type: workstation
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [almacen]
-    address: dhcp
     reserve: 10.48.12.50
 
   - role: wsp5
-    type: workstation
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [almacen]
-    address: dhcp
     reserve: 10.48.12.51
 
   - role: wsp3
-    type: workstation
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [taller]
-    address: dhcp
     reserve: 10.48.13.50
 
   - role: wsp6
-    type: workstation
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [taller]
-    address: dhcp
     reserve: 10.48.13.51
 
 # Doce cables: el núcleo con los tres routers, cada router con el switch de su

@@ -89,27 +89,37 @@ networks:
   - {name: tk_ventas, address: 10.60.55.0/24, title: Sales}
   - {name: tk_ingenieria, address: 10.60.66.0/24, title: Engineering}
 
+por_defecto:
+  # Lo que comparten todos los equipos de su clase, dicho una vez: el aparato y su
+  # configuración mínima. Lo que un nodo declare manda sobre esto; lo que aquí
+  # falte, lo pone el nodo.
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  workstation:
+    configure:
+      agente: {enabled: true}
+  server:
+    configure:
+      agente: {enabled: true}
+
 nodes:
   # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
   # `swc3` junta tres cables —el router del proveedor y los dos de borde—: un aparato de
   # cinco bocas (una de cobre y cuatro jaulas) es el que le viene por tamaño, y le deja
   # dos jaulas de sobra, que es lo que tiene de verdad un trasto así en un rack.
   - role: swc3
-    type: switch
     stage: 1
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # rtp1 (cobre), rte1 (jaula), rte2 (jaula): cada punta dice su boca.
     networks: {ether1: transito, sfp-sfpplus1: transito, sfp-sfpplus2: transito}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # El router del proveedor con una sola pata de laboratorio: el router más pequeño de
   # MikroTik (cinco bocas de cobre), no un trasto de doce.
   - role: rtp1
-    type: router
     stage: 1
     model: hEX
     resources: {cores: 1, memory: 256, disk: 1}
@@ -131,7 +141,6 @@ nodes:
   # Tres patas de laboratorio y una jaula SFP para el tránsito del proveedor: el borde
   # es un router pequeño con fibra (`hEX S`), no un chasis de operador.
   - role: rte1
-    type: router
     stage: 1
     model: hEX S
     resources: {cores: 1, memory: 256, disk: 1}
@@ -164,7 +173,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rte2
-    type: router
     stage: 1
     model: hEX S
     resources: {cores: 1, memory: 256, disk: 1}
@@ -195,34 +203,21 @@ nodes:
   # 256 MB— porque conmuta a la velocidad del cable y no tiene nada que calcular. Tres
   # patas de laboratorio: otra vez el aparato pequeño de cinco bocas.
   - role: swc1
-    type: switch
     stage: 2
     after: [rte1]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # ether1 = rte1, sfp-sfpplus1 = rta1, sfp-sfpplus2 = rta2.
     networks: {ether1: ny, sfp-sfpplus1: ny, sfp-sfpplus2: ny}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swc2
-    type: switch
     stage: 2
     after: [rte2]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     networks: {ether1: tk, sfp-sfpplus1: tk, sfp-sfpplus2: tk}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los cuatro routers de departamento: entre la red de la sede y su departamento -
   # Dos patas de laboratorio: el router pequeño de cinco bocas de cobre.
   - role: rta1
-    type: router
     stage: 2
     after: [swc1]
     model: hEX
@@ -249,7 +244,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta2
-    type: router
     stage: 2
     after: [swc1]
     model: hEX
@@ -274,7 +268,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta3
-    type: router
     stage: 2
     after: [swc2]
     model: hEX
@@ -299,7 +292,6 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta4
-    type: router
     stage: 2
     after: [swc2]
     model: hEX
@@ -335,55 +327,31 @@ nodes:
   # arranca.
 
   - role: swa1
-    type: switch
     stage: 3
     after: [rta1]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # sfp-sfpplus1 = el router (el troncal); ether1, ether2 y ether3 = el primer puesto, el
     # segundo y el servidor; sfp-sfpplus2 = la jaula que queda vacía; ether8 = la boca de
     # gestión, la última de cobre, que no se cablea aquí.
     networks: {ether1: ny_ventas, sfp-sfpplus1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa2
-    type: switch
     stage: 3
     after: [rta2]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     networks: {ether1: ny_ingenieria, sfp-sfpplus1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa3
-    type: switch
     stage: 3
     after: [rta3]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     networks: {ether1: tk_ventas, sfp-sfpplus1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa4
-    type: switch
     stage: 3
     after: [rta4]
-    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     networks: {ether1: tk_ingenieria, sfp-sfpplus1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los puestos: piden dirección al router de su departamento --------------------
   # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
@@ -396,112 +364,79 @@ nodes:
   # llevan el mismo agente, ya iban con 256 y nunca fallaron: la cifra es la que este mismo
   # laboratorio ya tiene probada, no una nueva que haya que adivinar.
   - role: wsp1
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.50.55.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp2
-    type: workstation
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.50.55.51
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp3
-    type: workstation
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
-    address: dhcp
     reserve: 10.50.66.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp4
-    type: workstation
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
-    address: dhcp
     reserve: 10.50.66.51
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp5
-    type: workstation
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
-    address: dhcp
     reserve: 10.60.55.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp6
-    type: workstation
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
-    address: dhcp
     reserve: 10.60.55.51
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp7
-    type: workstation
     stage: 4
     after: [swa4]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
-    address: dhcp
     reserve: 10.60.66.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp8
-    type: workstation
     stage: 4
     after: [swa4]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
-    address: dhcp
     reserve: 10.60.66.51
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   # --- los servidores: un servicio por departamento, con dirección propia -----------
   - role: svs1                    # el servidor de Sales en Nueva York
-    type: server
     stage: 4
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 4}
@@ -509,11 +444,8 @@ nodes:
     address: 10.50.55.10/24
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: svs2                    # el servidor de Engineering en Nueva York
-    type: server
     stage: 4
     after: [swa2]
     resources: {cores: 1, memory: 256, disk: 4}
@@ -521,11 +453,8 @@ nodes:
     address: 10.50.66.10/24
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: svs3                    # el servidor de Sales en Tokio
-    type: server
     stage: 4
     after: [swa3]
     resources: {cores: 1, memory: 256, disk: 4}
@@ -533,11 +462,8 @@ nodes:
     address: 10.60.55.10/24
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: svs4                    # el servidor de Engineering en Tokio
-    type: server
     stage: 4
     after: [swa4]
     resources: {cores: 1, memory: 256, disk: 4}
@@ -545,8 +471,6 @@ nodes:
     address: 10.60.66.10/24
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
 links:
   # Cada punta dice la BOCA de su aparato, no un número: el motor la mapea a la tarjeta

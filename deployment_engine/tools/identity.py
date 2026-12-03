@@ -89,7 +89,7 @@ AREAS = {
 NXAGENTE_CONF = "/etc/nxagentd.conf"
 NXAGENTE_SERVICIO = "netxms-agent"
 
-LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "links"}
+LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "links", "por_defecto"}
 # Un laboratorio de control no dibuja una topología: declara el servicio que
 # observa el resto. Su único nodo vive en la red de gestión y no tiene cables.
 KINDS = {"topology", "control"}
@@ -108,6 +108,18 @@ PUERTOS = {"up", "down"}
 # `shape` sólo dice cómo se dibuja la red, nunca cómo se despliega: un puente es un
 # puente. Hoy hay una forma con nombre —`cloud`—, la del proveedor al que cada sede se
 # asoma por su cuenta; el resto de las redes son áreas del plano.
+# Dos letras de tipo, una de función y el ordinal: el nombre de un equipo ya dice qué
+# clase de aparato es —`sw…` es un switch—, así que el `type` se deriva de su prefijo y
+# el laboratorio no lo repite una vez por nodo. Si además lo declara, tiene que decir lo
+# mismo que su nombre —`_check_device_name` lo comprueba—, porque un nodo con dos
+# identidades es una que se va a contradecir.
+PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "ws": "workstation", "sv": "server"}
+
+# Un equipo final pide dirección si no dice otra cosa; el que la quiere fija, la declara.
+# Un equipo de red no la declara nunca —su dirección de gestión se deriva de su vmid—,
+# así que el defecto es sólo para puestos y servidores.
+TIPOS_QUE_PIDEN_DIRECCION = {"workstation", "server"}
+
 NETWORK_KEYS = {"name", "address", "title", "shape", "exit"}
 NETWORK_SHAPES = {"cloud"}
 LINK_KEYS = {"a", "z"}
@@ -790,6 +802,92 @@ def validate_dns(env: dict) -> None:
             raise LabError(f"resolutor inválido en 'dns.servers' del entorno: {exc}") from exc
 
 
+def tipo_de_role(role) -> str | None:
+    """El tipo que dice el nombre del equipo, o `None` si sus dos letras no lo dicen."""
+    return PREFIJOS_DE_TIPO.get(str(role)[:2].lower())
+
+
+def _mezclar(base, encima):
+    """Lo declarado encima manda; los mapas se mezclan en vez de sustituirse.
+
+    Un `por_defecto` de switch con `configure: {users, snmp}` y un nodo que sólo quiere
+    cambiar el SNMP no tiene que repetir los usuarios: se mezcla área a área.
+    """
+    if isinstance(base, dict) and isinstance(encima, dict):
+        salida = dict(base)
+        for clave, valor in encima.items():
+            salida[clave] = _mezclar(base[clave], valor) if clave in base else valor
+        return salida
+    return encima
+
+
+def _validate_por_defecto(defectos) -> None:
+    """El bloque `por_defecto` del laboratorio: una forma de equipo por tipo.
+
+    Vive en la declaración y no en el motor porque es una decisión del laboratorio —qué
+    switch y con qué configuración—, pero el motor lo comprueba: una clave que no es de
+    nodo, o un tipo que no existe, se dice antes de desplegar nada.
+    """
+    if not isinstance(defectos, dict):
+        raise LabError("'por_defecto' tiene que ser un mapa de tipo de equipo a sus valores")
+    for tipo, valores in defectos.items():
+        if tipo not in set(PREFIJOS_DE_TIPO.values()):
+            raise LabError(
+                f"'por_defecto' declara el tipo {tipo!r}, que no existe. Se admite: "
+                + ", ".join(sorted(set(PREFIJOS_DE_TIPO.values())))
+            )
+        if not isinstance(valores, dict):
+            raise LabError(f"'por_defecto.{tipo}' tiene que ser un mapa")
+        # El tipo lo pone la clave y el nombre lo pone el nodo: repetirlos aquí sería una
+        # segunda verdad para lo mismo.
+        for prohibida in ("role", "type"):
+            if prohibida in valores:
+                raise LabError(
+                    f"'por_defecto.{tipo}' no puede declarar {prohibida!r}: el tipo lo dice "
+                    "la clave y el nombre, el nodo"
+                )
+        sobran = set(valores) - (NODE_KEYS - {"role", "type"})
+        if sobran:
+            raise LabError(
+                f"'por_defecto.{tipo}' no entiende {', '.join(sorted(sobran))}: se admite "
+                "lo que admite un nodo, menos 'role' y 'type'"
+            )
+
+
+def normalizar(lab: dict) -> dict:
+    """El laboratorio con lo derivable ya derivado, sin tocar lo declarado.
+
+    Tres cosas que se pueden saber sin preguntarlas: el `type` de cada nodo (sus dos
+    primeras letras), los valores de fábrica de su tipo (`por_defecto`) y la dirección de
+    un equipo final que no dice nada (`dhcp`). Lo declarado siempre manda sobre el
+    defecto; lo que no se puede derivar —`networks`, `reserve`, una dirección fija— se
+    queda como está.
+    """
+    if not isinstance(lab, dict):
+        return lab
+    defectos = lab.get("por_defecto") or {}
+    nodos = lab.get("nodes")
+    if not isinstance(nodos, list):
+        return lab
+    nuevos = []
+    for node in nodos:
+        if not isinstance(node, dict):
+            nuevos.append(node)
+            continue
+        tipo = node.get("type") or tipo_de_role(node.get("role"))
+        base = defectos.get(tipo) if tipo in defectos else None
+        nuevo = _mezclar(base, node) if isinstance(base, dict) else dict(node)
+        if tipo is not None and "type" not in nuevo:
+            nuevo["type"] = tipo
+        if nuevo.get("type") in TIPOS_QUE_PIDEN_DIRECCION and "address" not in nuevo:
+            nuevo["address"] = "dhcp"
+        nuevos.append(nuevo)
+    copia = dict(lab)
+    copia["nodes"] = nuevos
+    copia.pop("por_defecto", None)
+    return copia
+
+
 def validate(lab: dict, env: dict) -> None:
     """Rechaza lo que el motor no entiende, con el motivo y el sitio."""
     validate_observabilidad(env)
@@ -808,6 +906,11 @@ def validate(lab: dict, env: dict) -> None:
     if kind == "control":
         _validate_control(lab, env)
         return
+    if lab.get("por_defecto") is not None:
+        _validate_por_defecto(lab["por_defecto"])
+    # A partir de aquí se trabaja con lo derivable ya derivado: el tipo de cada nodo, sus
+    # valores de fábrica y la dirección que pide un equipo final. Lo declarado no cambia.
+    lab = normalizar(lab)
 
     for key in ("lab", "networks", "nodes"):
         if key not in lab:
@@ -1984,6 +2087,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     resultado lleva dos mitades: `effects` (lo que un humano lee) y `steps` (lo
     que Ansible ejecuta), y las dos salen del mismo cálculo.
     """
+    lab = normalizar(lab)
     validate_world(world, lab, env)
     name = lab["lab"]
     control = lab.get("kind", "topology") == "control"
@@ -3059,6 +3163,7 @@ def render_docs(lab: dict, env: dict) -> str:
     No lleva vmid, MAC ni dirección de gestión: esos se derivan del hipervisor y
     un documento que los clavara mentiría en el siguiente despliegue.
     """
+    lab = normalizar(lab)
     validate(lab, env)
     if lab.get("kind", "topology") == "control":
         return _render_control_docs(lab, env)

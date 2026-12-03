@@ -26,9 +26,18 @@ networks:
   - name: lan
     address: 10.46.1.0/24
 
+por_defecto:
+  # Lo que comparten todos los equipos de su clase, dicho una vez: el aparato y su
+  # configuración mínima. Lo que un nodo declare manda sobre esto; lo que aquí
+  # falte, lo pone el nodo.
+  switch:
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+
 nodes:
   - role: rte1
-    type: router
     stage: 1
     resources: {cores: 2, memory: 512, disk: 1}
     networks: [lan]
@@ -47,42 +56,28 @@ nodes:
   # derivada del vmid. Todas sus patas son de la misma red porque un switch no une
   # redes; eso lo hace el router.
   - role: swc1                    # el switch de núcleo
-    type: switch
     stage: 2
     after: [rte1]
     resources: {cores: 2, memory: 512, disk: 1}
     networks: [lan, lan]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa1                    # el switch de acceso
-    type: switch
     stage: 2
     after: [swc1]
     resources: {cores: 2, memory: 512, disk: 1}
     networks: [lan, lan, lan]
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: wsp1
-    type: workstation
     stage: 3
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [lan]
-    address: dhcp
 
   - role: wsp2
-    type: workstation
     stage: 3
     after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [lan]
-    address: dhcp
 
 links:
   - a: {node: rte1, port: 1}
