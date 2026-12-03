@@ -44,11 +44,34 @@ número.
   ponen en el orden que uno quiera — el aparato no obedece, y a veces ni se mantiene (punto anterior). Ref: `netlabs_bocas_descolocadas` compara el `default-name` de fábrica contra el puesto,
   que es el único dato que sobrevive a la renombrada.
 
+## La ley, medida al final
+
+Con el orden bueno —el de creación, que es el `.id` de RouterOS, no la lista de
+`/rest/interface`, que viene por nombre— la foto del mismo hipervisor, el mismo día:
+
+| Aparato | Tarjetas | `ifIndex` (lo que ve la vista) |
+| --- | --- | --- |
+| routers (4 de 5) | 10 | `ether1…ether8, sfp-sfpplus1, mgmt`: en su sitio |
+| dos switches | 27 | `ether1…ether24, sfp1, sfp2, mgmt`: en su sitio |
+| un switch | 27 | rotado 6: empieza en `ether7` y `ether1…ether6` van al final |
+| un switch | 26 | rotado 21 **y con `ether20` ausente** |
+
+Mismo modelo, mismas tarjetas, mismo hipervisor: unos arrancan en orden y otros no. **Es una
+carrera al arrancar, no una ley que se pueda invertir.** Y se pierde una tarjeta de vez en
+cuando, con lo que un puerto con cable desaparece del aparato.
+
+La causa está por encima del invitado: Proxmox reparte las ranuras PCI de las tarjetas en un
+orden que no es el de las bocas —las seis primeras van a `0x12…0x17` y el resto empieza en
+`0x1`—, y el invitado, al arrancar, unas veces enumera en el orden en que se las enchufaron y
+otras en el de las ranuras. Cuando gana el de las ranuras, la numeración sale rotada 6.
+
 ## Las opciones
 
-1. **Rehacer el aparato hasta que salga en orden.** Es lo que hoy hace un humano con `destroy` y
-   `apply`. No es determinista —12 de 14 salen mal— y convierte cada despliegue en una lotería que
-   hay que vigilar. **Descartada como norma**; sigue siendo el remedio cuando falta una boca.
+1. **Rehacer el aparato hasta que salga en orden.** Medido: unos arrancan bien y otros no, la
+   misma tarde y con la misma forma. Recrear no lo garantiza; convierte el despliegue en una
+   lotería que se puede repetir con tope (recrear hasta 4 veces y rendirse diciéndolo), pero
+   cuesta minutos por aparato y no promete nada. **Es la única que puede dar la numeración
+   buena hoy**, y por eso está sobre la mesa pese a lo feo.
 2. **Aceptar el número del hipervisor y atar el nombre a la MAC.** El nombre de cada boca es el de
    su cable (ya lo es); el número que enseña la vista es el que el aparato le dio. Se documenta que
    el «puerto N» de la vista no es `etherN`, y quien señale un puerto lo hace por su nombre. Cero
@@ -66,8 +89,10 @@ Probar (3) con un aparato desechable. Si el orden se obedece, es la respuesta: e
 depender de la suerte y la vista numera como el plano. Si el hipervisor reordena por su cuenta, la
 respuesta es (2) con el porqué escrito aquí, porque (1) no es una norma sino una esperanza.
 
-Mientras no se decida, el motor **no miente ni se para**: dice en voz alta qué bocas numera en otro
-orden (`AVISO` en el informe) y para el `apply` sólo cuando falta una boca **que un cable usa**.
+Mientras no se decida, el motor **no miente ni se para**: mide el orden por el `.id` (el de
+creación, que es el que numera), dice en voz alta qué bocas quedan fuera de su sitio (`AVISO` con
+la boca nombrada) y para el `apply` sólo cuando falta una boca **que un cable usa**. Los nombres
+siguen siendo los de su cable en todos los casos: lo que se mueve es el número de la vista.
 
 La segunda medida —que el mismo aparato pase de ordenado a torcido sin que nadie lo toque— es la que
 más pesa: no hay «dejarlo bien una vez» posible, porque el número no se queda donde se le deja.

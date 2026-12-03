@@ -149,6 +149,29 @@ def management_interface_name(node: dict) -> str | None:
     return gestión.get("default_name") or f"ether{gestión['index'] + 1}"
 
 
+def _tarjetas_en_orden_de_creacion(interfaces: list | None) -> list:
+    """Las tarjetas del aparato en el orden en que el invitado las creó.
+
+    Es el único orden que sirve para numerar: RouterOS numera las bocas al crearlas y ese
+    número es el `ifIndex` con el que las cuenta la vista. `/rest/interface` NO devuelve
+    ese orden —lista por nombre, con `mgmt` y `sfp-sfpplus*` detrás de `ether8`—, así que
+    comparar la lista tal cual contra el modelo acusaba a aparatos sanos de tener las
+    bocas corridas (medido en un router del hipervisor: la lista decía `ether1..ether8,
+    mgmt, sfp-sfpplus1` y el orden de creación era `ether1..ether8, ether9, ether10`, en
+    su sitio).
+    """
+    tarjetas = [i for i in interfaces or [] if str(i.get("type")) == "ether"]
+
+    def puesto(tarjeta: dict) -> int:
+        ident = str(tarjeta.get(".id") or "")
+        try:
+            return int(ident.lstrip("*"), 16)
+        except ValueError:
+            return 1 << 30
+
+    return sorted(tarjetas, key=puesto)
+
+
 def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     """Qué bocas del aparato no están donde su modelo dice: las que faltan y las corridas.
 
@@ -173,7 +196,7 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
               if not i.get("management") and i.get("name")]
     if not modelo:
         return {"faltan": [], "corridas": []}
-    tarjetas = [i for i in interfaces or [] if str(i.get("type")) == "ether"]
+    tarjetas = _tarjetas_en_orden_de_creacion(interfaces)
     if not tarjetas:
         return {"faltan": [], "corridas": []}
     fabricas = [str(i.get("default-name") or i.get("name") or "") for i in tarjetas]

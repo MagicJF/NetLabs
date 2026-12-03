@@ -100,9 +100,18 @@ class LasBocasEnSuSitio(unittest.TestCase):
         return {"role": "swa2", "name": "swa2", "interfaces": tarjetas}
 
     def leido(self, *pares):
-        """La lectura de `/rest/interface`: cada tarjeta con su nombre y su `default-name`."""
-        return [{"type": "ether", "name": nombre, "default-name": fabrica}
-                for nombre, fabrica in pares]
+        """La lectura de `/rest/interface`: nombre, `default-name` y, si se da, el `.id`.
+
+        Sin `.id` se numera por el orden en que llegan, que es lo que hace el aparato al
+        crearlas.
+        """
+        fichas = []
+        for puesto, par in enumerate(pares, start=1):
+            nombre, fabrica = par[0], par[1]
+            ident = par[2] if len(par) > 2 else f"*{puesto:X}"
+            fichas.append({"type": "ether", "name": nombre, "default-name": fabrica,
+                           ".id": ident})
+        return fichas
 
     def test_el_aparato_que_enumera_en_orden_no_dice_nada(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
@@ -129,6 +138,16 @@ class LasBocasEnSuSitio(unittest.TestCase):
             "la boca 2 la numera ether3 y su aparato la llama ether2",
             "la boca 3 la numera ether2 y su aparato la llama ether3",
         ])
+
+    def test_la_lista_por_nombre_no_es_el_orden_de_creacion(self):
+        # Medido en un router del hipervisor: `/rest/interface` devuelve `ether1..ether8, mgmt, sfp-sfpplus1`
+        # —ordena por nombre— y el orden de creación era el bueno. Comparar la lista tal
+        # cual acusaba al aparato de tener la boca 9 corrida sin tenerla.
+        aparato = self.aparato("ether1", "ether2", "sfp-sfpplus1")
+        dicho = converge.bocas_descolocadas(aparato, self.leido(
+            ("ether1", "ether1", "*2"), ("ether2", "ether2", "*3"),
+            ("mgmt", "ether4", "*5"), ("sfp-sfpplus1", "ether3", "*4")))
+        self.assertEqual(dicho, {"faltan": [], "corridas": []})
 
     def test_una_boca_de_menos_se_nombra(self):
         aparato = self.aparato("ether1", "ether2", "ether3")
