@@ -338,8 +338,9 @@ nodes:
     after: [rta1]
     model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    # sfp-sfpplus1 = el router (el troncal), ether1 = el primer puesto, sfp-sfpplus2/3 =
-    # el segundo puesto y el servidor, sfp-sfpplus4 = la jaula que queda vacía.
+    # sfp-sfpplus1 = el router (el troncal); ether1, ether2 y ether3 = el primer puesto, el
+    # segundo y el servidor; sfp-sfpplus2 = la jaula que queda vacía; ether8 = la boca de
+    # gestión, la última de cobre, que no se cablea aquí.
     networks: {ether1: ny_ventas, sfp-sfpplus1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas}
     configure:
       users:

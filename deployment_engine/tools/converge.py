@@ -192,8 +192,11 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     se llaman `ether25`/`ether26` y sus bocas finales no existen todavía. Y el nombre de
     fábrica es justo el que numera: RouterOS lo asigna por orden de creación.
     """
-    modelo = [str(i.get("name")) for i in node.get("interfaces") or []
-              if not i.get("management") and i.get("name")]
+    # Se compara por el SITIO de cada tarjeta en el panel, gestión incluida: desde que la
+    # gestión es una boca del aparato (ADR 0042), saltársela dejaría sin comprobar la
+    # última boca del panel —y las de después, porque el sitio dejaría de cuadrar—.
+    modelo = [(int(i["index"]) + 1, str(i["name"]))
+              for i in node.get("interfaces") or [] if i.get("name")]
     if not modelo:
         return {"faltan": [], "corridas": []}
     tarjetas = _tarjetas_en_orden_de_creacion(interfaces)
@@ -204,11 +207,10 @@ def bocas_descolocadas(node: dict, interfaces: list | None) -> dict:
     # busca por ese nombre y no por la longitud de la lista: una boca que falta en MEDIO
     # —y no al final— deja la lista con el mismo tamaño y antes se colaba (medido por
     # revisión: tres tarjetas con `ether2` ausente daban «no falta ninguna»).
-    faltan = [nombre for sitio, nombre in enumerate(modelo, start=1)
-              if f"ether{sitio}" not in fabricas]
+    faltan = [nombre for sitio, nombre in modelo if f"ether{sitio}" not in fabricas]
     corridas = [
         f"la boca {sitio} la numera {fabricas[sitio - 1]} y su aparato la llama {nombre}"
-        for sitio, nombre in enumerate(modelo, start=1)
+        for sitio, nombre in modelo
         if sitio <= len(tarjetas) and f"ether{sitio}" in fabricas
         and fabricas[sitio - 1] != f"ether{sitio}"
     ]
@@ -487,7 +489,7 @@ def bootstrap_script(node: dict, env: dict, routeros_clave: str) -> str:
         # es su nombre. Sin esto, un router que perdió su dirección no la recuperaría
         # —el arranque escribiría en una `ether{N}` que no existe y el equipo se quedaría
         # sin red—; con esto, la encuentra con el nombre que tenga.
-        f':local pata [/interface get [find where default-name="{management_interface(node)}"] name]',
+        f':local pata [/interface get [find where default-name="{management_interface_name(node) or management_interface(node)}"] name]',
         f"/ip address add address={mgmt}/16 interface=$pata",
         ':if ([:len [/user find where name="%s"]] = 0) do={/user add name="%s" group=full}'
         % (username, username),
