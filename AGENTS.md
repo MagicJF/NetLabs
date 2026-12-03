@@ -163,13 +163,19 @@ primero y este quedaría invisible, con lo que las reglas dejarían de aplicarse
 ## 9. La puerta del merge
 
 Un PR no entra en `main` porque esté verde en local: entra cuando lo dicen los checks. La
-protección de `main` exige dos contextos y ninguno se puede saltar desde la interfaz:
+protección de `main` exige **un solo contexto**, y no se puede saltar desde la interfaz:
 
 - **`netlabs check`** — el mismo comando de §5, corriendo en CI (`.github/workflows/verificar.yml`).
-- **`Greptile Review`** — el check de Greptile (`greptile.json` en la raíz, `strictness: 3`).
-  Va en la raíz y no en un punto-directorio porque es ahí donde Greptile lo busca: movido a
-  `.greptile/`, deja de revisar y su check obligatorio no se pronuncia, con lo que el PR se
-  queda cerrado sin decir por qué.
+
+**`Greptile Review` ya no es obligatorio, y el motivo importa**: su cuenta dejó de pagarse
+(3-dic-2026) y sin cuenta el check no se pronuncia nunca; exigirlo dejaba todos los PRs cerrados
+sin decir por qué. `greptile.json` (`strictness: 3`) se queda en la raíz —es ahí donde Greptile lo
+busca, y movido a `.greptile/` deja de revisar— por si vuelve: el día que se pague otra vez, se
+devuelve a contextos obligatorios (`gh api -X PATCH .../protection/required_status_checks`) y el
+vigilante se entera con `GREPTILE_OBLIGATORIO = True` en `puerta.py`. Mientras no esté, la puerta
+es `netlabs check` en verde y ningún hilo abierto, y **no se le pide la revisión a nadie**:
+mencionar a un revisor que no contesta era ruido en cada PR, y esperar su nota bloqueaba la mezcla
+para siempre.
 
 **CodeRabbit es consejero, no portero.** Se le deja revisar —`.coderabbit.yaml`, en español y en
 perfil `assertive`— y lo que diga se atiende, pero su check **no** es un contexto obligatorio:
