@@ -66,6 +66,13 @@
     - name: "RouterOS · mirar otra vez las bocas de {{ router.name }}"
       include_tasks: bocas_en_su_sitio.yml
 
+    # Queda apuntado para el registro: un aparato rehecho es otro aparato con el mismo
+    # nombre, y su ficha en la vista es la del anterior (por eso la vista lo pinta en rojo
+    # aunque conteste a SNMP). La retira quien registra, antes de darlo de alta otra vez.
+    - name: "RouterOS · apuntar que {{ router.name }} se ha rehecho"
+      ansible.builtin.set_fact:
+        ros_rehechos: "{{ (ros_rehechos | default([])) + [router.name] }}"
+
     # El resultado de la relectura se traduce otra vez a una decisión, para que el bucle de
     # ros.yml sepa si sigue o para. Aquí el aparato es por construcción recién nacido.
     - name: "RouterOS · qué se hace ahora con las bocas de {{ router.name }}"

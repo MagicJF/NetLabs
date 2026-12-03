@@ -2992,7 +2992,8 @@ def netxms_agente_ops(nodes: list[dict], encontrados: list | None, detalles: lis
 def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | None,
                api: str, secrets: dict | None = None,
                puerto: int = NETXMS_PUERTO_SSH, vivas: list | None = None,
-               propias: list | None = None, observabilidad: dict | None = None) -> dict:
+               propias: list | None = None, observabilidad: dict | None = None,
+               rehechos: list | None = None) -> dict:
     """Qué equipos del laboratorio faltan en la vista, y cuáles están a medias.
 
     `encontrados` es el censo que devuelve la búsqueda (resúmenes, sin credenciales);
@@ -3028,6 +3029,13 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
     claro—, con un `PATCH` de su grupo SNMP. Es la misma identidad que el entorno declara
     una sola vez (ADR 0019); aquí sólo se traduce a como la escribe la vista.
 
+    Un aparato que el motor acaba de **rehacer** (`rehechos`, por su nombre) es otro
+    aparato con el mismo nombre y la misma dirección: su ficha en la vista es del
+    anterior —sus interfaces, sus índices, su agente— y la vista lo pinta en rojo aunque
+    el nuevo conteste a SNMP. Esa ficha se retira y se vuelve a dar de alta, porque el
+    API de esta versión no deja refrescarla; sólo se toca si lleva la marca de este
+    laboratorio, como todo lo demás.
+
     La imagen con la que la vista **dibuja** a un equipo también va aparte y se corrige:
     se fija en el alta y, en uno que ya estaba registrado sin ella, con un `PATCH` del
     objeto. Sale del **tipo** del equipo —un dato que lleva el rol, derivado del nombre— y
@@ -3050,6 +3058,7 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
             leidos[int(detalle["id"])] = detalle
 
     vivas_set = {str(d) for d in (vivas or [])}
+    rehechos_set = {str(n) for n in (rehechos or [])}
     # Las de este laboratorio: las de sus invitados, no sólo las de los equipos que se
     # registran (una estación de trabajo no se registra, pero su dirección es de aquí, y
     # un resto apuntando ahí es un resto de este laboratorio).
@@ -3162,8 +3171,36 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
         # puede arreglar con PATCH: el API de esta versión las ignora. Se rehace una
         # vez —se retira y se vuelve a dar de alta— para que su terminal abra sola;
         # su histórico de ping es lo único que se pierde y se repuebla en el sondeo.
-        rehacer = (objeto is not None and es_final
-                   and int(objeto.get("id") or 0) in retirados)
+        # Un aparato rehecho conserva nombre y dirección, así que la vista lo da por
+        # conocido: la ficha que tiene es la del aparato anterior. Mientras no se retire,
+        # la vista sondea interfaces que ya no existen y lo enseña en crítico aunque el
+        # nuevo conteste —medido: cuatro aparatos rehechos, cuatro en rojo—. Se retira la
+        # ficha y se da de alta otra vez, que es la única manera de que nazca con el
+        # aparato que hay.
+        rehecho = objeto is not None and str(nombre) in rehechos_set
+        if rehecho:
+            actual = leidos.get(int(objeto["id"])) or {}
+            suyo_de_aqui = (marca_de(node)
+                            and marca_de(node) in str(actual.get("comments") or ""))
+            if suyo_de_aqui:
+                borrados.append({
+                    "cmd": netxms_borrar_cmd(api, objeto["id"]),
+                    "cuerpo": "",
+                    "effect": (f"retirar la ficha de {nombre} ({direccion}), que se ha "
+                               f"rehecho: la que hay es del aparato anterior"),
+                })
+                retirados.add(int(objeto["id"]))
+            else:
+                pendientes.append(
+                    f"{nombre} ({direccion}): se ha rehecho su aparato, pero su registro "
+                    "no lleva la marca de este laboratorio: no consta que sea suyo y no se "
+                    "retira para no borrar el histórico de otro. Si es un resto, retíralo a "
+                    "mano en la consola"
+                )
+                rehecho = False
+
+        rehacer = (rehecho or (objeto is not None and es_final
+                               and int(objeto.get("id") or 0) in retirados))
         if objeto is not None and es_final and not rehacer:
             actual = leidos.get(int(objeto["id"])) or {}
             if (str(actual.get("sshLogin") or "") == usuario

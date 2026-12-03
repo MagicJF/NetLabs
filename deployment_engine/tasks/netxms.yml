@@ -78,7 +78,8 @@
           {{ equipos | netlabs_netxms_ops(netxms_censo, netxms_fichas | default([], true),
                                           netxms_api, secrets, vivas | default([], true),
                                           propias | default([], true),
-                                          env.observabilidad | default({})) }}
+                                          env.observabilidad | default({}),
+                                          rehechos | default([], true)) }}
       # El plan lleva los cuerpos de alta, con la clave de cada equipo: se calla el valor.
       no_log: true
   rescue:

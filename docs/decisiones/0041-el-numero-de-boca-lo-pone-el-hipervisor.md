@@ -102,6 +102,14 @@ configuración. Medido en el laboratorio de verdad, no en teoría:
   escritura que no cambia nada (`/system/identity/set` a su propio nombre) antes de escribir,
   en vez de esperar a ciegas.
 
+Un aparato rehecho es **otro aparato con el mismo nombre y la misma dirección** también
+para la vista: su ficha —sus interfaces, sus índices, lo que recolecta— es la del anterior,
+y la vista lo pinta en rojo aunque el nuevo conteste a SNMP. Medido: cuatro aparatos
+rehechos, cuatro en rojo. Por eso el registro **retira la ficha y la vuelve a dar de alta**
+en el mismo `apply`, para todo aparato que nazca o se rehaga en esa pasada, y sólo si la
+ficha lleva la marca de este laboratorio (AGENTS.md §3.6). Sin eso, cada reintento de
+numeración dejaba un nodo en rojo hasta que alguien lo limpiaba a mano.
+
 Y queda comprobado por el número que ve la vista (SNMP `ifDescr`), no por el `.id`:
 `ether1…ether24, sfp1, sfp2, mgmt` en los 14 aparatos.
 
