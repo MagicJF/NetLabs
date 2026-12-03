@@ -2542,9 +2542,14 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         "description": f"netlabs lab={lab_name} role={node['role']}",
         "stage": node["stage"],
         "after": node.get("after") or [],
+        # De fábrica, lo que cabe: un core y 256 MB. Medido en un aparato de red con sus
+        # 26 bocas y su SNMP en marcha (14 invitados de `h`): 61–74 MB y 0,6 % de CPU, así
+        # que 256 deja más del triple de aire. Un CHR no necesita disco: 1 GB, no los 4 de
+        # un puesto o un servidor. El laboratorio puede declarar otra cosa y manda.
         "cores": (node.get("resources") or {}).get("cores", 1),
-        "memory": (node.get("resources") or {}).get("memory", 512),
-        "disk": (node.get("resources") or {}).get("disk", 4),
+        "memory": (node.get("resources") or {}).get("memory", 256),
+        "disk": (node.get("resources") or {}).get("disk",
+                                                   1 if TYPES[kind]["network_device"] else 4),
         "image": node.get("image") or (
             env["proxmox"]["template_router"] if kind in ("router", "switch") else None
         ),
