@@ -142,18 +142,18 @@ Address spaces: `10.80.0.0/16`, `10.81.0.0/16`, `192.0.2.0/24`
 | `swa2` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`ny_ingenieria`, `ether2`→`ny_ingenieria`, `ether3`→`ny_ingenieria`, `ether4`→`ny_ingenieria` | management (derived) | — |
 | `swa3` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ventas`, `ether2`→`tk_ventas`, `ether3`→`tk_ventas`, `ether4`→`tk_ventas` | management (derived) | — |
 | `swa4` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ingenieria`, `ether2`→`tk_ingenieria`, `ether3`→`tk_ingenieria`, `ether4`→`tk_ingenieria` | management (derived) | — |
-| `svs1` | server | 4 | `ny_ventas` | `10.80.55.10/24` | cores=1, disk=4, memory=256 |
-| `svs2` | server | 4 | `ny_ingenieria` | `10.80.66.10/24` | cores=1, disk=4, memory=256 |
-| `svs3` | server | 4 | `tk_ventas` | `10.81.55.10/24` | cores=1, disk=4, memory=256 |
-| `svs4` | server | 4 | `tk_ingenieria` | `10.81.66.10/24` | cores=1, disk=4, memory=256 |
-| `wsp1` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp2` | workstation | 4 | `ny_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp3` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp4` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp5` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp6` | workstation | 4 | `tk_ventas` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp7` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
-| `wsp8` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | cores=1, disk=2, memory=256 |
+| `svs1` | server | 4 | `ny_ventas` | `10.80.55.10/24` | disk=4 |
+| `svs2` | server | 4 | `ny_ingenieria` | `10.80.66.10/24` | disk=4 |
+| `svs3` | server | 4 | `tk_ventas` | `10.81.55.10/24` | disk=4 |
+| `svs4` | server | 4 | `tk_ingenieria` | `10.81.66.10/24` | disk=4 |
+| `wsp1` | workstation | 4 | `ny_ventas` | from router (DHCP) | — |
+| `wsp2` | workstation | 4 | `ny_ventas` | from router (DHCP) | — |
+| `wsp3` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | — |
+| `wsp4` | workstation | 4 | `ny_ingenieria` | from router (DHCP) | — |
+| `wsp5` | workstation | 4 | `tk_ventas` | from router (DHCP) | — |
+| `wsp6` | workstation | 4 | `tk_ventas` | from router (DHCP) | — |
+| `wsp7` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | — |
+| `wsp8` | workstation | 4 | `tk_ingenieria` | from router (DHCP) | — |
 
 ### Cables
 

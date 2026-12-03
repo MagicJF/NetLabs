@@ -402,7 +402,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.80.55.50
@@ -415,7 +414,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     address: dhcp
     reserve: 10.80.55.51
@@ -426,7 +424,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.80.66.50
@@ -437,7 +434,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     address: dhcp
     reserve: 10.80.66.51
@@ -448,7 +444,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.81.55.50
@@ -459,7 +454,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     address: dhcp
     reserve: 10.81.55.51
@@ -470,7 +464,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.81.66.50
@@ -481,7 +474,6 @@ nodes:
     type: workstation
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     address: dhcp
     reserve: 10.81.66.51
@@ -493,7 +485,7 @@ nodes:
     type: server
     stage: 4
     after: [swa1]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [ny_ventas]
     address: 10.80.55.10/24
     configure:
@@ -503,7 +495,7 @@ nodes:
     type: server
     stage: 4
     after: [swa2]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [ny_ingenieria]
     address: 10.80.66.10/24
     configure:
@@ -513,7 +505,7 @@ nodes:
     type: server
     stage: 4
     after: [swa3]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [tk_ventas]
     address: 10.81.55.10/24
     configure:
@@ -523,7 +515,7 @@ nodes:
     type: server
     stage: 4
     after: [swa4]
-    resources: {cores: 1, memory: 256, disk: 4}
+    resources: {disk: 4}
     networks: [tk_ingenieria]
     address: 10.81.66.10/24
     configure:

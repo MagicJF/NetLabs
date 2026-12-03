@@ -2549,7 +2549,7 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         "cores": (node.get("resources") or {}).get("cores", 1),
         "memory": (node.get("resources") or {}).get("memory", 256),
         "disk": (node.get("resources") or {}).get("disk",
-                                                   1 if TYPES[kind]["network_device"] else 4),
+                                                   1 if TYPES[kind]["network_device"] else 2),
         "image": node.get("image") or (
             env["proxmox"]["template_router"] if kind in ("router", "switch") else None
         ),
