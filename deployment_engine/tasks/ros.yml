@@ -178,98 +178,45 @@
              | netlabs_saneado(secrets) }}
 
 # --- las bocas, en su sitio --------------------------------------------------
-# Un aparato con muchas tarjetas no siempre las enumera todas en su primer arranque, y la
-# que llega tarde entra AL FINAL: su nombre sigue siendo el suyo, pero el número con el que
-# la ve el servicio de gestión ya no es el de su sitio, y la boca N de la vista enseña otra.
-# Un reinicio del sistema operativo del invitado NO lo arregla (el proceso de la máquina
-# sigue con las mismas tarjetas); apagar y arrancar sí. Y si después sigue mal, se para con
-# la boca delante: un aparato con las bocas corridas miente en el plano y en la vista, y
-# eso no se da por bueno.
+# Un aparato con muchas tarjetas no siempre las enumera todas al arrancar, y la que llega
+# tarde entra AL FINAL: el nombre sigue siendo el suyo y el número ya no, con lo que la
+# vista enseña la boca 20 donde está la 21. Se comprueba contra el modelo y se distinguen
+# dos casos, porque no pesan igual:
+#   · falta una boca que un cable usa → el aparato no es el declarado: se para el apply.
+#   · están todas y el orden es otro  → se dice en voz alta y se sigue: cada cable sigue
+#     yendo a la suya y lo único que no cuadra es el número de la vista.
+# NO se apaga el aparato para «arreglarlo»: medido, un apagado forzado se llevó por delante
+# la configuración del invitado y el motor escribió después sobre un puente que ya no
+# existía. Enderezar el orden es cosa de cómo el hipervisor escribe las tarjetas, no de un
+# ciclo de encendido.
 - name: "RouterOS · las bocas de {{ router.name }} están en su sitio"
   ansible.builtin.set_fact:
-    ros_bocas_mal: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"
+    ros_bocas: "{{ router | netlabs_bocas_descolocadas(ros_current.interfaces) }}"
 
-- name: "RouterOS · {{ router.name }} tiene las bocas corridas"
-  when: ros_bocas_mal | length > 0
-  block:
-    - name: "RouterOS · apagar {{ router.name }} para que enumere todas sus tarjetas"
-      include_tasks: pve.yml
-      vars:
-        pve_method: POST
-        pve_path: "/nodes/{{ env.proxmox.node }}/{{ 'lxc' if router.guest == 'lxc' else 'qemu' }}/{{ router.vmid }}/status/stop"
-        pve_do: "apagar {{ router.name }} ({{ router.vmid }}): sus bocas no están en su sitio"
-        pve_status: [200]
-
-    - include_tasks: wait_task.yml
-      vars:
-        upid: "{{ pve_r.json.data }}"
-        guest: "{{ router }}"
-        pve_do: "apagar {{ router.name }} ({{ router.vmid }})"
-
-    - name: "RouterOS · arrancar {{ router.name }} otra vez"
-      include_tasks: pve.yml
-      vars:
-        pve_method: POST
-        pve_path: "/nodes/{{ env.proxmox.node }}/{{ 'lxc' if router.guest == 'lxc' else 'qemu' }}/{{ router.vmid }}/status/start"
-        pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
-        pve_status: [200]
-
-    # `wait_task` decide el veredicto del arranque con el invitado delante (`guest`): se
-    # le pasa el aparato que se está convergiendo, no el que traiga el bucle del plan.
-    - include_tasks: wait_task.yml
-      vars:
-        upid: "{{ pve_r.json.data }}"
-        guest: "{{ router }}"
-        pve_do: "arrancar {{ router.name }} ({{ router.vmid }})"
-        pve_arranque: true
-        tarjetas: "{{ router.interfaces | length }}"
-
-    - name: "RouterOS · releer las bocas de {{ router.name }}"
-      ansible.builtin.uri:
-        url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}/rest/interface"
-        method: GET
-        url_username: "{{ ros_user }}"
-        url_password: "{{ ros_clave }}"
-        force_basic_auth: true
-        status_code: [200]
-        timeout: 30
-      register: ros_bocas_relectura
-      until: ros_bocas_relectura.status == 200
-      retries: 40
-      delay: 5
-
-    - name: "RouterOS · comprobar que las bocas de {{ router.name }} ya están en su sitio"
-      ansible.builtin.set_fact:
-        ros_current: "{{ ros_current | combine({'interfaces': ros_bocas_relectura.json}) }}"
-      no_log: true
-
-    - name: "RouterOS · lo que dijeron las bocas de {{ router.name }}"
-      ansible.builtin.set_fact:
-        ros_bocas_mal: "{{ router | netlabs_bocas_descolocadas(ros_bocas_relectura.json) }}"
-
-    - name: "RouterOS · a {{ router.name }} le falta una boca y apagar y arrancar no la trajo"
-      ansible.builtin.fail:
-        msg: >-
-          {{ router.name }} no enumera todas las bocas de su aparato y apagar y arrancar no
-          lo arregló: {{ ros_bocas_mal | join('; ') }}. Un aparato al que le falta una boca
-          no es el que el laboratorio declara; se rehace el aparato (destroy y apply).
-      when: >-
-        ros_bocas_mal | select('match', '^no hay boca') | list | length > 0
-
-# Las bocas están todas, pero el aparato las numera en otro orden: el nombre de cada una
-# es el suyo (va atado a su tarjeta) y el NÚMERO con el que las ve la vista no. Eso no lo
-# arregla apagar y arrancar —el orden lo fija cómo el hipervisor escribe las tarjetas—, así
-# que se dice en voz alta y se sigue: el laboratorio queda desplegado y la diferencia,
-# escrita. Un aparato al que le FALTA una boca sí para el apply: ése no es el declarado.
 - name: "AVISO · {{ router.name }} numera sus bocas en otro orden"
   ansible.builtin.debug:
     msg: >-
-      {{ router.name }}: el aparato enumera sus tarjetas fuera de su orden de fábrica
-      ({{ ros_bocas_mal | join('; ') }}). Las bocas están todas y cada cable va a la suya,
-      pero el número con el que las enseña la vista no es el de su sitio.
+      {{ router.name }}: el aparato tiene todas sus bocas y las numera en otro orden
+      ({{ ros_bocas.corridas | join('; ') }}). Cada cable va a la boca que le toca; el
+      número con el que las enseña la vista no es el de su sitio.
+  when: ros_bocas.corridas | length > 0
+
+- name: "RouterOS · a {{ router.name }} le falta una boca que un cable usa"
+  ansible.builtin.fail:
+    msg: >-
+      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }} y entre ellas hay
+      bocas con cable: el aparato no es el que el laboratorio declara. Se rehace el
+      aparato (destroy y apply); apagarlo no lo arregla.
   when: >-
-    (ros_bocas_mal | length > 0) and
-    (ros_bocas_mal | select('match', '^no hay boca') | list | length == 0)
+    ros_bocas.faltan | intersect(
+      router.interfaces | selectattr('network') | map(attribute='name') | list) | length > 0
+
+- name: "AVISO · {{ router.name }} no enumera todas sus bocas libres"
+  ansible.builtin.debug:
+    msg: >-
+      {{ router.name }} no enumera {{ ros_bocas.faltan | join(', ') }}; son bocas libres,
+      así que ningún cable las usa. El aparato se queda con las que tiene.
+  when: ros_bocas.faltan | length > 0
 
 - name: "RouterOS · calcular la diferencia de {{ router.name }}"
   block:
