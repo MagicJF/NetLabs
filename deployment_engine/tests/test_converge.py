@@ -1753,6 +1753,42 @@ class ElRegistroEnLaVista(unittest.TestCase):
             "configure": {"users": [{"name": usuario, "password_from": "secrets.routeros_clave"}]},
         }
 
+    def test_un_aparato_que_ya_esta_y_no_se_ha_rehecho_no_escribe_nada(self):
+        encontrados = [{"id": 900, "name": "rte1", "ipAddress": {"address": "10.30.0.101"}}]
+        detalles = [{"id": 900, "comments": "netlabs lab=b_prueba role=rte1"}]
+        plan = converge.netxms_ops([self.equipo()], encontrados, detalles,
+                                   self.API, self.SECRETS)
+        # Lo único que puede escribir es la imagen con la que se dibuja (la ficha del
+        # ejemplo no la trae); lo que no puede haber es retirada ni alta.
+        self.assertEqual([o for o in plan["ops"] if not o["effect"].startswith("decirle")],
+                         [], plan["ops"])
+
+    def test_un_aparato_rehecho_retira_su_ficha_y_vuelve_a_entrar(self):
+        """Rehecho es otro aparato con el mismo nombre: su ficha es del anterior.
+
+        Medido: cuatro aparatos rehechos, cuatro en rojo en la vista aunque contestaban a
+        SNMP, porque la ficha seguía sondeando las interfaces del que ya no estaba. Se
+        retira y se da de alta otra vez, en ese orden.
+        """
+        encontrados = [{"id": 900, "name": "rte1", "ipAddress": {"address": "10.30.0.101"}}]
+        detalles = [{"id": 900, "comments": "netlabs lab=b_prueba role=rte1"}]
+        plan = converge.netxms_ops([self.equipo()], encontrados, detalles,
+                                   self.API, self.SECRETS, rehechos=["rte1"])
+        efectos = [o["effect"] for o in plan["ops"]]
+        self.assertEqual(len(efectos), 2, efectos)
+        self.assertTrue(efectos[0].startswith("retirar la ficha de rte1"), efectos[0])
+        self.assertTrue(efectos[1].startswith("registrar rte1"), efectos[1])
+
+    def test_un_aparato_rehecho_sin_marca_no_se_le_retira_la_ficha(self):
+        """Sin la marca no consta que la ficha sea de este laboratorio, y no se borra."""
+        encontrados = [{"id": 900, "name": "rte1", "ipAddress": {"address": "10.30.0.101"}}]
+        detalles = [{"id": 900, "comments": "otra cosa"}]
+        plan = converge.netxms_ops([self.equipo()], encontrados, detalles,
+                                   self.API, self.SECRETS, rehechos=["rte1"])
+        self.assertEqual(plan["ops"], [])
+        self.assertTrue(any("se ha rehecho su aparato" in p for p in plan["pendientes"]),
+                        plan["pendientes"])
+
     def test_un_equipo_que_falta_se_da_de_alta_con_su_credencial(self):
         plan = converge.netxms_ops([self.equipo()], [], [], self.API, self.SECRETS)
         self.assertEqual(len(plan["ops"]), 1)

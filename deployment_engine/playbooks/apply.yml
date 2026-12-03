@@ -358,6 +358,17 @@
       include_tasks: ../tasks/netxms.yml
       vars:
         equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
+        # Los aparatos que esta misma pasada ha hecho nacer: los nuevos, los que el plan
+        # rehace y los que el motor ha tenido que rehacer para que numeren sus bocas. Un
+        # aparato que nace es otro aparato aunque se llame igual y tenga la misma
+        # dirección, así que la ficha que la vista ya tuviera es del anterior —sus
+        # interfaces, su agente— y la vista lo enseña en rojo aunque el nuevo conteste.
+        # Se retira y se vuelve a dar de alta aquí, en el mismo apply.
+        rehechos: >-
+          {{ ((plan.nodes | selectattr('vmid', 'in', nuevos | default([]))
+               | map(attribute='name') | list)
+              + (rehacer | default([]) | map(attribute='name') | list)
+              + (ros_rehechos | default([]))) | unique | list }}
         # Las direcciones que hoy tiene algún invitado del clúster: separan un resto de
         # un despliegue anterior de un equipo de otro laboratorio que se llame igual.
         vivas: "{{ invitados_ahora | netlabs_direcciones_vivas(env.management.address_space) }}"
