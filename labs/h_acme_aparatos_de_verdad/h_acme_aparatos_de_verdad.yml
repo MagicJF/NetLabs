@@ -90,8 +90,9 @@
 # convierte el laboratorio en un banco de pruebas.
 #
 # Los recursos de cada equipo tampoco los pone el modelo: el catálogo sólo le da la forma
-# —las bocas— y quien dimensiona el invitado es `resources`. Cada router y cada switch
-# lleva 2 núcleos y 512 MB: veintisiete tarjetas no se sostienen con un núcleo y 256 MB.
+# —las bocas— y el tamaño de fábrica lo trae el motor: un núcleo y 256 MB, más 1 GB de
+# disco por ser un CHR. No hace falta repetirlo aquí. Medido en un aparato desplegado con
+# sus tarjetas todas y el SNMP en marcha: 61–74 MB y 0,6 % de CPU, así que sobra aire.
 # Y lo que NO se emula es el silicio: la conmutación en hardware, el 2.5G o el caudal no
 # existen aquí. Es un aparato de verdad por su forma y por sus bocas, no por su motor
 # (docs/decisiones/0034).
@@ -395,9 +396,9 @@ nodes:
   # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
   # dirección, así que se les puede ver en el mapa sin adivinar dónde han caído.
   #
-  # Llevan la misma memoria que en `f` —256 MB—: el agente de la vista no está en el
-  # repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra está medida,
-  # no supuesta.
+  # Tamaño de fábrica del motor —un núcleo, 256 MB, 2 GB de disco—: el agente de la vista
+  # no está en el repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra
+  # está medida, no supuesta.
   - role: wsp1
     type: workstation
     stage: 4
