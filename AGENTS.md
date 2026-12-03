@@ -187,9 +187,8 @@ también bloquean.
 Y además que **no quede ninguna conversación sin resolver**: los revisores que hayan comentado en
 el PR dejan hilos, y un comentario abierto bloquea el merge aunque los checks estén en verde.
 
-Cómo se itera: se corrigen los hallazgos en la misma rama, se empuja, y los revisores vuelven a
-mirar el commit nuevo —Greptile en cada push; CodeRabbit, si está disponible, con
-`@coderabbitai full review`.
+Cómo se itera: se corrigen los hallazgos en la misma rama, se empuja, y los revisores que estén
+vuelven a mirar el commit nuevo —CodeRabbit, si está disponible, con `@coderabbitai full review`.
 
 Si un check se queda colgado por una caída de la herramienta, no se desactiva la protección: se
 arregla el check o se quita ese contexto de la lista (`gh api -X PATCH .../protection/required_status_checks`),
