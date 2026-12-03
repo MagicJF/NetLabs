@@ -128,20 +128,20 @@ Address spaces: `10.80.0.0/16`, `10.81.0.0/16`, `192.0.2.0/24`
 
 | role | type | stage | interfaces | address | resources |
 | --- | --- | --- | --- | --- | --- |
-| `rte1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`ny`, `ether3`→`ny_salida` | management (derived) | cores=2, disk=1, memory=512 |
-| `rte2` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`tk`, `ether3`→`tk_salida` | management (derived) | cores=2, disk=1, memory=512 |
-| `rtp1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito` | management (derived) | cores=2, disk=1, memory=512 |
-| `swc3` | switch · CRS326-24G-2S+RM | 1 | `ether1`→`transito`, `ether2`→`transito`, `ether3`→`transito` | management (derived) | cores=2, disk=1, memory=512 |
-| `rta1` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ventas` | management (derived) | cores=2, disk=1, memory=512 |
-| `rta2` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ingenieria` | management (derived) | cores=2, disk=1, memory=512 |
-| `rta3` | router · RB5009UG+S+IN | 2 | `ether1`→`tk`, `ether2`→`tk_ventas` | management (derived) | cores=2, disk=1, memory=512 |
-| `rta4` | router · RB5009UG+S+IN | 2 | `ether1`→`tk`, `ether2`→`tk_ingenieria` | management (derived) | cores=2, disk=1, memory=512 |
-| `swc1` | switch · CRS326-24G-2S+RM | 2 | `ether1`→`ny`, `ether2`→`ny`, `ether3`→`ny` | management (derived) | cores=2, disk=1, memory=512 |
-| `swc2` | switch · CRS326-24G-2S+RM | 2 | `ether1`→`tk`, `ether2`→`tk`, `ether3`→`tk` | management (derived) | cores=2, disk=1, memory=512 |
-| `swa1` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`ny_ventas`, `ether2`→`ny_ventas`, `ether3`→`ny_ventas`, `ether4`→`ny_ventas` | management (derived) | cores=2, disk=1, memory=512 |
-| `swa2` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`ny_ingenieria`, `ether2`→`ny_ingenieria`, `ether3`→`ny_ingenieria`, `ether4`→`ny_ingenieria` | management (derived) | cores=2, disk=1, memory=512 |
-| `swa3` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ventas`, `ether2`→`tk_ventas`, `ether3`→`tk_ventas`, `ether4`→`tk_ventas` | management (derived) | cores=2, disk=1, memory=512 |
-| `swa4` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ingenieria`, `ether2`→`tk_ingenieria`, `ether3`→`tk_ingenieria`, `ether4`→`tk_ingenieria` | management (derived) | cores=2, disk=1, memory=512 |
+| `rte1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`ny`, `ether3`→`ny_salida` | management (derived) | cores=1, disk=1, memory=256 |
+| `rte2` | router · RB5009UG+S+IN | 1 | `ether1`→`transito`, `ether2`→`tk`, `ether3`→`tk_salida` | management (derived) | cores=1, disk=1, memory=256 |
+| `rtp1` | router · RB5009UG+S+IN | 1 | `ether1`→`transito` | management (derived) | cores=1, disk=1, memory=256 |
+| `swc3` | switch · CRS326-24G-2S+RM | 1 | `ether1`→`transito`, `ether2`→`transito`, `ether3`→`transito` | management (derived) | cores=1, disk=1, memory=256 |
+| `rta1` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ventas` | management (derived) | cores=1, disk=1, memory=256 |
+| `rta2` | router · RB5009UG+S+IN | 2 | `ether1`→`ny`, `ether2`→`ny_ingenieria` | management (derived) | cores=1, disk=1, memory=256 |
+| `rta3` | router · RB5009UG+S+IN | 2 | `ether1`→`tk`, `ether2`→`tk_ventas` | management (derived) | cores=1, disk=1, memory=256 |
+| `rta4` | router · RB5009UG+S+IN | 2 | `ether1`→`tk`, `ether2`→`tk_ingenieria` | management (derived) | cores=1, disk=1, memory=256 |
+| `swc1` | switch · CRS326-24G-2S+RM | 2 | `ether1`→`ny`, `ether2`→`ny`, `ether3`→`ny` | management (derived) | cores=1, disk=1, memory=256 |
+| `swc2` | switch · CRS326-24G-2S+RM | 2 | `ether1`→`tk`, `ether2`→`tk`, `ether3`→`tk` | management (derived) | cores=1, disk=1, memory=256 |
+| `swa1` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`ny_ventas`, `ether2`→`ny_ventas`, `ether3`→`ny_ventas`, `ether4`→`ny_ventas` | management (derived) | cores=1, disk=1, memory=256 |
+| `swa2` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`ny_ingenieria`, `ether2`→`ny_ingenieria`, `ether3`→`ny_ingenieria`, `ether4`→`ny_ingenieria` | management (derived) | cores=1, disk=1, memory=256 |
+| `swa3` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ventas`, `ether2`→`tk_ventas`, `ether3`→`tk_ventas`, `ether4`→`tk_ventas` | management (derived) | cores=1, disk=1, memory=256 |
+| `swa4` | switch · CRS326-24G-2S+RM | 3 | `ether1`→`tk_ingenieria`, `ether2`→`tk_ingenieria`, `ether3`→`tk_ingenieria`, `ether4`→`tk_ingenieria` | management (derived) | cores=1, disk=1, memory=256 |
 | `svs1` | server | 4 | `ny_ventas` | `10.80.55.10/24` | cores=1, disk=4, memory=256 |
 | `svs2` | server | 4 | `ny_ingenieria` | `10.80.66.10/24` | cores=1, disk=4, memory=256 |
 | `svs3` | server | 4 | `tk_ventas` | `10.81.55.10/24` | cores=1, disk=4, memory=256 |
