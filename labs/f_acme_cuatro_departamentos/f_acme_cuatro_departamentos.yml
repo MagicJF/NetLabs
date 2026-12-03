@@ -97,7 +97,7 @@ nodes:
   - role: swc3
     type: switch
     stage: 1
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # rtp1 (cobre), rte1 (jaula), rte2 (jaula): cada punta dice su boca.
     networks: {ether1: transito, sfp-sfpplus1: transito, sfp-sfpplus2: transito}
@@ -198,7 +198,7 @@ nodes:
     type: switch
     stage: 2
     after: [rte1]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # ether1 = rte1, sfp-sfpplus1 = rta1, sfp-sfpplus2 = rta2.
     networks: {ether1: ny, sfp-sfpplus1: ny, sfp-sfpplus2: ny}
@@ -211,7 +211,7 @@ nodes:
     type: switch
     stage: 2
     after: [rte2]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     networks: {ether1: tk, sfp-sfpplus1: tk, sfp-sfpplus2: tk}
     configure:
@@ -336,11 +336,11 @@ nodes:
     type: switch
     stage: 3
     after: [rta1]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
     # sfp-sfpplus1 = el router (el troncal), ether1 = el primer puesto, sfp-sfpplus2/3 =
     # el segundo puesto y el servidor, sfp-sfpplus4 = la jaula que queda vacía.
-    networks: {ether1: ny_ventas, sfp-sfpplus1: ny_ventas, sfp-sfpplus2: ny_ventas, sfp-sfpplus3: ny_ventas}
+    networks: {ether1: ny_ventas, sfp-sfpplus1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -350,9 +350,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta2]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: {ether1: ny_ingenieria, sfp-sfpplus1: ny_ingenieria, sfp-sfpplus2: ny_ingenieria, sfp-sfpplus3: ny_ingenieria}
+    networks: {ether1: ny_ingenieria, sfp-sfpplus1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -362,9 +362,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta3]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: {ether1: tk_ventas, sfp-sfpplus1: tk_ventas, sfp-sfpplus2: tk_ventas, sfp-sfpplus3: tk_ventas}
+    networks: {ether1: tk_ventas, sfp-sfpplus1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -374,9 +374,9 @@ nodes:
     type: switch
     stage: 3
     after: [rta4]
-    model: CRS305-1G-4S+IN
+    model: CRS310-8G+2S+IN
     resources: {cores: 1, memory: 256, disk: 1}
-    networks: {ether1: tk_ingenieria, sfp-sfpplus1: tk_ingenieria, sfp-sfpplus2: tk_ingenieria, sfp-sfpplus3: tk_ingenieria}
+    networks: {ether1: tk_ingenieria, sfp-sfpplus1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
@@ -574,31 +574,31 @@ links:
     z: {node: swa1, port: sfp-sfpplus1}
   - a: {node: swa1, port: ether1}
     z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: sfp-sfpplus2}
+  - a: {node: swa1, port: ether2}
     z: {node: wsp2, port: 1}
-  - a: {node: swa1, port: sfp-sfpplus3}
+  - a: {node: swa1, port: ether3}
     z: {node: svs1, port: 1}
   - a: {node: rta2, port: ether2}
     z: {node: swa2, port: sfp-sfpplus1}
   - a: {node: swa2, port: ether1}
     z: {node: wsp3, port: 1}
-  - a: {node: swa2, port: sfp-sfpplus2}
+  - a: {node: swa2, port: ether2}
     z: {node: wsp4, port: 1}
-  - a: {node: swa2, port: sfp-sfpplus3}
+  - a: {node: swa2, port: ether3}
     z: {node: svs2, port: 1}
   - a: {node: rta3, port: ether2}
     z: {node: swa3, port: sfp-sfpplus1}
   - a: {node: swa3, port: ether1}
     z: {node: wsp5, port: 1}
-  - a: {node: swa3, port: sfp-sfpplus2}
+  - a: {node: swa3, port: ether2}
     z: {node: wsp6, port: 1}
-  - a: {node: swa3, port: sfp-sfpplus3}
+  - a: {node: swa3, port: ether3}
     z: {node: svs3, port: 1}
   - a: {node: rta4, port: ether2}
     z: {node: swa4, port: sfp-sfpplus1}
   - a: {node: swa4, port: ether1}
     z: {node: wsp7, port: 1}
-  - a: {node: swa4, port: sfp-sfpplus2}
+  - a: {node: swa4, port: ether2}
     z: {node: wsp8, port: 1}
-  - a: {node: swa4, port: sfp-sfpplus3}
+  - a: {node: swa4, port: ether3}
     z: {node: svs4, port: 1}

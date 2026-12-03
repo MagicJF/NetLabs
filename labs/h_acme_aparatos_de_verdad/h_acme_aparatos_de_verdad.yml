@@ -364,7 +364,7 @@ nodes:
     # el que llegue con un latiguillo. El resto de las libres sigue apagada, como todas:
     # una boca sin cable se apaga salvo que el laboratorio diga lo contrario, y aquí lo
     # dice cinco veces.
-    puertos: {ether20: up, ether21: up, ether22: up, ether23: up, ether24: up}
+    puertos: {ether20: up, ether21: up, ether22: up, ether23: up}
     configure:
       users:
         - {name: admin, password_from: secrets.routeros_clave}

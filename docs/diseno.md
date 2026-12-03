@@ -737,8 +737,12 @@ decisiones.
 
 Son los que **hacen la red**: routers y conmutadores. **El conmutador es un RouterOS** que hace
 funciones de conmutación, no un puente del hipervisor: se declara como cualquier otro equipo y se
-conecta con cables (§3.9). Nacen con **una pata más** en la red de gestión —la última, para no
-renumerar las interfaces declaradas— y su dirección de gestión se deriva del identificador.
+conecta con cables (§3.9). Su **pata de gestión no es una tarjeta de más**: es la **última boca
+de cobre del aparato** —la que en un armario se lleva con un cable al switch de gestión—, y su
+dirección se deriva del identificador. El invitado tiene así exactamente las tarjetas de su panel,
+y desaparece la tarjeta extra que el hipervisor podía colar en medio y correr la numeración
+(ADR 0041, ADR 0042). Un aparato sin una boca de cobre de sobra no cabe: se dice y se cambia de
+modelo.
 
 Por ahí los alcanza **Ansible** (entrando por el servicio persistente, §3.4) y por ahí los
 observa **NetXMS**.

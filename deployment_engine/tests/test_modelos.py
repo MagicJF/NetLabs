@@ -142,11 +142,11 @@ class ElAparatoSeValida(unittest.TestCase):
         # ether2: cablear por una boca que el equipo no declaró sería un cable que el motor
         # no sabe de dónde sale.
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["a"]["port"] = "ether5"        # swc3 no tiene ether5
+        lab["links"][0]["a"]["port"] = "ether20"       # swc3 (CRS310) no tiene ether20
         with self.assertRaisesRegex(identity.LabError, "no\\s+existe en su aparato"):
             identity.validate(lab, entorno())
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["a"]["port"] = "sfp-sfpplus3"  # swc3 sí la tiene, sin declarar
+        lab["links"][0]["a"]["port"] = "ether5"        # swc3 sí la tiene, sin declarar
         with self.assertRaisesRegex(identity.LabError, "sólo las bocas declaradas llevan cable"):
             identity.validate(lab, entorno())
 
@@ -156,13 +156,6 @@ class ElAparatoSeValida(unittest.TestCase):
         lab = copy.deepcopy(laboratorio())
         swa1 = nodo(lab, "swa1")
         swa1["model"] = "CRS326-24G-2S+RM"
-        # Ese aparato sólo tiene dos jaulas y el laboratorio cablea tres; la pata del
-        # servidor baja a una boca de cobre para que el aparato la tenga.
-        for enlace in lab["links"]:
-            for punta in (enlace["a"], enlace["z"]):
-                if punta["node"] == "swa1" and punta["port"] == "sfp-sfpplus3":
-                    punta["port"] = "ether4"
-        swa1["networks"]["ether4"] = swa1["networks"].pop("sfp-sfpplus3")
         identity.validate(lab, entorno())    # 26 <= EMULACION_MAX_BOCAS: pasa
         self.assertEqual(len(identity.tarjetas_de(swa1)), 26)
         nombres = [t["name"] for t in identity.tarjetas_de(swa1)]
@@ -183,7 +176,25 @@ class ElAparatoSeValida(unittest.TestCase):
         swa1["bocas"] = "cableadas"
         identity.validate(lab, entorno())    # ya pasa
         emuladas = [t["name"] for t in identity.tarjetas_de(swa1)]
-        self.assertEqual(emuladas, ["ether1", "sfp-sfpplus1", "sfp-sfpplus2", "sfp-sfpplus3"])
+        # Las patas cableadas, más la última boca de cobre: ésa lleva el cable de gestión
+        # aunque el laboratorio no la cablee.
+        self.assertEqual(emuladas, ["ether1", "ether2", "ether3", "ether48", "sfp-sfpplus1"])
+
+    def test_cablear_la_boca_de_gestion_se_dice_en_voz_alta(self):
+        """La última boca de cobre es la de gestión: no es una boca del laboratorio.
+
+        Demuestra que el motor no deja que un cable del laboratorio y el cable de gestión
+        se peleen por el mismo puerto: en el `CRS310` de `swa1` la de gestión es `ether8`,
+        y un laboratorio que cablea ahí oye el motivo en vez de un aparato a medias.
+        """
+        lab = copy.deepcopy(laboratorio())
+        swa1 = nodo(lab, "swa1")
+        enlace = next(l for l in lab["links"]
+                      if l["a"]["node"] == "swa1" and l["a"]["port"] == "ether1")
+        enlace["a"]["port"] = "ether8"
+        swa1["networks"]["ether8"] = swa1["networks"].pop("ether1")
+        with self.assertRaisesRegex(identity.LabError, "es la de gestión"):
+            identity.validate(lab, entorno())
 
     def test_bocas_solo_admite_completas_o_cableadas(self):
         lab = copy.deepcopy(laboratorio())
@@ -197,31 +208,32 @@ class ElAparatoSeEmulaEntero(unittest.TestCase):
 
     def test_el_aparato_entero_se_emula_con_sus_bocas_libres_caidas(self):
         lab = laboratorio()
-        swa1 = nodo(lab, "swa1")                      # CRS305-1G-4S+IN: 5 bocas, 4 cableadas
-        self.assertEqual(len(identity.bocas_de(swa1)), 5)
+        swa1 = nodo(lab, "swa1")                      # CRS310-8G+2S+IN: 10 bocas, 4 cableadas
+        self.assertEqual(len(identity.bocas_de(swa1)), 10)
         self.assertEqual([b for b, _ in identity.patas_declaradas(swa1)],
-                         ["ether1", "sfp-sfpplus1", "sfp-sfpplus2", "sfp-sfpplus3"])
-        self.assertEqual(identity.bocas_libres(swa1), ["sfp-sfpplus4"])
+                         ["ether1", "ether2", "ether3", "sfp-sfpplus1"])
+        self.assertEqual(identity.bocas_libres(swa1),
+                         ["ether4", "ether5", "ether6", "ether7", "sfp-sfpplus2"])
         built, plan = construido(lab, "swa1")
-        # Cinco bocas de aparato más la pata de gestión, que sigue siendo la última.
-        self.assertEqual(len(built["interfaces"]), 6)
-        self.assertTrue(built["interfaces"][-1]["management"])
+        # El aparato entero, sin tarjeta de más: la de gestión es su última boca de cobre.
+        self.assertEqual(len(built["interfaces"]), 10)
+        self.assertEqual(converge.management_interface(built), "ether8")
         caidas = [i["name"] for i in built["interfaces"] if i["dummy"]]
-        self.assertEqual(caidas, ["sfp-sfpplus4"])
+        self.assertEqual(caidas, ["ether4", "ether5", "ether6", "ether7", "sfp-sfpplus2"])
         # Y se dice en el informe: una boca libre no puede ser invisible.
         notas = [e for e in plan["effects"]
                  if e.startswith("el aparato de 'swa1'")]
         self.assertEqual(len(notas), 1, plan["effects"])
-        self.assertIn("5 bocas, 4 cableadas, 1 libre que se emula caída", notas[0])
+        self.assertIn("10 bocas, 4 cableadas, 5 libres que se emulan caídas", notas[0])
 
     def test_el_informe_dice_las_bocas_libres_en_su_numero(self):
         # Una boca libre y dos no se dicen igual: «1 libre que se emula caída» y «2 libres
         # que se emulan caídas». El informe lo lee una persona, y la concordancia es parte
         # de que se entienda de un vistazo.
-        _, plan = construido(laboratorio(), "swc3")   # 5 bocas, 3 cableadas, 2 libres
+        _, plan = construido(laboratorio(), "swc3")   # 10 bocas, 3 cableadas, 6 libres
         notas = [e for e in plan["effects"] if e.startswith("el aparato de 'swc3'")]
         self.assertEqual(len(notas), 1, plan["effects"])
-        self.assertIn("5 bocas, 3 cableadas, 2 libres que se emulan caídas", notas[0])
+        self.assertIn("10 bocas, 3 cableadas, 6 libres que se emulan caídas", notas[0])
 
     def test_las_bocas_libres_de_un_aparato_cuelgan_de_su_propio_puente_aislado(self):
         # Dos aparatos no pueden quedar unidos por sus bocas libres: eso sería un cable
@@ -240,35 +252,33 @@ class ElAparatoSeEmulaEntero(unittest.TestCase):
         built, _ = construido(lab, "swa1")
         rte1_built, _ = construido(lab, "rte1")
         por_boca = {i["name"]: i for i in built["interfaces"]}
-        # La tarjeta 2 nace `ether2` en RouterOS y su aparato la llama `sfp-sfpplus1`
-        # (la única de cobre del CRS305 va antes que las cuatro jaulas).
-        self.assertEqual(por_boca["sfp-sfpplus1"]["default_name"], "ether2")
+        # La tarjeta 9 nace `ether9` en RouterOS y su aparato la llama `sfp-sfpplus1`
+        # (las ocho bocas de cobre van antes que las dos jaulas del CRS310).
+        self.assertEqual(por_boca["sfp-sfpplus1"]["default_name"], "ether9")
         self.assertEqual(identity.nombre_de_routeros(nodo(laboratorio(), "swa1"),
                                                     "sfp-sfpplus1"), "sfp-sfpplus1")
         self.assertEqual(converge.interface_of(rte1_built, "transito"), "sfp1")
         self.assertEqual([i["name"] for i in built["interfaces"]],
-                         ["ether1", "sfp-sfpplus1", "sfp-sfpplus2", "sfp-sfpplus3",
-                          "sfp-sfpplus4", "ether6"])
-        self.assertEqual(converge.management_interface(built), "ether6")
+                         ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6",
+                          "ether7", "ether8", "sfp-sfpplus1", "sfp-sfpplus2"])
+        self.assertEqual(converge.management_interface(built), "ether8")
 
     def test_el_motor_renombra_la_tarjeta_al_nombre_de_su_boca(self):
         # RouterOS auto-nombra `ether1..etherN`; el motor mapea cada tarjeta a su boca por
         # el `default-name` —que sobrevive al renombrado— y le pone el nombre del aparato.
         built, _ = construido(laboratorio(), "swa1")
-        de_fabrica = [{".id": f"*{n + 1}", "default-name": boca["default_name"],
+        de_fabrica = [{".id": f"*{boca['index'] + 1}", "default-name": boca["default_name"],
                        "name": boca["default_name"]}
-                      for n, boca in enumerate(built["interfaces"])
-                      if not boca.get("management")]
+                      for boca in built["interfaces"]]
         ops = converge._renombrado_de_bocas(built, de_fabrica)
         cambios = {op["path"]: op["body"]["name"] for op in ops}
-        self.assertEqual(cambios.get("/rest/interface/*2"), "sfp-sfpplus1")
-        self.assertEqual(cambios.get("/rest/interface/*3"), "sfp-sfpplus2")
+        self.assertEqual(cambios.get("/rest/interface/*9"), "sfp-sfpplus1")
+        self.assertEqual(cambios.get("/rest/interface/*10"), "sfp-sfpplus2")
         efectos = " ".join(op["effect"] for op in ops)
-        self.assertIn("ether2 pasa a llamarse sfp-sfpplus1", efectos)
+        self.assertIn("ether9 pasa a llamarse sfp-sfpplus1", efectos)
         # Es idempotente: ya renombradas, la segunda pasada no escribe nada.
-        ya = [{".id": f"*{n + 1}", "default-name": boca["default_name"],
-               "name": boca["name"]} for n, boca in enumerate(built["interfaces"])
-              if not boca.get("management")]
+        ya = [{".id": f"*{boca['index'] + 1}", "default-name": boca["default_name"],
+               "name": boca["name"]} for boca in built["interfaces"]]
         self.assertEqual(converge._renombrado_de_bocas(built, ya), [])
 
     def test_un_equipo_sin_aparato_no_se_renombra_nunca(self):
@@ -366,7 +376,7 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
         built, _ = construido(laboratorio_cableadas("ether2"), "rta1")
         self.assertEqual([(i["name"], i["default_name"], i["management"])
                           for i in built["interfaces"]],
-                         [("ether2", "ether1", False), ("ether2", "ether2", True)])
+                         [("ether2", "ether1", False), ("ether5", "ether2", True)])
         actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
                      "name": i["default_name"]}
                     for n, i in enumerate(built["interfaces"])]
@@ -483,7 +493,8 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
     def test_el_cable_dice_el_estado_de_cada_boca(self):
         estado = identity.estado_de_bocas(nodo(laboratorio(), "swa1"))
         self.assertEqual(estado["ether1"], "up")            # lleva cable
-        self.assertEqual(estado["sfp-sfpplus4"], "down")    # boca libre
+        self.assertEqual(estado["ether8"], "up")            # es la de gestión: lleva el suyo
+        self.assertEqual(estado["sfp-sfpplus2"], "down")    # boca libre
 
     def test_el_plan_desplegado_tambien_dice_el_estado_de_sus_tarjetas(self):
         # El nodo que llega a la convergencia no trae `model`: el aparato ya está
@@ -493,8 +504,8 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         built, _ = construido(laboratorio(), "swa1")
         estado = identity.estado_de_bocas(built)
         self.assertEqual(estado["ether1"], "up")
-        self.assertEqual(estado["sfp-sfpplus4"], "down")
-        self.assertEqual(sum(1 for v in estado.values() if v == "down"), 1)
+        self.assertEqual(estado["sfp-sfpplus2"], "down")
+        self.assertEqual(sum(1 for v in estado.values() if v == "down"), 5)
 
     def test_la_convergencia_apaga_la_boca_libre_que_el_plan_desplega(self):
         # El camino entero: la declaración pasa por `identity.plan` y el nodo que sale de
@@ -503,31 +514,29 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         built, _ = construido(laboratorio(), "swa1")
         # La lectura del equipo ya con los nombres que tendrá tras la renombrada: el
         # aparato entero, con todas sus bocas encendidas de fábrica.
-        actuales = [
-            {"name": "ether1", ".id": "*1", "default-name": "ether1", "disabled": "false"},
-            {"name": "sfp-sfpplus1", ".id": "*2", "default-name": "ether2", "disabled": "false"},
-            {"name": "sfp-sfpplus2", ".id": "*3", "default-name": "ether3", "disabled": "false"},
-            {"name": "sfp-sfpplus3", ".id": "*4", "default-name": "ether4", "disabled": "false"},
-            {"name": "sfp-sfpplus4", ".id": "*5", "default-name": "ether5", "disabled": "false"},
-            {"name": "mgmt", ".id": "*6", "default-name": "ether6", "disabled": "false"},
-        ]
+        nombres = ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6", "ether7",
+                   "mgmt", "sfp-sfpplus1", "sfp-sfpplus2"]
+        actuales = [{"name": nombre, ".id": f"*{n + 1}", "default-name": f"ether{n + 1}",
+                     "disabled": "false"} for n, nombre in enumerate(nombres)]
         ops = converge.ros_ops(built, {"identity": {"name": "swa1"}, "interfaces": actuales},
                                "clave", {"snmp_comunidad": "lab-ro"}, "10.30.0.0/16",
                                {"snmp": {"version": 2,
                                          "credencial_from": "secrets.snmp_comunidad"}})
         apagadas = [o for o in ops if o["method"] == "PATCH"
-                    and o["path"] == "/rest/interface/*5"]
-        self.assertEqual([o["body"] for o in apagadas], [{"disabled": "yes"}])
+                    and o.get("body", {}).get("disabled") == "yes"]
+        # Se apagan las cinco que no llevan cable: cuatro bocas de cobre y la segunda jaula.
+        self.assertEqual(sorted(o["path"] for o in apagadas),
+                         ["/rest/interface/*10", "/rest/interface/*4", "/rest/interface/*5",
+                          "/rest/interface/*6", "/rest/interface/*7"])
         self.assertIn("sin cable", apagadas[0]["effect"])
-        # Y ninguna de las que llevan cable se apaga: el cable manda.
-        self.assertEqual([o for o in ops if o.get("body", {}).get("disabled") == "yes"
-                          and o["path"] != "/rest/interface/*5"], [])
+        # Y la de gestión no se apaga: su cable va al puente de gestión.
+        self.assertNotIn("/rest/interface/*8", [o["path"] for o in apagadas])
 
     def test_el_laboratorio_puede_dejar_encendida_una_boca_libre(self):
         lab = laboratorio()
-        nodo(lab, "swa1")["puertos"] = {"sfp-sfpplus4": "up"}
+        nodo(lab, "swa1")["puertos"] = {"sfp-sfpplus2": "up"}
         identity.validate(lab, entorno())
-        self.assertEqual(identity.estado_de_bocas(nodo(lab, "swa1"))["sfp-sfpplus4"], "up")
+        self.assertEqual(identity.estado_de_bocas(nodo(lab, "swa1"))["sfp-sfpplus2"], "up")
 
     def test_apagar_una_boca_cableada_se_dice_en_voz_alta(self):
         # Un cable a un puerto apagado no lleva tráfico: el laboratorio estaría diciendo
@@ -566,7 +575,7 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
         lab = laboratorio()
         swa1 = nodo(lab, "swa1")
         swa1["bocas"] = "cableadas"
-        swa1["puertos"] = {"sfp-sfpplus4": "up"}
+        swa1["puertos"] = {"sfp-sfpplus2": "up"}
         with self.assertRaisesRegex(identity.LabError, "emula sólo las bocas cableadas"):
             identity.validate(lab, entorno())
 
@@ -580,10 +589,10 @@ class ElEstadoDeCadaBoca(unittest.TestCase):
     def test_solo_se_escribe_la_boca_que_esta_al_reves(self):
         swa1 = nodo(laboratorio(), "swa1")
         actuales = [{"name": "ether1", ".id": "*1", "disabled": "false"},
-                    {"name": "sfp-sfpplus4", ".id": "*5", "disabled": "false"}]
+                    {"name": "sfp-sfpplus2", ".id": "*10", "disabled": "false"}]
         ops = converge._bocas_apagadas_ops(swa1, actuales)
         self.assertEqual([o["body"] for o in ops], [{"disabled": "yes"}])
-        self.assertEqual(ops[0]["path"], "/rest/interface/*5")
+        self.assertEqual(ops[0]["path"], "/rest/interface/*10")
         self.assertIn("apagada", ops[0]["effect"])
         # Y con el aparato ya como se declara, la segunda pasada no escribe nada.
         actuales[1]["disabled"] = "true"
