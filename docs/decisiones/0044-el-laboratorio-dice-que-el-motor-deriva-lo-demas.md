@@ -27,10 +27,10 @@ Medido sobre los laboratorios del repositorio, con el `plan` calculado antes y d
 
 | laboratorio | antes | después |
 | --- | --- | --- |
-| `f_acme_cuatro_departamentos` | 607 | 531 |
-| `d_acme_dos_sedes` | 477 | 418 |
-| `h_acme_aparatos_de_verdad` | 589 | 508 |
-| `e_tres_routers` | 249 | 224 |
+| `f_acme_cuatro_departamentos` | 607 | 515 |
+| `h_acme_aparatos_de_verdad` | 589 | 491 |
+| `d_acme_dos_sedes` | 477 | 396 |
+| `e_tres_routers` | 249 | 220 |
 | `c_enrutar_y_conmutar` | 95 | 90 |
 
 **Y el `plan` es idéntico**, nodo a nodo y paso a paso, en los cinco: mismo vmid, misma MAC,

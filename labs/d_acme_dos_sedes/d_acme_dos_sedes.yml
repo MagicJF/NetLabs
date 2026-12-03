@@ -71,6 +71,11 @@ por_defecto:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
+  router:
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
 
 nodes:
   # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
@@ -91,10 +96,7 @@ nodes:
       routes:
         - {destination: 10.20.0.0/16, gateway: 203.0.113.2}
         - {destination: 10.40.0.0/16, gateway: 203.0.113.3}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   - role: rte1
@@ -113,10 +115,7 @@ nodes:
         - {destination: 10.20.66.0/24, gateway: 10.20.0.12}
         - {destination: 10.20.77.0/24, gateway: 10.20.0.13}
         - {destination: 0.0.0.0/0, gateway: 203.0.113.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rte2
     stage: 1
@@ -132,10 +131,7 @@ nodes:
         - {destination: 10.40.66.0/24, gateway: 10.40.0.12}
         - {destination: 10.40.77.0/24, gateway: 10.40.0.13}
         - {destination: 0.0.0.0/0, gateway: 203.0.113.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de la red de cada sede: aquí se juntan el borde y los tres routers --
   # Un switch no enruta: conmuta. Lleva la mitad de memoria que un router (128 frente a
@@ -168,10 +164,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.20.0.1}
       dhcp_server:
         - {network: ny_ventas, pool: 10.20.55.100-10.20.55.199, gateway: 10.20.55.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta2
     stage: 2
@@ -187,10 +180,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.20.0.1}
       dhcp_server:
         - {network: ny_ingenieria, pool: 10.20.66.100-10.20.66.199, gateway: 10.20.66.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta3
     stage: 2
@@ -206,10 +196,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.20.0.1}
       dhcp_server:
         - {network: ny_marketing, pool: 10.20.77.100-10.20.77.199, gateway: 10.20.77.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta4
     stage: 2
@@ -225,10 +212,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.40.0.1}
       dhcp_server:
         - {network: tk_ventas, pool: 10.40.55.100-10.40.55.199, gateway: 10.40.55.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta5
     stage: 2
@@ -244,10 +228,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.40.0.1}
       dhcp_server:
         - {network: tk_ingenieria, pool: 10.40.66.100-10.40.66.199, gateway: 10.40.66.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta6
     stage: 2
@@ -263,10 +244,7 @@ nodes:
         - {destination: 0.0.0.0/0, gateway: 10.40.0.1}
       dhcp_server:
         - {network: tk_marketing, pool: 10.40.77.100-10.40.77.199, gateway: 10.40.77.1}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
   - role: swa1

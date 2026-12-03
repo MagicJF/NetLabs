@@ -99,6 +99,11 @@ por_defecto:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
+  router:
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
   workstation:
     configure:
       agente: {enabled: true}
@@ -132,10 +137,7 @@ nodes:
       routes:
         - {destination: 10.50.0.0/16, gateway: 198.51.100.2}
         - {destination: 10.60.0.0/16, gateway: 198.51.100.3}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- los dos routers de borde: entre Internet y la red de su sede -----------------
   # Tres patas de laboratorio y una jaula SFP para el tránsito del proveedor: el borde
@@ -167,10 +169,7 @@ nodes:
       # que sirve su DHCP lo aprenden como servidor y no hay que tocarles nada. Con qué
       # resolutor aguas arriba lo hace es del entorno (`dns.servers`), no del laboratorio.
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rte2
     stage: 1
@@ -193,10 +192,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de la red de cada sede: aquí se juntan el borde y los dos routers --
   # Un switch no enruta: conmuta. Lleva los mismos recursos que un router —un núcleo y
@@ -238,10 +234,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta2
     stage: 2
@@ -262,10 +255,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta3
     stage: 2
@@ -286,10 +276,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   - role: rta4
     stage: 2
@@ -310,10 +297,7 @@ nodes:
       # Resuelve por la salida de su sede —la única que sabe llegar al mundo— y atiende a
       # los suyos: el resolutor aguas arriba lo declara el entorno (`dns.servers`).
       dns: {enabled: true}
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
       services: {www: true}
-      snmp: {enabled: true}
 
   # --- el switch de cada departamento: es quien conecta los clientes al router ------
   # Cuatro patas de laboratorio —el router, los dos puestos y el servidor— y una boca de
