@@ -459,6 +459,13 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
     lo acepta la vista. Sin `interfaces` el mapa se dibuja igual, pero sus cables no quedan
     atados a la interfaz de la que salen.
     """
+    import identity  # noqa: PLC0415  (los módulos viven en tools/)
+
+    # El mapa se dibuja sobre el laboratorio derivado, como el plano: un nodo sin `type` ni
+    # `model` escritos a mano los tiene por su nombre y por su clase, y la boca de un cable
+    # se nombra por el nombre real del aparato. Sin esto, el mapa llamaría `pether1` a lo que
+    # RouterOS llama `ether1`.
+    lab = identity.normalizar(lab)
     donde = disposicion(svg)
     nombres = cables(lab)["per_port"]
     interfaces = interfaces or {}

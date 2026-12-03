@@ -53,6 +53,19 @@ def con_vista_toda(lab):
 
 
 class ElMapaDelLaboratorio(unittest.TestCase):
+    def test_el_mapa_no_necesita_que_el_laboratorio_venga_derivado(self):
+        # El mapa recibe el YAML tal y como lo lee Ansible: sin `type` ni `model` en cada
+        # nodo, que los pone `por_defecto`. Dibujarlo no puede depender de que alguien lo
+        # derive antes —si lo hiciera, llamaría `pether1` a lo que RouterOS llama `ether1`.
+        # `f` es el que menos dice: sus nodos no llevan `type` ni `model`, y sus cables van a
+        # bocas que sólo se nombran bien sabiendo el aparato.
+        crudo = yaml.safe_load((RAIZ / "labs" / "f_acme_cuatro_departamentos"
+                                / "f_acme_cuatro_departamentos.yml").read_text())
+        derivado = identity.normalizar(crudo)
+        svg = plano.plano(derivado, "topologia")
+        self.assertEqual(mapa.contenido(crudo, svg, con_vista(derivado)),
+                         mapa.contenido(derivado, svg, con_vista(derivado)))
+
     def test_cada_area_del_plano_es_una_caja_del_mapa(self):
         lab = laboratorio()
         svg = plano.plano(lab, "topologia")
