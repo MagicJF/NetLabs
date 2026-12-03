@@ -135,28 +135,39 @@ networks:
   - {name: tk_ventas, address: 10.81.55.0/24, title: Sales}
   - {name: tk_ingenieria, address: 10.81.66.0/24, title: Engineering}
 
+por_defecto:
+  # Lo que comparten todos los equipos de su clase, dicho una vez: el aparato y su
+  # configuración mínima. Lo que un nodo declare manda sobre esto; lo que aquí
+  # falte, lo pone el nodo.
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  router:
+    model: RB5009UG+S+IN
+  workstation:
+    configure:
+      agente: {enabled: true}
+  server:
+    configure:
+      agente: {enabled: true}
+
 nodes:
   # --- el proveedor y su conmutador: el tránsito entre sedes pasa por aquí ----------
   # `swc3` junta tres cables de cobre: el router del proveedor y los dos de borde, y le
   # quedan cinco bocas de cobre y las dos jaulas libres, caídas y visibles: es lo que
   # enseña un armario de proveedor de verdad, con sitio para lo que venga.
   - role: swc3
-    type: switch
     stage: 1
-    model: CRS310-8G+2S+IN
     networks: {ether1: transito, ether2: transito, ether3: transito}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # El router del proveedor con una sola pata de laboratorio. Aquí sí es un router de
   # operador: el RB5009 le da ocho bocas de cobre y un cuad-core, no el trasto de cinco
   # bocas de `f`.
   - role: rtp1
-    type: router
     stage: 1
-    model: RB5009UG+S+IN
     networks: {ether1: transito}
     address: 192.0.2.1/26
     configure:
@@ -176,9 +187,7 @@ nodes:
   # una jaula (en `f` iba por `sfp1`), porque el switch del proveedor tiene ocho bocas de
   # cobre y aquí no hay ni un enlace óptico.
   - role: rte1
-    type: router
     stage: 1
-    model: RB5009UG+S+IN
     networks: {ether1: transito, ether2: ny, ether3: ny_salida}
     address: 192.0.2.2/26
     configure:
@@ -207,9 +216,7 @@ nodes:
       snmp: {enabled: true}
 
   - role: rte2
-    type: router
     stage: 1
-    model: RB5009UG+S+IN
     networks: {ether1: transito, ether2: tk, ether3: tk_salida}
     address: 192.0.2.3/26
     configure:
@@ -237,34 +244,20 @@ nodes:
   # departamento— sobre ocho bocas de cobre: el troncal de la sede ya no gasta jaulas, y la
   # sede puede crecer sin cambiar el aparato.
   - role: swc1
-    type: switch
     stage: 2
     after: [rte1]
-    model: CRS310-8G+2S+IN
     networks: {ether1: ny, ether2: ny, ether3: ny}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swc2
-    type: switch
     stage: 2
     after: [rte2]
-    model: CRS310-8G+2S+IN
     networks: {ether1: tk, ether2: tk, ether3: tk}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los cuatro routers de departamento: entre la red de la sede y su departamento -
   # Dos patas de cobre y un cuad-core: el de `f` era el pequeño de cinco bocas.
   - role: rta1
-    type: router
     stage: 2
     after: [swc1]
-    model: RB5009UG+S+IN
     networks: {ether1: ny, ether2: ny_ventas}
     address: 10.80.0.11/28
     configure:
@@ -284,10 +277,8 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta2
-    type: router
     stage: 2
     after: [swc1]
-    model: RB5009UG+S+IN
     networks: {ether1: ny, ether2: ny_ingenieria}
     address: 10.80.0.12/28
     configure:
@@ -305,10 +296,8 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta3
-    type: router
     stage: 2
     after: [swc2]
-    model: RB5009UG+S+IN
     networks: {ether1: tk, ether2: tk_ventas}
     address: 10.81.0.11/28
     configure:
@@ -326,10 +315,8 @@ nodes:
       snmp: {enabled: true}
 
   - role: rta4
-    type: router
     stage: 2
     after: [swc2]
-    model: RB5009UG+S+IN
     networks: {ether1: tk, ether2: tk_ingenieria}
     address: 10.81.0.12/28
     configure:
@@ -352,53 +339,29 @@ nodes:
   # bocas (que `swa2` enciende como reserva) y las dos jaulas, para un DAC el día que
   # haga falta.
   - role: swa1
-    type: switch
     stage: 3
     after: [rta1]
-    model: CRS310-8G+2S+IN
     networks: {ether1: ny_ventas, ether2: ny_ventas, ether3: ny_ventas, ether4: ny_ventas}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa2
-    type: switch
     stage: 3
     after: [rta2]
-    model: CRS310-8G+2S+IN
     networks: {ether1: ny_ingenieria, ether2: ny_ingenieria, ether3: ny_ingenieria, ether4: ny_ingenieria}
     # Tres bocas de reserva: el armario de Nueva York deja tres libres encendidas para el
     # que llegue con un latiguillo. El resto de las libres sigue apagada, como todas: una
     # boca sin cable se apaga salvo que el laboratorio diga lo contrario, y aquí lo dice
     # tres veces.
     puertos: {ether5: up, ether6: up, ether7: up}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa3
-    type: switch
     stage: 3
     after: [rta3]
-    model: CRS310-8G+2S+IN
     networks: {ether1: tk_ventas, ether2: tk_ventas, ether3: tk_ventas, ether4: tk_ventas}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   - role: swa4
-    type: switch
     stage: 3
     after: [rta4]
-    model: CRS310-8G+2S+IN
     networks: {ether1: tk_ingenieria, ether2: tk_ingenieria, ether3: tk_ingenieria, ether4: tk_ingenieria}
-    configure:
-      users:
-        - {name: admin, password_from: secrets.routeros_clave}
-      snmp: {enabled: true}
 
   # --- los puestos: piden dirección al router de su departamento --------------------
   # Con reserva: siguen siendo clientes DHCP, pero el router siempre les da la misma
@@ -408,127 +371,83 @@ nodes:
   # no está en el repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra
   # está medida, no supuesta.
   - role: wsp1
-    type: workstation
     stage: 4
     after: [swa1]
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.80.55.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
-    configure:
-      agente: {enabled: true}
 
   - role: wsp2
-    type: workstation
     stage: 4
     after: [swa1]
     networks: [ny_ventas]
-    address: dhcp
     reserve: 10.80.55.51
-    configure:
-      agente: {enabled: true}
 
   - role: wsp3
-    type: workstation
     stage: 4
     after: [swa2]
     networks: [ny_ingenieria]
-    address: dhcp
     reserve: 10.80.66.50
-    configure:
-      agente: {enabled: true}
 
   - role: wsp4
-    type: workstation
     stage: 4
     after: [swa2]
     networks: [ny_ingenieria]
-    address: dhcp
     reserve: 10.80.66.51
-    configure:
-      agente: {enabled: true}
 
   - role: wsp5
-    type: workstation
     stage: 4
     after: [swa3]
     networks: [tk_ventas]
-    address: dhcp
     reserve: 10.81.55.50
-    configure:
-      agente: {enabled: true}
 
   - role: wsp6
-    type: workstation
     stage: 4
     after: [swa3]
     networks: [tk_ventas]
-    address: dhcp
     reserve: 10.81.55.51
-    configure:
-      agente: {enabled: true}
 
   - role: wsp7
-    type: workstation
     stage: 4
     after: [swa4]
     networks: [tk_ingenieria]
-    address: dhcp
     reserve: 10.81.66.50
-    configure:
-      agente: {enabled: true}
 
   - role: wsp8
-    type: workstation
     stage: 4
     after: [swa4]
     networks: [tk_ingenieria]
-    address: dhcp
     reserve: 10.81.66.51
-    configure:
-      agente: {enabled: true}
 
   # --- los servidores: un servicio por departamento, con dirección propia -----------
   - role: svs1                    # el servidor de Sales en Nueva York
-    type: server
     stage: 4
     after: [swa1]
     resources: {disk: 4}
     networks: [ny_ventas]
     address: 10.80.55.10/24
-    configure:
-      agente: {enabled: true}
 
   - role: svs2                    # el servidor de Engineering en Nueva York
-    type: server
     stage: 4
     after: [swa2]
     resources: {disk: 4}
     networks: [ny_ingenieria]
     address: 10.80.66.10/24
-    configure:
-      agente: {enabled: true}
 
   - role: svs3                    # el servidor de Sales en Tokio
-    type: server
     stage: 4
     after: [swa3]
     resources: {disk: 4}
     networks: [tk_ventas]
     address: 10.81.55.10/24
-    configure:
-      agente: {enabled: true}
 
   - role: svs4                    # el servidor de Engineering en Tokio
-    type: server
     stage: 4
     after: [swa4]
     resources: {disk: 4}
     networks: [tk_ingenieria]
     address: 10.81.66.10/24
-    configure:
-      agente: {enabled: true}
 
 links:
   # Cada punta dice la BOCA de su aparato, no un número, y todas son de cobre: ni una

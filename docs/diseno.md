@@ -843,10 +843,18 @@ networks:                                # las redes con nombre del laboratorio
   - name: <nombre-de-red>
     address: <cidr>
 
+por_defecto:                             # opcional: lo que comparten los equipos de una
+  switch:                                # clase, dicho una vez. Manda lo que declare el
+    model: CRS310-8G+2S+IN               # nodo; lo que aquí falte, lo pone el nodo
+    configure: {users: ..., snmp: ...}
+  workstation:
+    configure: {agente: {enabled: true}}
+
 nodes:
   - role: <equipo>                       # su nombre en todas partes: dos letras de tipo,
                                          # una de función y el ordinal (`swc2`)
-    type: router | server | workstation | switch
+    type: router | server | workstation | switch   # opcional: si no está, lo dicen las dos
+                                         # primeras letras del nombre (`sw…` = switch)
     stage: <entero>                      # orden grueso: una etapa espera a la anterior
     after: [<rol>, ...]                  # opcional: orden fino dentro de la misma etapa
     model: <aparato del catálogo>        # opcional (sólo router/switch): de qué aparato real
@@ -866,7 +874,8 @@ nodes:
     networks: {<boca>: <nombre-de-red>}  # con `model`: cada cable dice a qué BOCA del aparato
                                          # va (`{ether1: ny, sfp-sfpplus1: transito}`); una
                                          # boca que el aparato no tiene es un error
-    address: <cidr | dhcp>               # dhcp = pide una a su red
+    address: <cidr | dhcp>               # opcional en un equipo final: sin ella pide una
+                                         # a su red (dhcp); el que la quiere fija, la dice
     reserve: <ip>                        # opcional: la dirección fija que le da el DHCP
                                          # (sólo con address: dhcp; el motor crea la
                                          # concesión por MAC en el router que sirve su red)
@@ -877,8 +886,9 @@ nodes:
 Reglas:
 
 1. **Nada derivado.** Ni identificadores, ni MAC, ni direcciones de gestión. El **nombre de un
-   equipo sí se declara entero** —tipo, función y ordinal— y el motor lo comprueba contra el tipo
-   declarado: si no cuentan lo mismo, se para antes de tocar nada.
+   equipo sí se declara entero** —tipo, función y ordinal— y de él sale su `type`: si el nodo
+   además lo declara y no cuentan lo mismo, se para antes de tocar nada. Lo mismo con lo que
+   comparten los equipos de una clase: se dice una vez en `por_defecto`, no una vez por nodo.
 2. **Los espacios de direcciones son exclusivos** entre laboratorios, y **no se confía en la
    palabra**: el plan lo comprueba contra lo que ya existe en el hipervisor (y contra el espacio
    de gestión), y falla antes de tocar nada si se pisan.

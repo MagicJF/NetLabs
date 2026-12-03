@@ -27,7 +27,7 @@ def entorno():
 
 
 def laboratorio(nombre="b_router_dos_puestos"):
-    return yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text())
+    return identity.normalizar(yaml.safe_load((RAIZ / "labs" / nombre / f"{nombre}.yml").read_text()))
 
 
 def mundo(invitados=None, bridges=None, pools=None, used=None):

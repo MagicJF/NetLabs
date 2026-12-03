@@ -2189,6 +2189,11 @@ def _dentro_de(caja: tuple[float, float, float, float], region: "Region") -> boo
 
 def plano(lab: dict, modo: str = "topologia") -> str:
     """El SVG del plano. `modo` elige qué une cada línea: la jerarquía o el cable."""
+    import identity  # noqa: PLC0415  (el módulo se importa desde tools/)
+
+    # El dibujo se hace sobre el laboratorio ya derivado: un nodo sin `type` escrito a
+    # mano lo tiene por su nombre, y el plano no pregunta lo que se puede saber.
+    lab = identity.normalizar(lab)
     if modo == "topologia" and (lab.get("networks") or []):
         # La topología enseña la numeración como lo que es: áreas dentro de áreas.
         return _plano_anidado(lab)
