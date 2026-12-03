@@ -1992,9 +1992,26 @@ def _salidas_a_internet(lab: dict, raiz: Region, nube: Region | None,
     """
     import identity  # noqa: PLC0415  (el módulo se importa desde tools/)
     izquierda, derecha = _entrada_del_exterior(nube, raiz)
+    nubes_del_lab = {red["name"] for red in lab.get("networks") or []
+                     if red.get("shape") == "cloud"}
     enlaces = []
     for nodo in lab["nodes"]:
-        for boca, nombre in identity.patas_declaradas(nodo):
+        patas = list(identity.patas_declaradas(nodo))
+        # Un equipo metido en una nube y sin otra pata fuera de ella no tiene salida que
+        # dibujar: su pata al mundo nace de la nube misma, y una línea de la nube a la
+        # nube no dice nada. Es el router del proveedor cuando es él quien traduce y sale
+        # (ADR 0045). Un router de borde también pisa la nube, pero tiene su sede fuera:
+        # su salida se dibuja como siempre, y un equipo que sólo tiene la salida —sin
+        # nube— sigue dibujándose en el techo.
+        nombres = [pata if isinstance(pata, str) else (pata or {}).get("name")
+                   for _, pata in patas]
+        dentro_de_la_nube = (
+            any(n in nubes_del_lab for n in nombres)
+            and not any(n and n not in nubes_del_lab and n not in salidas
+                        for n in nombres))
+        for boca, nombre in patas:
+            if dentro_de_la_nube:
+                continue
             salida = salidas.get(nombre)
             if salida is None:
                 continue
