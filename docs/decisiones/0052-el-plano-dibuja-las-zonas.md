@@ -64,3 +64,23 @@ Tres correcciones, todas en la medida:
 - El plano declara `data-pasillo` en cada caja, para que las comprobaciones distingan un pasillo de una
   red sin adivinarlo por su altura. Un área que la prueba tiene que excluir a ojo es una prueba que se
   puede equivocar.
+
+## Adenda — un pasillo de dos direcciones es un cable, y no se le dibuja la caja
+
+El pasillo se había quedado a medias: se medía estrecho —71 puntos, ya no una sala— pero seguía
+saliendo con su **rectángulo**, y un rectángulo dice «aquí vive alguien». En un laboratorio de zonas
+eso se lee mal: el tránsito `10.89.0.0/30` entre `rte1` y `fwe1` aparecía como un compartimento más,
+al mismo nivel que la DMZ y que la sede, cuando no contiene ni un equipo ni un servicio.
+
+La regla queda así: un área **sin equipos** y de **dos direcciones** (`/30` o más estrecha) no es un
+sitio, es el cable que une sus dos puntas. Se dibuja el trazo —discontinuo, como el resto de lo que no
+es un equipo— con su prefijo escrito al lado, y **sin caja**. Una red vacía de otro tamaño sigue
+siendo un sitio sin nadie todavía: ésa conserva su caja, porque quitarle el rectángulo diría que es un
+enlace y no lo es.
+
+La marca del área (`data-area`, y `data-pasillo` con ella) se conserva aunque no haya rectángulo: hay
+quien la lee —el plano y las comprobaciones—, y una caja que desaparece del dibujo no debe desaparecer
+del modelo.
+
+Medido en `i_acme_zonas_y_cortafuegos`: de cinco cajas a tres, con los dos `/30` —el tránsito de borde
+y el cable de la sede— convertidos en trazos etiquetados.

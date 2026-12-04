@@ -2744,6 +2744,29 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
                       f'{_esc(linea)}</text>')
     if getattr(caja, "sintetica", False):
         return ""
+    if (getattr(caja, "pasillo", False) and getattr(caja, "cidr", None) is not None
+            and caja.cidr.prefixlen >= 30):
+        # Un área sin equipos y de dos direcciones —un /30— no es un sitio: es el cable
+        # que las une. Una red vacía de otro tamaño sigue siendo un sitio sin nadie
+        # todavía, y ésa se dibuja como área: quitarle la caja diría que es un enlace.
+        # Dibujarle la caja dice «aquí vive alguien» y compite con la DMZ y con la sede,
+        # que sí son sitios. Se dibuja el cable, con su prefijo escrito al lado; la marca
+        # del área se queda —el plano y la vista la leen—, pero sin rectángulo.
+        centro = caja.y + caja.alto / 2
+        medio = caja.x + caja.ancho / 2
+        trazos = [
+            textos[0],
+            f'<line x1="{caja.x + 6:.1f}" y1="{centro:.1f}" '
+            f'x2="{caja.x + caja.ancho - 6:.1f}" y2="{centro:.1f}" '
+            f'stroke="{RED_TRAZO}" stroke-width="1.5" stroke-dasharray="7 5"/>',
+        ]
+        if caja.subred:
+            trazos.append(
+                f'<text x="{medio:.1f}" y="{centro + 4:.1f}" text-anchor="middle" '
+                f'font-family="{FUENTE}" font-size="10.5" fill="{TENUE}" '
+                f'paint-order="stroke" stroke="#ffffff" stroke-width="3">'
+                f'{_esc(caja.subred)}</text>')
+        return "".join(trazos)
     if getattr(caja, "nube", False):
         return _silueta_nube(caja) + "".join(textos)
     trazo = ' stroke-dasharray="7 5"' if suave else ''
