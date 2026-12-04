@@ -389,6 +389,7 @@ def _cambios_de_nombre(node: dict, interfaces: list | None) -> dict[str, str]:
 _CITAS_DE_INTERFAZ = (("addresses", "interface"),
                       ("bridge_ports", "interface"),
                       ("dhcp_servers", "interface"),
+                      ("nat", "in-interface"),
                       ("nat", "out-interface"))
 
 
@@ -1247,9 +1248,18 @@ def _nat_ops(node: dict, declaradas: list, actuales: list) -> list[dict]:
 
 def _es_la_publicacion(regla: dict, cuerpo: dict) -> bool:
     """Si la regla que hay ya hace exactamente lo que la publicación pide."""
-    for campo in ("chain", "action", "in-interface", "protocol", "dst-port",
-                  "to-addresses"):
+    campos = ("chain", "action", "in-interface", "protocol", "dst-port", "to-addresses")
+    for campo in campos:
         if str(regla.get(campo, "")).strip().lower() != str(cuerpo[campo]).strip().lower():
+            return False
+    # Una condición que la publicación no pide —un `src-address`, un `dst-address`—
+    # limita a quién llega el servicio, y el motor no la escribe: con ella puesta la
+    # regla no publica lo declarado, aunque coincida en pata, protocolo y puerto. Se
+    # reemplaza, igual que se hace con la salida.
+    for campo in CONDICIONES_NAT:
+        if campo in campos:
+            continue
+        if str(regla.get(campo) or "").strip():
             return False
     return (str(regla.get("to-ports", "")).strip() == str(cuerpo.get("to-ports", "")).strip())
 

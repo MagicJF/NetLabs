@@ -1965,6 +1965,33 @@ class ElVocabularioDeLaPublicacion(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "protocol"):
             self.valida({"in": "wan", "dst_port": 443, "to": "10.82.10.10"})
 
+    def test_publicar_sin_puerto_de_entrada_se_rechaza(self):
+        """Sin `dst_port` no hay nada que publicar: se dice antes de crear invitados.
+
+        Demuestra el hallazgo de la revisión: la validación dejaba pasar una publicación
+        sin puerto de entrada y `_nat_ops` reventaba con un `KeyError` a mitad del
+        `apply`, con los invitados ya creados. Sólo `to_port` es opcional.
+        """
+        with self.assertRaisesRegex(identity.LabError, "dst_port"):
+            self.valida({"in": "wan", "protocol": "tcp", "to": "10.82.10.10"})
+
+    def test_un_puerto_booleano_se_rechaza(self):
+        """`dst_port: true` no es un puerto: sin rechazarlo RouterOS recibiría "True"."""
+        with self.assertRaisesRegex(identity.LabError, "dst_port"):
+            self.valida({"in": "wan", "protocol": "tcp", "dst_port": True,
+                         "to": "10.82.10.10"})
+
+    def test_un_destino_numerico_se_rechaza(self):
+        """`to: 1234` no es la dirección escrita: `ipaddress` la leería como 0.0.4.210."""
+        with self.assertRaisesRegex(identity.LabError, "texto"):
+            self.valida({"in": "wan", "protocol": "tcp", "dst_port": 443, "to": 1234})
+
+    def test_una_pata_de_entrada_que_no_es_texto_se_rechaza(self):
+        """`in: [wan]` se dice, en vez de reventar con un `TypeError` al consultar redes."""
+        with self.assertRaisesRegex(identity.LabError, "in:"):
+            self.valida({"in": ["wan"], "protocol": "tcp", "dst_port": 443,
+                         "to": "10.82.10.10"})
+
     def test_una_clave_de_mas_no_pasa(self):
         with self.assertRaisesRegex(identity.LabError, "chain"):
             self.valida({"in": "wan", "protocol": "tcp", "dst_port": 443,
