@@ -810,6 +810,34 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertIn("apt-get update", ops[0]["cmd"][2])
         self.assertIn(converge._marca_repo("netxms"), ops[0]["cmd"][2])
 
+    def test_el_indice_que_se_refresca_es_el_del_repositorio_nuevo(self):
+        """Un `apt-get update` completo por equipo duplicaba el trabajo más caro.
+
+        Medido desplegando dieciséis invitados: cuatro fuentes y decenas de megabytes de
+        metadatos, refrescados enteros cada vez. El índice que hace falta es el del
+        repositorio que se acaba de escribir; el completo sólo cuando no hay ninguno.
+        """
+        nodo = self.nodo(repositories=[{"name": "netxms", "url": "https://x/y",
+                                        "suite": "stable", "components": "main"}])
+        actual = {"hostname": "netxms", "repositories": {}, "repos_ok": {}}
+        guion = converge.linux_ops(nodo, actual)[0]["cmd"][2]
+        self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/netxms.list", guion)
+        self.assertIn("Dir::Etc::sourceparts=-", guion)
+        # El completo queda detrás de la condición de no tener índices, no suelto.
+        lineas = [l.strip() for l in guion.splitlines()]
+        completos = [l for l in lineas if "apt-get update -qq" in l and "Dir::Etc" not in l]
+        self.assertEqual(len(completos), 2, completos)
+        for indice, linea in enumerate(lineas):
+            if "apt-get update -qq" not in linea or "Dir::Etc" in linea:
+                continue
+            # Cada `update` completo pide permiso: o va detrás de un `||` —sólo si no hay
+            # índices—, o es la rama `else` de esa misma condición.
+            delante = lineas[indice - 1] if indice else ""
+            self.assertTrue(linea.endswith("|| apt-get update -qq")
+                            or delante == "else"
+                            or "_Packages" in delante,
+                            f"`apt-get update` completo sin condición: {linea!r}")
+
     def test_una_fuente_escrita_y_con_el_indice_al_dia_no_se_toca(self):
         nodo = self.nodo(repositories=[{"name": "netxms", "url": "https://x/y",
                                         "suite": "stable", "components": "main"}])

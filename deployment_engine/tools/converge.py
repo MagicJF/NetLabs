@@ -1945,9 +1945,13 @@ def _repo_script(repo: dict) -> str:
         "set -e",
         "install -d /etc/apt/keyrings",
         "export DEBIAN_FRONTEND=noninteractive",
-        "command -v curl >/dev/null 2>&1 || "
-        "{ apt-get update -qq && apt-get install -y -qq --no-install-recommends "
-        "curl ca-certificates gnupg; }",
+        # El `update` de aquí sólo hace falta si el invitado no tiene ningún índice: con
+        # índices, instalar `curl` no necesita refrescarlos. Antes eran dos `update`
+        # completos por equipo sin mirar si el primero ya había servido.
+        "if ! command -v curl >/dev/null 2>&1; then",
+        "  ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1 || apt-get update -qq",
+        "  apt-get install -y -qq --no-install-recommends curl ca-certificates gnupg",
+        "fi",
     ]
     if repo.get("key"):
         lineas.append(
@@ -1957,7 +1961,19 @@ def _repo_script(repo: dict) -> str:
         f"printf '%s\\n' {shlex.quote(_repo_line(repo))} > "
         f"/etc/apt/sources.list.d/{repo['name']}.list"
     )
-    lineas.append("apt-get update -qq")
+    # El índice que hace falta es el del repositorio que se acaba de escribir, no el de
+    # todo el mundo: refrescar Debian entero otra vez duplicaba el trabajo más caro del
+    # invitado —cuatro fuentes, decenas de megabytes de metadatos— por cada equipo. Sólo
+    # se pide el índice completo cuando el invitado no tiene ninguno, que es la primera
+    # vez en un contenedor recién creado y entonces sí hace falta.
+    lineas.append(
+        "if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then\n"
+        f"  apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/{repo['name']}.list"
+        ' -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0\n'
+        "else\n"
+        "  apt-get update -qq\n"
+        "fi"
+    )
     marca = _marca_repo(repo["name"])
     lineas.append(f"install -d {shlex.quote(os.path.dirname(marca))}")
     lineas.append(
