@@ -1738,6 +1738,72 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
         )
 
 
+def _validate_publicacion(role: str, item: dict, networks: dict, nodo_nets) -> None:
+    """Publicar un servicio: lo que llega por una pata se entrega a un equipo de dentro.
+
+    Es la mitad de la traducción que casi nunca se declara y casi siempre existe: sin
+    ella, el mundo no llega a nada que no sea el propio router. Se valida con el mismo
+    criterio que el filtro: clave cerrada, puerto con protocolo, y el destino tiene que
+    ser una dirección, no un nombre —el motor no resuelve por ti—.
+    """
+    sobran = set(item) - {"in", "protocol", "dst_port", "to", "to_port"}
+    if sobran:
+        raise LabError(
+            f"la publicación de {role!r} lleva {', '.join(sorted(sobran))}, que no se "
+            "admite. Se admite: in, protocol, dst_port, to, to_port")
+    # El contrato pide texto en la pata de entrada y en el destino: `in: [wan]` no es un
+    # nombre de red —el `in` de un `dict` con una lista no revienta hasta la consulta— y
+    # un `to: 1234` lo aceptaría `ipaddress` como la IPv4 0.0.4.210, que no es lo escrito.
+    entrada = item.get("in")
+    if not isinstance(entrada, str):
+        raise LabError(
+            f"la publicación de {role!r} tiene que decir por qué red entra, como texto: "
+            f"`in: <red>`, y lleva {entrada!r}")
+    if entrada not in networks:
+        raise LabError(
+            f"la publicación de {role!r} entra por la red {entrada!r}, que no existe")
+    if nodo_nets is not None and entrada not in nodo_nets:
+        raise LabError(
+            f"la publicación de {role!r} entra por {entrada!r}, que es una red del "
+            "laboratorio pero no una pata de este nodo")
+    if item.get("protocol") not in ("tcp", "udp"):
+        raise LabError(
+            f"la publicación de {role!r} tiene que decir `protocol: tcp` o `udp`")
+    # Sin `dst_port` no hay nada que publicar: el `apply` lo pediría en `_nat_ops` con un
+    # `KeyError` después de haber creado los invitados. `to_port` sí es opcional —se
+    # publica el mismo número que entra—, pero el de entrada no lo es.
+    if "dst_port" not in item:
+        raise LabError(
+            f"la publicación de {role!r} no dice por qué puerto entra: falta `dst_port`, "
+            "y sin él el router no sabe qué tráfico entregar")
+    for clave in ("dst_port", "to_port"):
+        if clave not in item:
+            continue
+        puerto = item[clave]
+        # `isinstance(True, int)` es cierto en Python: sin este rechazo explícito un
+        # `dst_port: true` pasaría y RouterOS recibiría el puerto "True".
+        if isinstance(puerto, bool) or not isinstance(puerto, int) \
+                or not 1 <= puerto <= 65535:
+            raise LabError(
+                f"la publicación de {role!r} lleva {clave}: {puerto!r}, y un puerto es "
+                "un entero entre 1 y 65535")
+    destino_texto = item.get("to")
+    if not isinstance(destino_texto, str):
+        raise LabError(
+            f"la publicación de {role!r} tiene que entregar a una dirección IPv4 escrita "
+            f"como texto, y lleva `to: {destino_texto!r}`")
+    try:
+        destino = ipaddress.ip_address(destino_texto)
+    except ValueError as exc:
+        raise LabError(
+            f"la publicación de {role!r} entrega a {destino_texto!r}, que no es una "
+            "dirección IPv4") from exc
+    if not isinstance(destino, ipaddress.IPv4Address):
+        raise LabError(
+            f"la publicación de {role!r} entrega a una dirección IPv6: el motor escribe "
+            "la tabla IPv4 del equipo")
+
+
 def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                    nodo_nets=None) -> None:
     """Cada área tiene su forma; lo que no encaja se rechaza con el porqué."""
@@ -1774,8 +1840,13 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
     elif area == "nat":
         _require_list(role, area, body)
         for item in body:
+            if isinstance(item, dict) and "in" in item:
+                _validate_publicacion(role, item, networks, nodo_nets)
+                continue
             if not isinstance(item, dict) or set(item) not in ({"out"}, {"out", "action"}):
-                raise LabError(f"cada traducción de {role!r} es {{out, action?}}")
+                raise LabError(
+                    f"cada traducción de {role!r} es {{out, action?}} —lo que sale— o "
+                    "{in, protocol, dst_port, to, to_port?} —lo que se publica—")
             if item["out"] not in networks:
                 raise LabError(
                     f"el área 'nat' de {role!r} cita la red {item['out']!r}, que no existe")
