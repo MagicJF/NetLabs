@@ -2,12 +2,13 @@
 
 ## Qué se decidió
 
-Un laboratorio de seguridad no se lee como una empresa: se lee como una **política**. Fuera, el
+Un laboratorio con zonas —fuera, perímetro, dentro, y lo que se enseña al mundo— no se lee como una
+empresa: se lee como una **política**. Fuera, el
 perímetro, dentro, y la zona que se enseña al mundo en medio. El plano tenía tres reglas que
 servían para lo primero y no para lo segundo, y esta decisión arregla las tres.
 
 1. **Un tramo sin equipos es un pasillo, no una red.** El cable que va del borde al perímetro
-   (`10.89.0.0/30`) no es un sitio donde vivan equipos: es el hueco por el que se sale. Se dibuja
+   (un `/30` entre el borde y el perímetro) no es un sitio donde vivan equipos: es el hueco por el que se sale. Se dibuja
    como **banda** a lo ancho del área que lo contiene, pegado al techo del que cuelga —igual que la
    nube—, y no como una caja más de la fila de abajo. Antes, dibujado como caja, el cortafuegos que
    lo cruza caía al pie del dibujo y su cable hasta la sede atravesaba la sede entera.
