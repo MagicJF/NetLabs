@@ -1852,25 +1852,54 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                             "un puerto sin protocolo no es un puerto")
                     puertos = (regla["dst_port"] if isinstance(regla["dst_port"], list)
                                else [regla["dst_port"]])
+                    # Una lista vacía no restringe nada: se escribiría `dst-port=""` y la
+                    # regla aceptaría todos los puertos del protocolo. Un `bool` también
+                    # es `int` en Python, y `true` no es un puerto.
+                    if not puertos:
+                        raise LabError(
+                            f"{donde} lleva `dst_port` vacío: una regla que filtra por "
+                            "puerto tiene que decir al menos uno")
                     for puerto in puertos:
-                        if not isinstance(puerto, int) or not 1 <= puerto <= 65535:
+                        if isinstance(puerto, bool) or not isinstance(puerto, int) \
+                                or not 1 <= puerto <= 65535:
                             raise LabError(
                                 f"{donde} lleva el puerto {puerto!r}, y un puerto es un "
                                 "entero entre 1 y 65535")
                 for campo in ("src_address", "dst_address"):
                     if campo not in regla:
                         continue
-                    direcciones = (regla[campo] if isinstance(regla[campo], list)
-                                   else [regla[campo]])
-                    for direccion in direcciones:
-                        try:
-                            ipaddress.ip_network(direccion, strict=False)
-                        except ValueError as exc:
-                            raise LabError(f"{donde} cita {direccion!r}: {exc}") from exc
+                    direccion = regla[campo]
+                    # `/rest/ip/firewall/filter` es la tabla IPv4, y su `src-address` /
+                    # `dst-address` es UNA dirección: una lista de redes se declara en
+                    # una address-list, que este motor no escribe. Se rechaza al
+                    # planificar, antes de retirar el tramo anterior, en vez de dejar el
+                    # cuerpo a medio escribir a mitad del `apply`.
+                    if not isinstance(direccion, str):
+                        raise LabError(
+                            f"{donde} lleva {campo} como una lista: el filtro escribe "
+                            "una sola red IPv4 por regla; varias serían una "
+                            "address-list, que este motor no escribe")
+                    try:
+                        red = ipaddress.ip_network(direccion, strict=False)
+                    except ValueError as exc:
+                        raise LabError(f"{donde} cita {direccion!r}: {exc}") from exc
+                    if not isinstance(red, ipaddress.IPv4Network):
+                        raise LabError(
+                            f"{donde} cita {direccion!r} en {campo}, que no es IPv4: el "
+                            "área 'firewall' escribe en `/rest/ip/firewall/filter`, la "
+                            "tabla IPv4; la IPv6 iría en `/ipv6/firewall/filter`, que "
+                            "este motor no escribe")
                 for campo in ("in_interface", "out_interface"):
                     if campo not in regla:
                         continue
                     red = regla[campo]
+                    # Antes de preguntar por la red, el valor tiene que ser su nombre:
+                    # una lista no es una clave y `red not in networks` reventaría con un
+                    # `TypeError` que no dice qué regla ni qué campo está mal.
+                    if not isinstance(red, str):
+                        raise LabError(
+                            f"{donde} cita {red!r} en {campo}: tiene que ser el nombre "
+                            "de una red del laboratorio, no una lista")
                     if red not in networks:
                         raise LabError(
                             f"{donde} cita la red {red!r} en {campo}, y esa red no existe")

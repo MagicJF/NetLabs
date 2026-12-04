@@ -394,7 +394,12 @@ def _cambios_de_nombre(node: dict, interfaces: list | None) -> dict[str, str]:
 _CITAS_DE_INTERFAZ = (("addresses", "interface"),
                       ("bridge_ports", "interface"),
                       ("dhcp_servers", "interface"),
-                      ("nat", "out-interface"))
+                      ("nat", "out-interface"),
+                      # El filtro cita la boca por su nombre en las dos direcciones; si
+                      # el mismo plan la renombra, comparar con el nombre viejo rehace
+                      # un tramo que RouterOS ya habrá dejado correcto.
+                      ("firewall_filter", "in-interface"),
+                      ("firewall_filter", "out-interface"))
 
 
 def _lectura_tras_renombrar(node: dict, current: dict) -> dict:
@@ -1231,11 +1236,20 @@ def _nat_ops(node: dict, declaradas: list, actuales: list) -> list[dict]:
 
 # Lo que hace a una regla distinta de otra para el motor. `comment` entra porque el
 # comentario es lo que un humano lee en el equipo: cambiarlo es un cambio que se escribe,
-# no ruido. `disabled` entra al revés —como «está apagada»— porque una regla propia que
-# alguien apagó a mano no está filtrando, y el motor la vuelve a encender rehaciéndola.
+# no ruido, y por eso se compara tal cual —sin perder mayúsculas—. `disabled` entra al
+# revés —como «está apagada»— porque una regla propia que alguien apagó a mano no está
+# filtrando, y el motor la vuelve a encender rehaciéndola.
 CAMPOS_DE_COMPARACION = ("chain", "action", "protocol", "dst-port", "src-address",
                          "dst-address", "in-interface", "out-interface",
                          "connection-state", "log", "comment")
+
+# Condiciones que RouterOS puede devolver y que el motor no escribe. Si una regla propia
+# lleva una —un `src-port` añadido a mano, una `src-address-list`—, hace algo que no se
+# declaró: la firma la daría por buena y la regla dejaría de coincidir con el tráfico que
+# el laboratorio dice. Se comparan también, y la regla se rehace. Los metadatos de
+# lectura (`.id`, los contadores, `disabled`) no son condiciones y no entran.
+CONDICIONES_DE_MAS = tuple(campo for campo in CONDICIONES_NAT
+                           if campo not in CAMPOS_DE_COMPARACION)
 
 
 def _regla_de_filtro(node: dict, cadena: str, regla: dict, numero: int) -> tuple[dict, str]:
@@ -1284,9 +1298,23 @@ def _firma_de_regla(regla: dict) -> tuple:
             firma.append("yes" if str(valor if valor is not None else "").strip().lower()
                          in ("yes", "true") else "")
             continue
+        if campo == "comment":
+            # El comentario se compara sin cambiar mayúsculas: `diagnóstico` y
+            # `Diagnóstico` son dos comentarios distintos para quien mira el equipo.
+            firma.append("" if valor is None else str(valor).strip())
+            continue
         firma.append("" if valor is None else str(valor).strip().lower())
+    # Las condiciones que el motor no escribe, si están, cambian lo que la regla hace.
+    firma.append(tuple((campo, str(regla.get(campo)).strip().lower())
+                       for campo in CONDICIONES_DE_MAS
+                       if str(regla.get(campo) or "").strip()))
     firma.append(str(regla.get("disabled", "false")).lower() in ("true", "yes"))
     return tuple(firma)
+
+
+def _es_regla_propia(regla: dict) -> bool:
+    """Una regla es del motor si lleva su prefijo en el comentario; lo demás es de otro."""
+    return str(regla.get("comment", "")).startswith(PREFIX)
 
 
 def _firewall_ops(node: dict, declarado: dict, actuales: list) -> list[dict]:
@@ -1294,47 +1322,60 @@ def _firewall_ops(node: dict, declarado: dict, actuales: list) -> list[dict]:
 
     El orden ES la política: `accept established,related` antes que el `drop` final no es
     un detalle de estilo. Por eso el motor no reordena reglas sueltas: cuando lo declarado
-    y lo que hay difieren, rehace **su** tramo de la cadena —borra las suyas y las vuelve a
-    poner en orden— y deja intactas las de otro, colocando las suyas delante de la primera
-    ajena. En la segunda pasada, si coinciden, no escribe nada.
+    y lo que hay difieren, rehace **su** tramo de la cadena y deja intactas las de otro,
+    colocando las suyas delante de la primera ajena. En la segunda pasada, si coinciden,
+    no escribe nada.
 
     Rehacer en vez de reconciliar regla a regla es una decisión, no una comodidad: una
     política a medias —la mitad del tramo nuevo con la mitad del viejo— es peor que la
     anterior, y el instante en que se aplica es justo el que no se quiere dejar abierto.
+
+    El tramo se rehace **creando antes de retirar**. Las reglas declaradas se escriben
+    delante de la primera regla de la cadena —propia vieja o ajena— y las propias
+    anteriores se retiran después, marcadas para el paso propio de `ros.yml`. Mientras se
+    escriben las nuevas, las viejas siguen detrás sosteniendo la política; si una escritura
+    falla, la anterior queda en pie en vez de una cadena abierta. El paso propio no es
+    adorno: una llamada que falla dentro de un bucle de Ansible no detiene los elementos
+    siguientes (medido), así que el orden dentro de la lista no bastaba para que un
+    `DELETE` no se adelantara a un `PUT` fallido.
     """
-    nuestras = [r for r in actuales if str(r.get("comment", "")).startswith(PREFIX)]
+    nuestras = [r for r in actuales if _es_regla_propia(r)]
     deseadas: dict[str, list[tuple[dict, str]]] = {}
     for cadena in CADENAS_DE_FILTRO:
         deseadas[cadena] = [(cuerpo, texto) for cuerpo, texto in
                             (_regla_de_filtro(node, cadena, r, n)
                              for n, r in enumerate(declarado.get(cadena) or [], 1))]
 
-    # La primera regla que no es del motor en cada cadena: el ancla delante de la cual van
-    # las nuestras. Se toma de la lectura en el orden en que el equipo las evalúa.
-    anclas: dict[str, str] = {}
-    for regla in actuales:
-        cadena = regla.get("chain")
-        if cadena in CADENAS_DE_FILTRO and regla.get(".id") \
-                and not str(regla.get("comment", "")).startswith(PREFIX):
-            anclas.setdefault(cadena, regla[".id"])
-
     ops: list[dict] = []
     for cadena in CADENAS_DE_FILTRO:
         propias = [r for r in nuestras if r.get("chain") == cadena]
-        if [_firma_de_regla(r) for r in propias] == \
-                [_firma_de_regla(cuerpo) for cuerpo, _ in deseadas[cadena]]:
+        firmas = [_firma_de_regla(cuerpo) for cuerpo, _ in deseadas[cadena]]
+        en_cadena = [r for r in actuales if r.get("chain") == cadena]
+        # Una cadena se omite sólo si lo declarado ocupa sus PRIMERAS posiciones, en su
+        # orden, y no queda ninguna regla propia fuera del tramo. Comparar sólo las
+        # propias dejaba pasar una regla ajena delante —o intercalada— que puede saltarse
+        # el `drop` declarado aunque el contenido de las nuestras coincida.
+        if len(propias) == len(firmas) \
+                and all(_es_regla_propia(r) for r in en_cadena[:len(firmas)]) \
+                and [_firma_de_regla(r) for r in en_cadena[:len(firmas)]] == firmas:
             continue
-        for regla in propias:
-            ops.append({"method": "DELETE",
-                        "path": f"/rest/ip/firewall/filter/{regla['.id']}",
-                        "effect": f"se retira una regla propia de {cadena} para rehacer el filtro"})
+        # Delante de la primera regla de la cadena, sea propia o ajena: las nuevas quedan
+        # por encima de la política anterior y de cualquier regla puesta a mano.
+        ancla = next((r[".id"] for r in en_cadena if r.get(".id")), None)
         for cuerpo, texto in deseadas[cadena]:
             cuerpo_a_escribir = dict(cuerpo)
-            if cadena in anclas:
-                cuerpo_a_escribir["place-before"] = anclas[cadena]
+            if ancla is not None:
+                cuerpo_a_escribir["place-before"] = ancla
             ops.append({"method": "PUT", "path": "/rest/ip/firewall/filter",
                         "body": cuerpo_a_escribir,
                         "effect": f"regla de {cadena}: {texto}"})
+        for regla in propias:
+            ops.append({"method": "DELETE",
+                        "path": f"/rest/ip/firewall/filter/{regla['.id']}",
+                        # La segunda oleada de `ros.yml`: si el alta de las nuevas no
+                        # terminó entera, la política anterior sigue puesta.
+                        "tras_restricciones": True,
+                        "effect": f"se retira una regla propia de {cadena} para rehacer el filtro"})
     return ops
 
 
