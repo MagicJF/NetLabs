@@ -397,6 +397,79 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         ]}
         self.assertEqual(converge.ros_ops(self.nodo(), actual, "clave"), [])
 
+    def las_declaradas(self):
+        """Las reglas del nodo tal y como las devolvería RouterOS tras el primer apply."""
+        return [
+            self.regla("input", "accept", "respuestas de lo que salió",
+                       **{"connection-state": "established,related"}),
+            self.regla("input", "accept", "diagnóstico", protocol="icmp"),
+            self.regla("input", "drop", "lo demás", log="true"),
+            self.regla("forward", "accept", "la web desde dentro", protocol="tcp",
+                       **{"in-interface": "ether1", "dst-port": "443"}),
+            self.regla("forward", "drop", "nada más atraviesa"),
+        ]
+
+    def ops_de_filtro(self, actual, nodo=None):
+        return [o for o in converge.ros_ops(nodo or self.nodo(), actual, "clave")
+                if o["path"].startswith("/rest/ip/firewall/filter")]
+
+    def test_una_regla_ajena_delante_obliga_a_rehacer_el_tramo(self):
+        """Una regla ajena por delante puede saltarse el `drop`: la cadena no se da por buena.
+
+        Demuestra que la comprobación no se queda en el contenido de las reglas propias:
+        si una regla de otro ocupa la primera posición de la cadena, el motor rehace su
+        tramo delante de ella aunque las firmas propias coincidan con lo declarado.
+        """
+        ajeno = {".id": "*1", "chain": "input", "action": "accept", "comment": "puesta a mano"}
+        actual = {"identity": {"name": "rte1"},
+                  "firewall_filter": [ajeno] + self.las_declaradas()}
+        ops = self.ops_de_filtro(actual)
+        self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
+                         ["PUT"] * 3)
+        self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
+                         ["DELETE"] * 3)
+        self.assertTrue(all(o["body"].get("place-before") == "*1"
+                            for o in ops if o["method"] == "PUT"))
+
+    def test_una_condicion_extra_en_una_regla_propia_la_rehace(self):
+        """Un `src-port` añadido a mano cambia lo que la regla hace y no puede ignorarse.
+
+        Demuestra que la firma compara también las condiciones que el motor no escribe:
+        sin ellas, la regla se daría por buena y dejaría de aceptar el tráfico declarado.
+        """
+        actual = {"identity": {"name": "rte1"}, "firewall_filter": self.las_declaradas()}
+        actual["firewall_filter"][1]["src-port"] = "22"
+        ops = self.ops_de_filtro(actual)
+        self.assertIn("PUT", [o["method"] for o in ops])
+        self.assertIn("DELETE", [o["method"] for o in ops])
+
+    def test_un_cambio_de_mayusculas_en_el_comentario_se_escribe(self):
+        """El comentario se compara tal cual: `Diagnóstico` no es `diagnóstico`.
+
+        Demuestra que cambiar sólo las mayúsculas de un comentario propio llega al equipo,
+        en vez de quedarse en la lectura como si ya estuviera puesto.
+        """
+        actual = {"identity": {"name": "rte1"}, "firewall_filter": self.las_declaradas()}
+        actual["firewall_filter"][1]["comment"] = "netlabs-Diagnóstico"
+        ops = self.ops_de_filtro(actual)
+        self.assertIn("PUT", [o["method"] for o in ops])
+        self.assertIn("DELETE", [o["method"] for o in ops])
+
+    def test_renombrar_una_boca_no_rehace_el_filtro(self):
+        """La lectura es anterior a la renombrada: el filtro se compara con el nombre nuevo.
+
+        Demuestra que el plan no borra y recrea un tramo que RouterOS ya habrá dejado
+        correcto cuando la misma pasada devuelva la boca a su nombre.
+        """
+        nodo = self.nodo()
+        nodo["interfaces"][0]["name"] = "lan-uno"
+        nodo["interfaces"][0]["default_name"] = "ether1"
+        actual = {"identity": {"name": "rte1"},
+                  "interfaces": [{"default-name": "ether1", "name": "ether1", ".id": "*1"},
+                                 {"default-name": "ether3", "name": "ether3", ".id": "*3"}],
+                  "firewall_filter": self.las_declaradas()}
+        self.assertEqual(self.ops_de_filtro(actual, nodo), [])
+
     def test_una_regla_de_otro_no_se_toca_y_las_nuestras_van_delante(self):
         ajeno = {".id": "*1", "chain": "input", "action": "accept", "comment": "puesta a mano"}
         ops = converge.ros_ops(self.nodo(), {"identity": {"name": "rte1"},
@@ -417,9 +490,13 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
             self.regla("input", "accept", "respuestas de lo que salió",
                        **{"connection-state": "established,related", "disabled": "true"}),
         ]}
-        ops = converge.ros_ops(self.nodo(), actual, "clave")
-        self.assertEqual([o["method"] for o in ops if o["path"].startswith("/rest/ip/firewall/filter")],
-                         ["DELETE"] + ["PUT"] * 5)
+        ops = self.ops_de_filtro(actual)
+        # Las nuevas entran primero; la vieja se retira en la segunda oleada, para que un
+        # fallo al rehacer no deje la cadena sin política.
+        self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
+                         ["PUT"] * 5)
+        self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
+                         ["DELETE"])
 
     def test_filtrar_por_una_red_que_no_es_suya_se_dice(self):
         nodo = self.nodo()
@@ -434,12 +511,17 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
             self.regla("input", "accept", "respuestas de lo que salió",
                        **{"connection-state": "established,related"}),
         ]}
-        ops = [o for o in converge.ros_ops(self.nodo(), actual, "clave")
-               if o["path"].startswith("/rest/ip/firewall/filter")]
+        ops = self.ops_de_filtro(actual)
         self.assertEqual(sum(1 for o in ops if o["method"] == "DELETE"), 3)
         self.assertEqual([o["body"]["comment"] for o in ops if o["method"] == "PUT"][:3],
                          ["netlabs-respuestas de lo que salió", "netlabs-diagnóstico",
                           "netlabs-lo demás"])
+        # Primero se escriben las nuevas y sólo después se retiran las viejas: el tramo
+        # nunca se queda sin política entre las dos versiones.
+        self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
+                         ["PUT"] * 5)
+        self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
+                         ["DELETE"] * 3)
 
 
 class LasReservasDeLosNodosFinales(unittest.TestCase):
@@ -1403,6 +1485,22 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         actual = self.lectura(nat=[{".id": "*n", "comment": "netlabs-salida",
                                     "chain": "srcnat", "action": "masquerade",
                                     "out-interface": "ether1"}])
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual([o["path"] for o in ops if "/firewall" in o["path"]], [])
+
+    def test_renombrar_una_boca_no_duplica_la_publicacion_que_ya_lleva(self):
+        """La publicación que ya entra por `ether1` no se da de alta otra vez en `sfp1`.
+
+        Demuestra el hallazgo de la revisión: la lectura tras la renombrada sólo
+        actualizaba `out-interface`, así que una publicación que entraba por la boca
+        renombrada se veía distinta y el plan borraba y creaba una regla sana.
+        """
+        nodo = self.nodo({"nat": [{"in": "lan1", "protocol": "tcp", "dst_port": 443,
+                                   "to": "10.44.1.10"}]})
+        actual = self.lectura(nat=[{
+            ".id": "*n", "comment": "netlabs-publica tcp/443", "chain": "dstnat",
+            "action": "dst-nat", "in-interface": "ether1", "protocol": "tcp",
+            "dst-port": "443", "to-addresses": "10.44.1.10"}])
         ops = converge.ros_ops(nodo, actual, "clave")
         self.assertEqual([o["path"] for o in ops if "/firewall" in o["path"]], [])
 
@@ -3339,6 +3437,34 @@ class LaTraduccionDeLaSalida(unittest.TestCase):
         actual = [{"chain": "srcnat", "action": "masquerade", "out-interface": "ether2",
                    "src-address": "192.0.2.0/24", "comment": "netlabs-salida", ".id": "*1"}]
         ops = converge._nat_ops(self.nodo(), [{"out": "salida"}], actual)
+        self.assertEqual([o["method"] for o in ops], ["PUT", "DELETE"])
+        self.assertEqual(ops[1]["path"], "/rest/ip/firewall/nat/*1")
+
+    def test_una_publicacion_bien_escrita_no_se_vuelve_a_escribir(self):
+        """La publicación que ya hace lo declarado no se toca: es la idempotencia del `apply`."""
+        actual = [{"chain": "dstnat", "action": "dst-nat", "in-interface": "ether1",
+                   "protocol": "tcp", "dst-port": "443", "to-addresses": "10.20.66.10",
+                   "comment": "netlabs-publica tcp/443", ".id": "*1"}]
+        self.assertEqual(
+            converge._nat_ops(self.nodo(),
+                              [{"in": "lan", "protocol": "tcp", "dst_port": 443,
+                                "to": "10.20.66.10"}], actual),
+            [])
+
+    def test_una_publicacion_con_una_condicion_de_mas_se_reemplaza(self):
+        """Una condición que la declaración no pide limita el acceso y se retira.
+
+        Demuestra el hallazgo de la revisión: una regla propia con un `src-address`
+        coincidía en pata, protocolo y puerto y se daba por buena, así que el servicio
+        quedaba accesible sólo desde ese origen y el `apply` terminaba sin repararlo.
+        """
+        actual = [{"chain": "dstnat", "action": "dst-nat", "in-interface": "ether1",
+                   "protocol": "tcp", "dst-port": "443", "to-addresses": "10.20.66.10",
+                   "src-address": "192.0.2.0/24", "comment": "netlabs-publica tcp/443",
+                   ".id": "*1"}]
+        ops = converge._nat_ops(self.nodo(),
+                                [{"in": "lan", "protocol": "tcp", "dst_port": 443,
+                                  "to": "10.20.66.10"}], actual)
         self.assertEqual([o["method"] for o in ops], ["PUT", "DELETE"])
         self.assertEqual(ops[1]["path"], "/rest/ip/firewall/nat/*1")
 

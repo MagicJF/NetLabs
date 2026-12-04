@@ -1767,29 +1767,52 @@ def _validate_publicacion(role: str, item: dict, networks: dict, nodo_nets) -> N
         raise LabError(
             f"la publicación de {role!r} lleva {', '.join(sorted(sobran))}, que no se "
             "admite. Se admite: in, protocol, dst_port, to, to_port")
-    if item["in"] not in networks:
+    # El contrato pide texto en la pata de entrada y en el destino: `in: [wan]` no es un
+    # nombre de red —el `in` de un `dict` con una lista no revienta hasta la consulta— y
+    # un `to: 1234` lo aceptaría `ipaddress` como la IPv4 0.0.4.210, que no es lo escrito.
+    entrada = item.get("in")
+    if not isinstance(entrada, str):
         raise LabError(
-            f"la publicación de {role!r} entra por la red {item['in']!r}, que no existe")
-    if nodo_nets is not None and item["in"] not in nodo_nets:
+            f"la publicación de {role!r} tiene que decir por qué red entra, como texto: "
+            f"`in: <red>`, y lleva {entrada!r}")
+    if entrada not in networks:
         raise LabError(
-            f"la publicación de {role!r} entra por {item['in']!r}, que es una red del "
+            f"la publicación de {role!r} entra por la red {entrada!r}, que no existe")
+    if nodo_nets is not None and entrada not in nodo_nets:
+        raise LabError(
+            f"la publicación de {role!r} entra por {entrada!r}, que es una red del "
             "laboratorio pero no una pata de este nodo")
     if item.get("protocol") not in ("tcp", "udp"):
         raise LabError(
             f"la publicación de {role!r} tiene que decir `protocol: tcp` o `udp`")
+    # Sin `dst_port` no hay nada que publicar: el `apply` lo pediría en `_nat_ops` con un
+    # `KeyError` después de haber creado los invitados. `to_port` sí es opcional —se
+    # publica el mismo número que entra—, pero el de entrada no lo es.
+    if "dst_port" not in item:
+        raise LabError(
+            f"la publicación de {role!r} no dice por qué puerto entra: falta `dst_port`, "
+            "y sin él el router no sabe qué tráfico entregar")
     for clave in ("dst_port", "to_port"):
         if clave not in item:
             continue
         puerto = item[clave]
-        if not isinstance(puerto, int) or not 1 <= puerto <= 65535:
+        # `isinstance(True, int)` es cierto en Python: sin este rechazo explícito un
+        # `dst_port: true` pasaría y RouterOS recibiría el puerto "True".
+        if isinstance(puerto, bool) or not isinstance(puerto, int) \
+                or not 1 <= puerto <= 65535:
             raise LabError(
                 f"la publicación de {role!r} lleva {clave}: {puerto!r}, y un puerto es "
                 "un entero entre 1 y 65535")
-    try:
-        destino = ipaddress.ip_address(item.get("to"))
-    except (TypeError, ValueError) as exc:
+    destino_texto = item.get("to")
+    if not isinstance(destino_texto, str):
         raise LabError(
-            f"la publicación de {role!r} entrega a {item.get('to')!r}, que no es una "
+            f"la publicación de {role!r} tiene que entregar a una dirección IPv4 escrita "
+            f"como texto, y lleva `to: {destino_texto!r}`")
+    try:
+        destino = ipaddress.ip_address(destino_texto)
+    except ValueError as exc:
+        raise LabError(
+            f"la publicación de {role!r} entrega a {destino_texto!r}, que no es una "
             "dirección IPv4") from exc
     if not isinstance(destino, ipaddress.IPv4Address):
         raise LabError(
@@ -1906,25 +1929,54 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                             "un puerto sin protocolo no es un puerto")
                     puertos = (regla["dst_port"] if isinstance(regla["dst_port"], list)
                                else [regla["dst_port"]])
+                    # Una lista vacía no restringe nada: se escribiría `dst-port=""` y la
+                    # regla aceptaría todos los puertos del protocolo. Un `bool` también
+                    # es `int` en Python, y `true` no es un puerto.
+                    if not puertos:
+                        raise LabError(
+                            f"{donde} lleva `dst_port` vacío: una regla que filtra por "
+                            "puerto tiene que decir al menos uno")
                     for puerto in puertos:
-                        if not isinstance(puerto, int) or not 1 <= puerto <= 65535:
+                        if isinstance(puerto, bool) or not isinstance(puerto, int) \
+                                or not 1 <= puerto <= 65535:
                             raise LabError(
                                 f"{donde} lleva el puerto {puerto!r}, y un puerto es un "
                                 "entero entre 1 y 65535")
                 for campo in ("src_address", "dst_address"):
                     if campo not in regla:
                         continue
-                    direcciones = (regla[campo] if isinstance(regla[campo], list)
-                                   else [regla[campo]])
-                    for direccion in direcciones:
-                        try:
-                            ipaddress.ip_network(direccion, strict=False)
-                        except ValueError as exc:
-                            raise LabError(f"{donde} cita {direccion!r}: {exc}") from exc
+                    direccion = regla[campo]
+                    # `/rest/ip/firewall/filter` es la tabla IPv4, y su `src-address` /
+                    # `dst-address` es UNA dirección: una lista de redes se declara en
+                    # una address-list, que este motor no escribe. Se rechaza al
+                    # planificar, antes de retirar el tramo anterior, en vez de dejar el
+                    # cuerpo a medio escribir a mitad del `apply`.
+                    if not isinstance(direccion, str):
+                        raise LabError(
+                            f"{donde} lleva {campo} como una lista: el filtro escribe "
+                            "una sola red IPv4 por regla; varias serían una "
+                            "address-list, que este motor no escribe")
+                    try:
+                        red = ipaddress.ip_network(direccion, strict=False)
+                    except ValueError as exc:
+                        raise LabError(f"{donde} cita {direccion!r}: {exc}") from exc
+                    if not isinstance(red, ipaddress.IPv4Network):
+                        raise LabError(
+                            f"{donde} cita {direccion!r} en {campo}, que no es IPv4: el "
+                            "área 'firewall' escribe en `/rest/ip/firewall/filter`, la "
+                            "tabla IPv4; la IPv6 iría en `/ipv6/firewall/filter`, que "
+                            "este motor no escribe")
                 for campo in ("in_interface", "out_interface"):
                     if campo not in regla:
                         continue
                     red = regla[campo]
+                    # Antes de preguntar por la red, el valor tiene que ser su nombre:
+                    # una lista no es una clave y `red not in networks` reventaría con un
+                    # `TypeError` que no dice qué regla ni qué campo está mal.
+                    if not isinstance(red, str):
+                        raise LabError(
+                            f"{donde} cita {red!r} en {campo}: tiene que ser el nombre "
+                            "de una red del laboratorio, no una lista")
                     if red not in networks:
                         raise LabError(
                             f"{donde} cita la red {red!r} en {campo}, y esa red no existe")
