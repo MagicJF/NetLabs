@@ -97,6 +97,15 @@
   ansible.builtin.set_fact:
     netxms_biblioteca: "{{ interior.stdout | default('[]', true) | from_json }}"
 
+- name: netxms · la biblioteca de la vista no puede venir vacía
+  ansible.builtin.fail:
+    msg: >-
+      La vista no devolvió ninguna imagen de su biblioteca ({{ netxms_api }}
+      /image-library). Sin ella no se sabe con qué dibujo va cada equipo, y suponerlo
+      sería dibujar mal en silencio: ni el cortafuegos tendría el suyo ni se sabría si
+      falta. Revisa que el API del servicio de gestión conteste a esa lectura.
+  when: netxms_biblioteca | length == 0
+
 - name: netxms · lo que falta en la biblioteca de imágenes
   ansible.builtin.set_fact:
     netxms_biblioteca_plan: "{{ netxms_biblioteca | netlabs_netxms_biblioteca_ops }}"
