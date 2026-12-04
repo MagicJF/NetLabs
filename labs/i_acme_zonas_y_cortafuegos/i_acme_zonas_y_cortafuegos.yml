@@ -63,7 +63,7 @@ networks:
   # La nube no es de ACME y por eso se dibuja fuera: es el segmento donde vive el
   # mundo —y el portátil de quien se conecte en movilidad—. `shape: cloud` no cambia
   # nada del despliegue; cambia cómo se dibuja.
-  - {name: wan, address: 198.18.0.0/24, title: Internet, shape: cloud}
+  - {name: internet_ficticia, address: 198.18.0.0/24, title: Internet, shape: cloud}
   # La salida real del sitio: `exit: true` la saca del plan de direcciones del
   # laboratorio y su puente lo pone el entorno, con la primera dirección del tramo
   # (172.30.40.1) como puerta del hipervisor. Es de ACME y es la única que traduce.
@@ -107,7 +107,7 @@ nodes:
   # --- el armario del mundo: el sitio del que cuelga lo que no es de ACME ---------
   - role: swc2
     stage: 1
-    networks: {ether1: wan, ether2: wan}
+    networks: {ether1: internet_ficticia, ether2: internet_ficticia}
 
   # --- la puerta del proveedor: la pata pública y la salida -----------------------
   # Es de quien da la conexión, no de ACME, y por eso vive en la nube. Traduce la
@@ -115,11 +115,11 @@ nodes:
   # nada más. Así el borde de ACME no tiene que asomarse al mundo para publicar.
   - role: rtp1
     stage: 1
-    networks: {ether1: wan, ether2: salida_wan}
+    networks: {ether1: internet_ficticia, ether2: salida_wan}
     address: 198.18.0.1/24
     configure:
       addresses:
-        - {network: wan, address: 198.18.0.1/24}
+        - {network: internet_ficticia, address: 198.18.0.1/24}
         - {network: salida_wan, address: 172.30.40.2/24}
       routes:
         - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
@@ -131,8 +131,8 @@ nodes:
         input:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
-          - {action: accept, in_interface: wan, comment: el lado de ACME administra su puerta}
-          - {action: drop, in_interface: salida_wan, log: true, comment: el mundo no habla con la puerta}
+          - {action: accept, in_interface: internet_ficticia, comment: el lado de ACME administra su puerta}
+          - {action: drop, in_interface: internet_ficticia, log: true, comment: el mundo no habla con la puerta}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
@@ -142,11 +142,11 @@ nodes:
   # protege: lo que llega a él desde fuera y no es una respuesta ni un ping, se tira.
   - role: rte1
     stage: 2
-    networks: {ether1: wan, ether2: transito}
+    networks: {ether1: internet_ficticia, ether2: transito}
     address: 198.18.0.2/24
     configure:
       addresses:
-        - {network: wan, address: 198.18.0.2/24}
+        - {network: internet_ficticia, address: 198.18.0.2/24}
         - {network: transito, address: 10.89.0.1/30}
       routes:
         - {destination: 0.0.0.0/0, gateway: 198.18.0.1}
@@ -158,7 +158,7 @@ nodes:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
           - {action: accept, in_interface: transito, comment: la sede y su perímetro}
-          - {action: drop, in_interface: wan, log: true, comment: el mundo no habla con el borde}
+          - {action: drop, in_interface: internet_ficticia, log: true, comment: el mundo no habla con el borde}
       dns: {enabled: true}
       # Lo que no se usa, apagado. El API REST por el que entra el motor se queda: es
       # la puerta del plano de gestión, no un servicio de más.

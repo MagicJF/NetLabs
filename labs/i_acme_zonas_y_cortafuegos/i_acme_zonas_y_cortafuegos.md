@@ -83,7 +83,7 @@ Address spaces: `198.18.0.0/24`, `10.89.0.0/30`, `10.82.0.0/16`
 
 | network | address |
 | --- | --- |
-| `wan` | `198.18.0.0/24` |
+| `internet_ficticia` | `198.18.0.0/24` |
 | `salida_wan` | `172.30.40.0/24` |
 | `nucleo` | `10.82.0.0/16` |
 | `dmz` | `10.82.128.0/24` |
@@ -95,10 +95,10 @@ Address spaces: `198.18.0.0/24`, `10.89.0.0/30`, `10.82.0.0/16`
 
 | role | type | stage | interfaces | address | resources |
 | --- | --- | --- | --- | --- | --- |
-| `rtp1` | router · RB5009UG+S+IN | 1 | `ether1`→`wan`, `ether2`→`salida_wan` | management (derived) | — |
-| `swc2` | switch · CRS310-8G+2S+IN | 1 | `ether1`→`wan`, `ether2`→`wan` | management (derived) | — |
+| `rtp1` | router · RB5009UG+S+IN | 1 | `ether1`→`internet_ficticia`, `ether2`→`salida_wan` | management (derived) | — |
+| `swc2` | switch · CRS310-8G+2S+IN | 1 | `ether1`→`internet_ficticia`, `ether2`→`internet_ficticia` | management (derived) | — |
 | `fwi1` | firewall · RB5009UG+S+IN | 2 | `ether1`→`transito`, `ether2`→`nucleo` | management (derived) | — |
-| `rte1` | router · RB5009UG+S+IN | 2 | `ether1`→`wan`, `ether2`→`transito` | management (derived) | — |
+| `rte1` | router · RB5009UG+S+IN | 2 | `ether1`→`internet_ficticia`, `ether2`→`transito` | management (derived) | — |
 | `swc1` | switch · CRS310-8G+2S+IN | 2 | `ether1`→`nucleo`, `ether2`→`nucleo`, `ether3`→`nucleo`, `ether4`→`nucleo` | management (derived) | — |
 | `fwi2` | firewall · RB5009UG+S+IN | 3 | `ether1`→`nucleo`, `ether2`→`dmz` | management (derived) | — |
 | `rta1` | router · RB5009UG+S+IN | 3 | `ether1`→`nucleo`, `ether2`→`ventas` | management (derived) | — |
