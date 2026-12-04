@@ -299,6 +299,10 @@ nodes:
     configure:
       packages:
         - nginx
+        # El certificado que la configuración cita lo pone este paquete: nginx solo no
+        # lo arrastra en una Debian mínima, y sin él el servicio no arranca aunque el
+        # fichero esté escrito. Se declara el paquete, no se confía en el arrastre.
+        - ssl-cert
       files:
         - path: /var/www/netlabs/index.html
           content: |
