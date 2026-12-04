@@ -1,6 +1,7 @@
 # PROPÓSITO:   una tanda del barrido: las direcciones candidatas viajan por la entrada
 #              estándar y se sondean en paralelo acotado dentro del invitado de gestión.
-#              Sólo contesta lo que responde; lo demás no se imprime ni se guarda.
+#              Cada dirección visitada deja una línea (contestó o no); sólo las respuestas
+#              se guardan como tales, y lo visitado sirve para no juzgar lo que no se miró.
 # INVARIANTES: se entra por la única puerta a un interior (interior_ssh.yml), sin salto:
 #              el túnel aterriza en el propio invitado de gestión.
 #              El tope de la tanda es de tiempo, no un `sleep`: si se agota, la tanda se
@@ -13,20 +14,31 @@
 #              deployment_engine/tools/barrido.py
 
 # El tope de esta tanda sale de su tamaño, no de una cifra fija: `n / paralelo` segundos
-# en el peor caso (cada ping agota su -W1) más un margen para arrancar el `xargs`. Así una
-# tanda pequeña no espera lo de una grande, y el tope global se puede repartir.
+# en el peor caso (cada ping agota su -W1) más un margen para arrancar el `xargs`. Pero el
+# tope global manda: si al empezar la tanda queda menos tiempo, la tanda no puede vivir
+# más que ese resto. Así una tanda pequeña no espera lo de una grande, y la última no se
+# pasa del reloj que quien llama fijó.
 - name: barrido · el tope y el sondeo de esta tanda
   ansible.builtin.set_fact:
-    barrido_cap: "{{ ((item | length / (barrido_paralelo | int)) | round(0, 'ceil') | int) + 15 }}"
+    barrido_restante: >-
+      {{ (barrido_tope | int)
+         - ((lookup('pipe', 'date +%s') | int) - (barrido_inicio | int)) }}
+    barrido_cap: >-
+      {{ item | netlabs_barrido_tope(barrido_paralelo | int,
+                                     barrido_restante | int) }}
     # `command -v ping` y el ping a la propia loopback no son adorno: un invitado sin
     # `iputils-ping`, o sin permiso para abrir el socket ICMP (un LXC sin CAP_NET_RAW),
     # devolvería silencio para todas las direcciones y el barrido se leería como «aquí no
     # hay nada». Se para con un código propio (3) y quien llama lo convierte en un mensaje
     # que dice qué corregir.
+    #
+    # Cada dirección visitada deja una línea —`R:` si contestó, `N:` si calló—: cuando el
+    # tope corta la tanda, las líneas que ya salieron son lo único que permite distinguir
+    # lo mirado de lo que ni siquiera se llegó a mirar.
     barrido_script: >-
       command -v ping >/dev/null 2>&1 && ping -c1 -W1 127.0.0.1 >/dev/null 2>&1
       || { echo SIN_PING >&2; exit 3; };
-      xargs -P {{ barrido_paralelo | int }} -n 1 sh -c 'ping -c1 -W1 "$1" >/dev/null 2>&1 && echo "$1"' _
+      xargs -P {{ barrido_paralelo | int }} -n 1 sh -c 'ping -c1 -W1 "$1" >/dev/null 2>&1 && echo "R:$1" || echo "N:$1"' _
 
 - name: barrido · sondear {{ item | length }} dirección(es)
   include_tasks: interior_ssh.yml
@@ -64,10 +76,27 @@
     barrido_cortado: true
   when: interior.rc | default(0) | int == 124
 
-- name: barrido · reunir lo que contestó
+# Se recoge SIEMPRE, también cuando el tope cortó la tanda: las respuestas que ya llegaron
+# son verdaderas, y las direcciones que dejaron su línea `R:`/`N:` se registran como
+# sondeadas. Tirarlas convertía un corte a medias en una tanda entera sin sondear y, peor,
+# hacía pasar por «no responde» lo que sí se había mirado.
+- name: barrido · reunir lo que se sondeó, aunque el tope cortara la tanda
   ansible.builtin.set_fact:
-    barrido_respuestas: >-
-      {{ barrido_respuestas
-         + (interior.stdout_lines | default([]) | map('trim') | select('match', '^[0-9.]+$') | list) }}
-    barrido_sondeadas: "{{ (barrido_sondeadas | int) + (item | length) }}"
-  when: interior.rc | default(0) | int != 124
+    barrido_respuestas: "{{ barrido_respuestas + sondeos.responden }}"
+    barrido_sondeadas_lista: "{{ barrido_sondeadas_lista + sondeos.sondeadas }}"
+  vars:
+    sondeos: "{{ interior.stdout_lines | default([]) | netlabs_barrido_sondeos }}"
+  when: interior.rc | default(0) | int in [0, 1, 123, 124]
+
+# Y al cerrar se mira el reloj: si el tope global se agotó mientras corría la tanda y aún
+# quedan candidatas sin mirar, el barrido quedó a medias aunque el `timeout` no llegara a
+# dispararse. Sin esta comprobación, la tanda siguiente se saltaba por el `when` de quien
+# llama y el informe podía cerrar sin decir que faltaba plano por mirar.
+- name: barrido · el tope global, al cerrar la tanda
+  ansible.builtin.set_fact:
+    barrido_cortado: >-
+      {{ (barrido_cortado | bool)
+         or (((lookup('pipe', 'date +%s') | int) - (barrido_inicio | int)
+              >= (barrido_tope | int))
+             and ((barrido_candidatos | length)
+                  > (barrido_sondeadas_lista | unique | length))) }}

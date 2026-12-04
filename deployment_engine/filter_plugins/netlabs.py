@@ -290,6 +290,11 @@ class FilterModule:
             "netlabs_barrido_ids": lambda censo: barrido.ids_de(censo),
             "netlabs_barrido_vista": lambda fichas, espacio: barrido.vista_de(fichas, espacio),
             "netlabs_barrido_declarados": lambda plan, env: barrido.declarados_de(plan, env),
+            # El tope de una tanda se acota con el reloj global que queda, y el sondeo
+            # devuelve una línea por dirección visitada: lo que se miró, no lo que se quiso.
+            "netlabs_barrido_tope": lambda direcciones, paralelo=barrido.PARALELO, restante=None:
+                barrido.tope_de_tanda(len(direcciones or []), paralelo, restante),
+            "netlabs_barrido_sondeos": lambda lineas: barrido.sondeos_de(lineas),
             # El agente de los nodos finales: el motor lo instala y espera con tope a que
             # la vista lo vea (ADR 0019, P2). El tope sale del intervalo de sondeo **leído
             # de la vista**, no de una cifra supuesta.

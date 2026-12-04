@@ -14,14 +14,26 @@ El contraste tiene **cuatro cuentas separadas**, no un número mezclado:
 - **(b) contesta con un nombre repetido** — dos direcciones responden con el mismo nombre. La
   vista los confunde entre sí y una terminal abierta desde la consola puede ir al equivocado.
 - **(c) existe sin la marca del motor** — el objeto no lleva `netlabs lab=…` en su comentario.
-  Lo declarado por el sitio —el invitado de gestión— se excluye: nunca llevó marca y no es un
-  hallazgo (ADR 0020 ya midió que los dos objetos sin marca del sitio son suyos).
-- **(d) declarado que no responde** — la ficha lo pide y el sondeo no lo oyó. Es un invitado
-  apagado o roto, no un equipo de más.
+  Lo que es del sitio —el invitado de gestión— se excluye siempre, no sólo cuando se barre el
+  laboratorio de control: su plan no lo declara en un laboratorio normal, y sin excluirlo por el
+  nombre que el sitio le da (`netlabs.yml` → `management.guest`) el propio servidor de la vista
+  saldría a la vez en (a) y en (c). Nunca llevó marca y no es un hallazgo (ADR 0020 ya midió que
+  los dos objetos sin marca del sitio son suyos).
+- **(d) declarado que no responde** — la ficha lo pide, se sondeó y el sondeo no lo oyó. Es un
+  invitado apagado o roto, no un equipo de más.
 
 Las cuentas se solapan a propósito. Un equipo que contesta y no está declarado puede estar además
 sin marca, y las dos cosas se dicen: separarlas es lo que permite saber **qué** falta —la ficha o
 la procedencia— en vez de sólo que algo falta.
+
+Fuera de las cuatro cuentas hay dos cosas que **no se juzgan** y se dicen aparte, porque contarlas
+como hallazgo o como «no responde» sería mentir sobre lo que no se miró:
+
+- **fuera del rango de vmids** — el plan conserva un invitado que ya existía aunque
+  `vmids.min..vmids.max` se haya reducido o movido; `candidatos` ya no recorre su dirección. No es
+  «no responde»: no se sondeó porque el acotamiento la dejó fuera.
+- **sin sondear** — el tope cortó la tanda antes de llegar a esa dirección. Tampoco es «no
+  responde»: no haber mirado no es haber oído silencio.
 
 ## El rango que recorre, y por qué no el /16 entero
 
@@ -48,9 +60,14 @@ bordes y con el tope del plano; si alguien lo abre al /16, esa prueba se rompe.
   sexta vía.
 - **32 pings en paralelo** (`xargs -P 32`) dentro de cada tanda. Una tanda de 1 000 tarda, en el
   peor caso, unos 32 segundos.
-- **Tope global de 600 segundos**, y un tope por tanda derivado de su tamaño (`n / 32 + 15`). El
-  tope global manda: antes de cada tanda se mira el reloj y, si se agotó, no se lanza. **No hay
-  `sleep` a ciegas** en ninguna parte.
+- **Tope global de 600 segundos**, y un tope por tanda derivado de su tamaño (`n / 32 + 15`), pero
+  **acotado por el tiempo que queda**: una tanda lanzada al final no puede vivir más que el reloj
+  global. Al cerrar cada tanda se vuelve a mirar el reloj. El tope global manda: antes de cada
+  tanda se mira y, si se agotó, no se lanza. **No hay `sleep` a ciegas** en ninguna parte.
+- Cada dirección visitada deja una línea —`R:` si contestó, `N:` si calló—, no sólo las que
+  contestan. Así, cuando el tope corta una tanda, las respuestas que ya llegaron se conservan y se
+  sabe **qué direcciones llegaron a sondearse**; las que no, quedan sin juzgar en vez de contarse
+  como «no responde».
 - Si el tope se agota, el informe dice **cuántas direcciones se sondearon y cuántas quedaron sin
   sondear**, y el verbo sale con código 1. Un barrido a medias que no lo dijera se leería como un
   barrido limpio.

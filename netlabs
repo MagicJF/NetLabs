@@ -440,9 +440,13 @@ def verbo_barrido(lab: str) -> int:
         shutil.rmtree(carpeta, ignore_errors=True)
 
     declarados = datos.get("declarados") or []
+    vista = datos.get("vista") or []
+    servicio = barrido.servicio_del_sitio(env, vista)
     encontrados = barrido.encontrados_de(datos.get("respuestas") or [],
-                                         datos.get("vista") or [], declarados)
-    informe = barrido.contrasta(declarados, encontrados)
+                                         vista, declarados, servicio=servicio)
+    informe = barrido.contrasta(declarados, encontrados,
+                                sondeadas=datos.get("sondeadas_direcciones") or [],
+                                candidatas=candidatas)
     texto = barrido.formatea(
         informe,
         espacio=env["management"]["address_space"],

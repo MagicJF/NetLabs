@@ -1,5 +1,6 @@
-# PROPÓSITO:   las pruebas del barrido acotado: el rango que recorre, el contraste con
-#              sus cuatro cuentas y lo que no se inventa cuando una dirección no consta.
+# PROPÓSITO:   las pruebas del barrido acotado: el rango que recorre, el tope de cada
+#              tanda, el contraste con sus cuatro cuentas, lo que queda fuera de alcance
+#              o sin sondear, y lo que no se inventa cuando una dirección no consta.
 #              Sin red y sin hipervisor: todo se inventa, como la identidad.
 # INVARIANTES: cada prueba dice por qué el caso importa, no sólo que pasa. Los bordes del
 #              rango y el «no sale del plano» se prueban con casos que fallarían si el
@@ -50,6 +51,119 @@ class Candidatos(unittest.TestCase):
         tope = identity.VMID_MAXIMO_MANAGEMENT
         direcciones = barrido.candidatos(entorno(tope, tope + 2))
         self.assertEqual(direcciones, [str(identity.derive_management(tope, "10.30.0.0/16"))])
+
+
+class Tope(unittest.TestCase):
+    """Una tanda al final del barrido no puede vivir más que el tiempo global que queda."""
+
+    def test_el_tope_sale_del_tamano(self):
+        # 1 000 direcciones a 32 en paralelo: 32 s de peor caso más 15 de arranque.
+        self.assertEqual(barrido.tope_de_tanda(1000, 32), 47)
+
+    def test_el_resto_del_reloj_manda(self):
+        # Es el hallazgo: con 20 s de tope global por delante, la tanda no puede
+        # llevarse 47 aunque su tamaño pida eso.
+        self.assertEqual(barrido.tope_de_tanda(1000, 32, restante=20), 20)
+
+    def test_nunca_baja_a_cero(self):
+        # `timeout 0` desactiva el tope en vez de agotarlo: el suelo es 1 s; con el reloj
+        # agotado, quien llama ni siquiera lanza la tanda.
+        self.assertEqual(barrido.tope_de_tanda(1000, 32, restante=0), 1)
+        self.assertEqual(barrido.tope_de_tanda(10, 32, restante=600), 16)
+
+
+class Sondeos(unittest.TestCase):
+    """Lo que se miró se distingue de lo que contestó, también si el tope cortó."""
+
+    def test_separa_respuestas_de_direcciones_visitadas(self):
+        lineas = ["R:10.30.0.7", "N:10.30.0.8", "R:10.30.0.7"]
+        self.assertEqual(barrido.sondeos_de(lineas),
+                         {"responden": ["10.30.0.7"],
+                          "sondeadas": ["10.30.0.7", "10.30.0.8"]})
+
+    def test_una_linea_partida_no_inventa_direccion(self):
+        # El corte puede dejar a medias la última línea del tubo; un fragmento no es una
+        # dirección sondeada ni una respuesta.
+        lineas = ["R:10.30.0.7", "R:10.30.0.", "basura", ""]
+        self.assertEqual(barrido.sondeos_de(lineas),
+                         {"responden": ["10.30.0.7"], "sondeadas": ["10.30.0.7"]})
+
+
+class Servicio(unittest.TestCase):
+    """El invitado de gestión es del sitio: no es hallazgo en ningún laboratorio."""
+
+    def env(self):
+        entorno_ = entorno()
+        entorno_["management"]["guest"] = "netxms"
+        return entorno_
+
+    def vista(self):
+        return [
+            {"address": "10.30.0.9", "name": "netxms", "marked": False, "lab": None},
+            {"address": "10.30.0.7", "name": "rtr1", "marked": True, "lab": "x_uno"},
+        ]
+
+    def test_lo_identifica_por_el_nombre_que_le_da_el_sitio(self):
+        self.assertEqual(barrido.servicio_del_sitio(self.env(), self.vista()),
+                         {"10.30.0.9"})
+
+    def test_un_equipo_marcado_no_es_el_servicio(self):
+        # Si un laboratorio bautizara un equipo con el mismo nombre, su marca dice que es
+        # suyo y no se excluye: la marca pesa más que el nombre.
+        vista = [{"address": "10.30.0.9", "name": "netxms", "marked": True, "lab": "x_uno"}]
+        self.assertEqual(barrido.servicio_del_sitio(self.env(), vista), set())
+
+    def test_en_un_laboratorio_normal_no_entra_ni_en_a_ni_en_c(self):
+        # El plan de un laboratorio normal no declara el invitado de gestión; sin
+        # excluirlo, el propio servidor de la vista saldría como «contesta y no está
+        # declarado» y como «existe sin la marca», y forzaría salida 1 en un barrido sano.
+        declarados = [{"role": "rtr1", "name": "rtr1", "address": "10.30.0.7"}]
+        servicio = barrido.servicio_del_sitio(self.env(), self.vista())
+        encontrados = barrido.encontrados_de(
+            ["10.30.0.7", "10.30.0.9"], self.vista(), declarados, servicio=servicio)
+        informe = barrido.contrasta(declarados, encontrados)
+        self.assertEqual(informe["sin_declarar"], [])
+        self.assertEqual(informe["sin_marca"], [])
+        self.assertEqual(informe["hallazgos"], 0)
+
+
+class FueraDeAlcance(unittest.TestCase):
+    """Lo que el acotamiento dejó fuera no se juzga como si se hubiera mirado."""
+
+    def test_una_direccion_fuera_del_rango_no_es_no_responde(self):
+        # El plan conserva al invitado que ya existía aunque el rango de vmids se haya
+        # reducido o movido; `candidatos` ya no lo recorre. Decir que «no responde» sería
+        # contar como fallo algo que nadie sondeó.
+        dentro = str(identity.derive_management(100, "10.30.0.0/16"))
+        fuera = str(identity.derive_management(500, "10.30.0.0/16"))
+        declarados = [{"role": "rtr1", "name": "rtr1", "address": dentro},
+                      {"role": "viejo", "name": "viejo", "address": fuera}]
+        candidatas = barrido.candidatos(entorno(100, 110))
+        informe = barrido.contrasta(declarados, [], sondeadas=[dentro],
+                                    candidatas=candidatas)
+        self.assertEqual([d["role"] for d in informe["no_responde"]], ["rtr1"])
+        self.assertEqual([d["role"] for d in informe["fuera_de_rango"]], ["viejo"])
+        self.assertEqual(informe["hallazgos"], 1)
+
+    def test_una_direccion_del_rango_sin_sondear_queda_sin_juzgar(self):
+        dentro = str(identity.derive_management(100, "10.30.0.0/16"))
+        otra = str(identity.derive_management(101, "10.30.0.0/16"))
+        declarados = [{"role": "rtr1", "name": "rtr1", "address": dentro},
+                      {"role": "swc1", "name": "swc1", "address": otra}]
+        informe = barrido.contrasta(declarados, [], sondeadas=[dentro],
+                                    candidatas=[dentro, otra])
+        self.assertEqual([d["role"] for d in informe["no_responde"]], ["rtr1"])
+        self.assertEqual([d["role"] for d in informe["sin_juzgar"]], ["swc1"])
+        self.assertEqual(informe["hallazgos"], 1)
+
+    def test_el_informe_dice_lo_que_quedo_sin_juzgar(self):
+        informe = barrido.contrasta(
+            [{"role": "viejo", "name": "viejo", "address": "10.30.1.245"}], [],
+            sondeadas=[], candidatas=["10.30.0.1"])
+        texto = barrido.formatea(informe, espacio="10.30.0.0/16", vmid_min=100,
+                                 vmid_max=110, candidatas=11, sondeadas=0)
+        self.assertIn("fuera del rango de vmids", texto)
+        self.assertIn("no se juzgan", texto)
 
 
 class Declarados(unittest.TestCase):

@@ -1029,11 +1029,15 @@ Por partes, de lo barato a lo profundo, y cada parte es su propio cambio (ADR 00
   **barrido acotado** del plano de gestión compartido (§3.3), **a demanda** y sin escribir nada:
   recorre sólo las direcciones que salen de un vmid del rango declarado en `netlabs.yml`
   (`vmids.min..vmids.max`; hoy son 9 900, no las 65 536 del /16), las sondea con `ping -c1 -W1` en
-  tandas de 1 000 y 32 en paralelo, con tope global de 600 s, y contrasta con el plan del
+  tandas de 1 000 y 32 en paralelo, con tope global de 600 s —cada tanda se acota además con el
+  tiempo que le queda al global— y contrasta con el plan del
   laboratorio y con lo que la vista sabe de cada dirección. Da **cuatro cuentas separadas** —lo que
   contesta y no está declarado, los nombres repetidos, lo que existe sin la marca del motor y lo
-  declarado que no responde— y sale con código 1 en cuanto una no da cero. Si el tope se agota, dice
-  cuántas direcciones quedaron sin sondear y tampoco da verde. **No borra ni da de alta**: nombra lo
+  declarado que no responde— y sale con código 1 en cuanto una no da cero. El invitado de gestión
+  —el que nombra `netlabs.yml`, no una dirección escrita en el motor— se excluye de (a) y (c)
+  también cuando se barre un laboratorio normal, y lo que quedó fuera del rango de vmids o sin
+  sondear se dice aparte: no se cuenta como «no responde» lo que no se miró. Si el tope se agota,
+  dice cuántas direcciones quedaron sin sondear y tampoco da verde. **No borra ni da de alta**: nombra lo
   que sobra y decide una persona. No ve los nodos finales —no tienen pata de gestión, su dirección
   no está en la OOB—, y eso se dice en el ADR 0048 en vez de fingir que el plano entero está
   mirado.

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 
 import identity
 
@@ -27,6 +28,71 @@ import identity
 PARALELO = 32
 LOTE = 1000
 TOPE_SEGUNDOS = 600
+
+# Lo que imprime el sondeo por cada dirección visitada, contestara o no. Sin la línea de
+# la que no contesta no se puede distinguir «se miró y calló» de «no se llegó a mirar»,
+# y un corte del tope convertiría lo no visitado en un «no responde» falso.
+_SONDEO = re.compile(r"^([RN]):(\d{1,3}(?:\.\d{1,3}){3})$")
+
+
+def tope_de_tanda(cuantas: int, paralelo: int = PARALELO,
+                  restante: int | None = None) -> int:
+    """Los segundos que se le dan a una tanda: su tamaño acotado por el reloj global.
+
+    El tope de una tanda sale de `n / paralelo` segundos en el peor caso más un margen
+    para arrancar `xargs`. Si el tope global está a punto de agotarse, ese número manda:
+    una tanda lanzada al final no puede vivir más que el tiempo que le queda al barrido.
+    El suelo es 1 s y no 0: `timeout 0` desactiva el tope en vez de agotarlo, y quien
+    llama ni siquiera lanza una tanda con el reloj agotado.
+    """
+    natural = (int(cuantas) + max(1, int(paralelo)) - 1) // max(1, int(paralelo)) + 15
+    if restante is None:
+        return natural
+    return max(1, min(natural, int(restante)))
+
+
+def sondeos_de(lineas) -> dict:
+    """Separa lo que contestó de lo que sólo se llegó a mirar.
+
+    El sondeo imprime una línea por dirección visitada —`R:<dirección>` si contestó,
+    `N:<dirección>` si calló—. Cuando el tope corta la tanda a medias, las líneas que ya
+    salieron siguen valiendo: las respuestas se conservan y las direcciones visitadas se
+    registran, de modo que las demás quedan «sin juzgar» en vez de contarse como calladas.
+    Una línea partida por el corte no casa con el patrón y se descarta: no se inventa una
+    dirección a partir de un fragmento.
+    """
+    responden, sondeadas = set(), set()
+    for linea in lineas or []:
+        casado = _SONDEO.match(str(linea).strip())
+        if not casado:
+            continue
+        clase, address = casado.groups()
+        sondeadas.add(address)
+        if clase == "R":
+            responden.add(address)
+    orden = lambda direcciones: sorted(direcciones, key=ipaddress.ip_address)  # noqa: E731
+    return {"responden": orden(responden), "sondeadas": orden(sondeadas)}
+
+
+def servicio_del_sitio(env: dict, vista) -> set[str]:
+    """Las direcciones de la vista que son el servicio de gestión del sitio.
+
+    El invitado de gestión no es de ningún laboratorio: lo nombra el sitio
+    (`netlabs.yml` → `management.guest`) y nunca llevó la marca del motor, así que su
+    falta de marca no es un hallazgo. Cuando se barre un laboratorio normal su plan no
+    lo declara, y sin esta exclusión el propio servidor de la vista se contaría a la vez
+    como «contesta y no está declarado» y como «existe sin la marca». Se identifica por
+    el nombre que el sitio le da, no por una dirección escrita en el motor.
+    """
+    nombre = str((env.get("management") or {}).get("guest") or "").strip()
+    if not nombre:
+        return set()
+    return {
+        str(ficha.get("address"))
+        for ficha in vista or []
+        if str(ficha.get("name") or "").strip() == nombre
+        and ficha.get("marked") is not True
+    }
 
 
 def candidatos(env: dict) -> list[str]:
@@ -93,7 +159,7 @@ def declarados_de(plan: dict, env: dict) -> list[dict]:
     return sorted(salida, key=lambda d: ipaddress.ip_address(d["address"]))
 
 
-def encontrados_de(respuestas, vista, declarados) -> list[dict]:
+def encontrados_de(respuestas, vista, declarados, servicio=None) -> list[dict]:
     """Reúne lo que respondió y lo que la vista conoce en una sola lista de hallazgos.
 
     `respuestas` son direcciones que contestaron al sondeo; `vista` son las fichas que la
@@ -102,10 +168,15 @@ def encontrados_de(respuestas, vista, declarados) -> list[dict]:
     «no se sabe» no es «no tiene marca», y confundirlos convertiría todo invitado recién
     arrancado en un hallazgo.
 
+    `servicio` son las direcciones del servicio de gestión del sitio
+    (`servicio_del_sitio`): se marcan para que el contraste sepa que son del sitio y no
+    del laboratorio barrido, aunque éste no las declare.
+
     `declared` se calcula aquí desde `declarados`, no se copia de `vista`: una sola
     verdad sobre lo que la ficha declara.
     """
     declaradas = {d["address"] for d in declarados or []}
+    del_sitio = {str(address) for address in servicio or []}
     por_direccion = {}
     for ficha in vista or []:
         address = ficha.get("address")
@@ -116,41 +187,56 @@ def encontrados_de(respuestas, vista, declarados) -> list[dict]:
     for address in respuestas or []:
         address = str(address)
         ficha = por_direccion.get(address) or {}
-        salida.append({
+        entrada = {
             "address": address,
             "name": ficha.get("name"),
             "marked": ficha.get("marked"),
             "lab": ficha.get("lab"),
             "declared": address in declaradas,
             "responde": True,
-        })
+        }
+        if address in del_sitio:
+            entrada["servicio"] = True
+        salida.append(entrada)
         vistas.add(address)
     for address, ficha in por_direccion.items():
         if address in vistas:
             continue
-        salida.append({
+        entrada = {
             "address": address,
             "name": ficha.get("name"),
             "marked": ficha.get("marked"),
             "lab": ficha.get("lab"),
             "declared": address in declaradas,
             "responde": False,
-        })
+        }
+        if address in del_sitio:
+            entrada["servicio"] = True
+        salida.append(entrada)
     return sorted(salida, key=lambda e: ipaddress.ip_address(e["address"]))
 
 
-def contrasta(declarados, encontrados) -> dict:
+def contrasta(declarados, encontrados, sondeadas=None, candidatas=None) -> dict:
     """Las cuatro cuentas del contraste, separadas y con nombre.
 
     (a) `sin_declarar`: contesta y la ficha no lo declara. Es el equipo que apareció sin
         que nadie lo pidiera —o el resto de otro laboratorio, que también es ajeno—.
     (b) `nombres_repetidos`: dos equipos que contestan con el mismo nombre. La vista los
         confunde entre sí, y una terminal abierta desde la consola puede ir al equivocado.
-    (c) `sin_marca`: existe y no lleva la marca `netlabs lab=…` del motor. Lo declarado
-        por el sitio —el servicio de gestión— se excluye: nunca la llevó y no es un
-        hallazgo. `marked` nulo (la vista no se pudo leer) no cuenta como falso.
-    (d) `no_responde`: la ficha lo declara y el sondeo no lo oyó. Un invitado apagado o
-        roto, no un equipo de más.
+    (c) `sin_marca`: existe y no lleva la marca `netlabs lab=…` del motor. Lo que es del
+        sitio —el servicio de gestión, lo declare o no el laboratorio barrido— se excluye:
+        nunca la llevó y no es un hallazgo. `marked` nulo (la vista no se pudo leer) no
+        cuenta como falso.
+    (d) `no_responde`: la ficha lo declara, se sondeó y el sondeo no lo oyó. Un invitado
+        apagado o roto, no un equipo de más.
+
+    `sondeadas` y `candidatas` separan lo que no se puede juzgar de lo que sí. Una
+    dirección declarada fuera del rango de vmids (`candidatas`) no se sondeó porque el
+    acotamiento la dejó fuera —el plan conserva un invitado que ya existía aunque el rango
+    se haya movido—: se nombra en `fuera_de_rango`. Una dirección del rango que no llegó a
+    sondearse —el tope cortó la tanda— queda en `sin_juzgar`. Ninguna de las dos es «no
+    responde»: no haber mirado no es haber oído silencio. Sin `sondeadas` se supone que
+    todo lo declarado se miró (el caso de las pruebas y de un barrido completo).
 
     Las cuentas se solapan a propósito: un equipo sin declarar puede estar además sin
     marca, y las dos cosas se dicen. Mezclarlas en un solo número escondería cuál de las
@@ -159,12 +245,16 @@ def contrasta(declarados, encontrados) -> dict:
     """
     declaradas = {d["address"]: d for d in declarados or []}
     servicios = {d["address"] for d in declarados or [] if d.get("servicio")}
+    servicios |= {e["address"] for e in encontrados or [] if e.get("servicio")}
+    alcance = None if candidatas is None else {str(a) for a in candidatas}
+    miradas = None if sondeadas is None else {str(a) for a in sondeadas}
     responden = [e for e in encontrados or [] if e.get("responde", True)]
     respondidas = {e["address"] for e in responden}
 
     sin_declarar = [
         {"address": e["address"], "name": e.get("name"), "lab": e.get("lab")}
-        for e in responden if e["address"] not in declaradas
+        for e in responden
+        if e["address"] not in declaradas and e["address"] not in servicios
     ]
 
     por_nombre = {}
@@ -183,10 +273,18 @@ def contrasta(declarados, encontrados) -> dict:
         if e.get("marked") is False and e["address"] not in servicios
     ]
 
-    no_responde = [
-        {"role": d.get("role"), "name": d.get("name"), "address": d["address"]}
-        for d in declarados or [] if d["address"] not in respondidas
-    ]
+    no_responde, fuera_de_rango, sin_juzgar = [], [], []
+    for d in declarados or []:
+        address = d["address"]
+        if address in respondidas:
+            continue
+        entrada = {"role": d.get("role"), "name": d.get("name"), "address": address}
+        if alcance is not None and address not in alcance:
+            fuera_de_rango.append(entrada)
+        elif miradas is not None and address not in miradas:
+            sin_juzgar.append(entrada)
+        else:
+            no_responde.append(entrada)
 
     cuentas = {
         "sin_declarar": sin_declarar,
@@ -196,6 +294,8 @@ def contrasta(declarados, encontrados) -> dict:
     }
     return {
         **cuentas,
+        "fuera_de_rango": fuera_de_rango,
+        "sin_juzgar": sin_juzgar,
         "declarados": len(declarados or []),
         "encontrados": len(encontrados or []),
         "responden": len(responden),
@@ -289,6 +389,17 @@ def formatea(informe: dict, *, espacio: str, vmid_min: int, vmid_max: int,
         f"{informe.get('responden', 0)} de {informe.get('encontrados', 0)} "
         "dirección(es) conocida(s) contestan."
     )
+    if informe.get("fuera_de_rango"):
+        lineas.append(
+            f"  {len(informe['fuera_de_rango'])} dirección(es) declarada(s) fuera del rango "
+            "de vmids: no se han sondeado y no se juzgan (el plan conserva al invitado "
+            "que ya existía)."
+        )
+    if informe.get("sin_juzgar"):
+        lineas.append(
+            f"  {len(informe['sin_juzgar'])} dirección(es) declarada(s) sin sondear: no se "
+            "cuentan como «no responde» porque no se llegó a mirarlas."
+        )
 
     titulos = (
         ("sin_declarar", "a) contesta y no está declarado"),
@@ -328,6 +439,11 @@ def formatea(informe: dict, *, espacio: str, vmid_min: int, vmid_max: int,
     else:
         lineas.append(
             "\nLas cuatro cuentas dan cero: lo que contestó está declarado, con nombre "
-            "propio, con la marca del motor, y todo lo declarado responde."
+            "propio, con la marca del motor, y todo lo declarado que se miró responde."
         )
+        if informe.get("fuera_de_rango") or informe.get("sin_juzgar"):
+            lineas.append(
+                "Lo que quedó fuera del alcance o sin sondear no se ha juzgado; no es un "
+                "hallazgo, pero tampoco está certificado."
+            )
     return "\n".join(lineas)

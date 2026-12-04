@@ -18,7 +18,9 @@
 - name: barrido · de cero y con el reloj en marcha
   ansible.builtin.set_fact:
     barrido_respuestas: []
-    barrido_sondeadas: 0
+    # Lo que de verdad se llegó a mirar, no lo que se quiso mirar: una tanda cortada por
+    # el tope deja aquí sólo las direcciones cuyo ping llegó a correr.
+    barrido_sondeadas_lista: []
     barrido_cortado: false
     barrido_inicio: "{{ lookup('pipe', 'date +%s') | int }}"
     barrido_vista_obj: []
@@ -53,8 +55,13 @@
 
 - name: barrido · lo que se sondeó y lo que quedó sin sondear
   ansible.builtin.set_fact:
-    barrido_sin_sondear: "{{ (barrido_candidatos | length) - (barrido_sondeadas | int) }}"
-    barrido_cortado: "{{ (barrido_cortado | bool) or ((barrido_candidatos | length) - (barrido_sondeadas | int)) > 0 }}"
+    barrido_sin_sondear: >-
+      {{ (barrido_candidatos | length)
+         - (barrido_sondeadas_lista | unique | length) }}
+    barrido_cortado: >-
+      {{ (barrido_cortado | bool)
+         or ((barrido_candidatos | length)
+             - (barrido_sondeadas_lista | unique | length)) > 0 }}
 
 # --- la vista, si se puede ---------------------------------------------------
 # La marca del motor (`netlabs lab=…`) sólo la dice la vista. Se lee por la misma puerta,
@@ -109,7 +116,8 @@
   ansible.builtin.copy:
     content: >-
       {{ {'respuestas': barrido_respuestas | unique,
-          'sondeadas': barrido_sondeadas | int,
+          'sondeadas': barrido_sondeadas_lista | unique | length,
+          'sondeadas_direcciones': barrido_sondeadas_lista | unique,
           'sin_sondear': barrido_sin_sondear | int,
           'cortado': barrido_cortado | bool,
           'declarados': barrido_declarados,
