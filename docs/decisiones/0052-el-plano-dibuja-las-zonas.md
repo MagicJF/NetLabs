@@ -45,3 +45,22 @@ Que el laboratorio declarara el tránsito como una red normal y se aceptara el c
 porque el resultado no era un plano peor: era un plano que **mentía** —un cable que pasa por encima
 del símbolo de un cortafuegos se lee como si lo atravesara sin pasar por él, que es exactamente lo
 contrario de lo que el laboratorio enseña—.
+
+## Adenda — el pasillo se dibuja como pasillo, y no estira a nadie
+
+La primera versión dejaba al pasillo con el **mismo tamaño que una red de clientes**: la regla de que
+todas las redes de un plano miden lo mismo lo alcanzaba, y dos `/30` de tránsito ocupaban dos bandas de
+1000x430. El resultado no era sólo grande: era **ambiguo**. Una caja enorme alrededor de un cable de dos
+aparatos hace pensar que dentro vive algo, y que lo que cruza por fuera se escapa de su sitio.
+
+Tres correcciones, todas en la medida:
+
+- Un área **sin equipos y sin hijas** que existe para dar nombre a un cable (un `/30` entre dos
+  aparatos) se marca como **pasillo** y mide lo que mide su cabecera más la mitad del aparato que se
+  apoya en su borde: 71 puntos. Deja de ser una sala.
+- El alto se iguala entre **redes** —hojas con equipos—, no con un área que contiene otras. La sede
+  crece por lo que lleva dentro; estirar con ella a la DMZ de al lado le daba el doble de aire del que
+  necesita y rompía la regla del pie a plomo por el otro extremo.
+- El plano declara `data-pasillo` en cada caja, para que las comprobaciones distingan un pasillo de una
+  red sin adivinarlo por su altura. Un área que la prueba tiene que excluir a ojo es una prueba que se
+  puede equivocar.

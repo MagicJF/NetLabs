@@ -445,11 +445,13 @@ def cajas_y_equipos(svg):
     areas = [
         {"titulo": m.group(1), "x": float(m.group(2)), "y": float(m.group(3)),
          "ancho": float(m.group(4)), "alto": float(m.group(5)), "subred": m.group(6),
-         "lema": m.group(7), "nube": m.group(8) == "1", "hijas": int(m.group(9))}
+         "lema": m.group(7), "nube": m.group(8) == "1",
+         "pasillo": m.group(9) == "1", "hijas": int(m.group(10))}
         for m in re.finditer(
             r'<g data-area="([^"]*)" data-x="([\d.-]+)" data-y="([\d.-]+)" '
             r'data-ancho="([\d.-]+)" data-alto="([\d.-]+)" data-subred="([^"]*)" '
-            r'data-lema="([^"]*)" data-nube="(\d)" data-hijas="(\d+)"/>', svg)
+            r'data-lema="([^"]*)" data-nube="(\d)" data-pasillo="(\d)" '
+            r'data-hijas="(\d+)"/>', svg)
     ]
     equipos = [
         {"rol": m.group(1), "x": float(m.group(2)), "y": float(m.group(3))}
@@ -675,7 +677,8 @@ class TestLoQueElPlanoDeclara(unittest.TestCase):
         esfumaba— y su geometría dejaba de comprobarse.
         """
         svg = ('<g data-area="sede" data-x="1.0" data-y="2.0" data-ancho="3.0" '
-               'data-alto="4.0" data-subred="" data-lema="" data-nube="0" data-hijas="10"/>')
+               'data-alto="4.0" data-subred="" data-lema="" data-nube="0" '
+               'data-pasillo="0" data-hijas="10"/>')
         areas, _ = cajas_y_equipos(svg)
         self.assertEqual([a["hijas"] for a in areas], [10])
 
@@ -757,7 +760,8 @@ class TestConvenciones(unittest.TestCase):
                            if any(a["x"] <= e["x"] <= a["x"] + a["ancho"]
                                   and a["y"] <= e["y"] <= a["y"] + a["alto"]
                                   for e in equipos)]
-            hojas = [a for a in con_equipos if not a["hijas"] and not a["nube"]]
+            hojas = [a for a in con_equipos
+                     if not a["hijas"] and not a["nube"] and not a["pasillo"]]
             if len(hojas) < 2:
                 continue
             altos = {round(a["alto"], 1) for a in hojas}
