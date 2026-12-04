@@ -513,7 +513,7 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
         con_nombre = [o for o in ops if "name" in o["body"]]
         self.assertEqual([o["body"]["name"] for o in con_nombre], ["ether4", "ether3", "ether2"])
         nombres = {a[".id"]: a["name"] for a in actuales}
-        for op in ops:
+        for op in con_nombre:
             self.assertNotIn(op["body"]["name"], nombres.values())
             nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
 

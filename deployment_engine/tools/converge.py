@@ -266,13 +266,23 @@ def _renombrado_de_bocas(node: dict, interfaces: list | None) -> list[dict]:
     también un destino —una boca que se renombró antes a `ether2` vuelve a `ether1` cuando
     ésa es la boca que el laboratorio declara—, así que lo que decide es el nombre que la
     tarjeta tiene HOY, no si el deseado es el de fábrica.
+
+    La pata de gestión entra en la MISMA pasada que las bocas (ADR 0049): su nombre de
+    panel puede ser el que una boca quiere para sí —con `bocas: cableadas` nace con un
+    `ether{N}` que otra tarjeta reclama—, y el orden que evita los choques es uno solo
+    para todas. Ordenarlas por separado dejaba a la gestión tomando un nombre que otra
+    tarjeta aún tenía puesto.
     """
     pendientes: list[tuple[str, dict]] = []
+    gestion = _pata_de_gestion(node)
     for iface in node.get("interfaces") or []:
-        if iface.get("management"):
-            continue
         fabrica = iface.get("default_name")
         deseado = iface.get("name")
+        if iface is gestion:
+            # Un nodo montado a mano puede no traerlos: la marca `management` basta para
+            # saber que es la pata de gestión, y su nombre de panel es el que debe tener.
+            fabrica = fabrica or management_interface_name(node)
+            deseado = deseado or fabrica
         if not fabrica or not deseado:
             continue
         actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
@@ -463,21 +473,13 @@ def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:
     actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
     if actual is None:
         return []
-    cuerpo = {}
-    if actual.get("name") != deseado:
-        cuerpo["name"] = deseado
-    if str(actual.get("comment") or "") != MARCA_DE_GESTION:
-        cuerpo["comment"] = MARCA_DE_GESTION
-    if not cuerpo:
+    # La renombrada no se hace aquí: va en la pasada de las bocas, que ordena todas las
+    # renombradas juntas para que ninguna tome un nombre que otra aún tiene puesto.
+    if str(actual.get("comment") or "") == MARCA_DE_GESTION:
         return []
-    if cuerpo.get("name"):
-        efecto = f"la pata de gestión vuelve a llamarse {deseado}"
-        if cuerpo.get("comment"):
-            efecto += " y queda marcada como gestión"
-    else:
-        efecto = f"la pata de gestión {deseado} queda marcada como gestión"
     return [{"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
-             "body": cuerpo, "effect": efecto}]
+             "body": {"comment": MARCA_DE_GESTION},
+             "effect": f"la pata de gestión {deseado} queda marcada como gestión"}]
 
 
 # ---------------------------------------------------------------------------

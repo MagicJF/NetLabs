@@ -267,11 +267,14 @@ class LaPataDeGestionConservaSuNombre(unittest.TestCase):
                                  {".id": "*3", "name": "ether2", "default-name": "ether2"},
                                  {".id": "*4", "name": "mgmt", "default-name": "ether3"}]}
         ops = converge.ros_ops(nodo_router(), actual, "clave")
+        # Dos llamadas sobre la misma tarjeta: la marca y —en la pasada de las bocas, que
+        # ordena todas las renombradas juntas— la vuelta a su nombre de panel.
         self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
                          [("PATCH", "/rest/interface/*4",
-                           {"name": "ether3", "comment": converge.MARCA_DE_GESTION})])
-        self.assertIn("ether3", ops[0]["effect"])
+                           {"comment": converge.MARCA_DE_GESTION}),
+                          ("PATCH", "/rest/interface/*4", {"name": "ether3"})])
         self.assertIn("gestión", ops[0]["effect"])
+        self.assertIn("ether3", ops[1]["effect"])
 
     def test_con_su_nombre_solo_se_escribe_la_marca(self):
         actual = {"identity": {"name": "rte1"}, "addresses": [],
@@ -1339,9 +1342,11 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         ops = converge.ros_ops(nodo, actual, "clave")
         # Primero la de gestión vuelve a su nombre de panel (`ether2`), que es el que la
         # boca quiere para sí: renombrarla después chocaría con esa tarjeta.
+        # Primero la boca que libera `ether2`, y sólo después la gestión lo toma: al
+        # revés, RouterOS rechaza la renombrada por nombre repetido.
         self.assertEqual(self.renombradas(ops),
-                         [("/rest/interface/*2", "ether2"),
-                          ("/rest/interface/*1", "ether1")])
+                         [("/rest/interface/*1", "ether1"),
+                          ("/rest/interface/*2", "ether2")])
         self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
 
     def test_dos_bocas_que_vuelven_a_sus_nombres_de_fabrica_no_se_pisan(self):
