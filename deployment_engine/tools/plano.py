@@ -1354,7 +1354,9 @@ def _plano_anidado(lab: dict) -> str:
             # los demás de arriba abajo, que es el orden en que se leen.
             pide = _lado(rol, punto_de, cables_planos,
                          caja=region if not region.sintetica else None,
-                         ancho_etiqueta=_ancho_etiqueta(lineas))
+                         ancho_etiqueta=_ancho_etiqueta(lineas),
+                         banda=bool(getattr(region, "espina", False)
+                                    or (region.ancho > 2.2 * region.alto)))
             # Cada lado se prueba tal cual y luego apartándose a un lado y a otro: con
             # los vecinos tan cerca, lo que no cabe centrado cabe un poco desviado, y
             # eso es mejor que cambiar el nombre de costado. Los pasos van de uno en
@@ -1833,7 +1835,8 @@ def _que_dice(nodo: dict) -> list[str]:
 
 
 def _lado(rol: str, punto_de, cables: list[tuple[str, str]],
-          caja: Region | None = None, ancho_etiqueta: float = 96.0) -> str:
+          caja: Region | None = None, ancho_etiqueta: float = 96.0,
+          banda: bool = False) -> str:
     """De qué lado cabe el nombre: el que más lejos queda de sus conexiones.
 
     `caja` es el área donde vive el equipo: un lado que deja el nombre fuera de su
@@ -1871,8 +1874,19 @@ def _lado(rol: str, punto_de, cables: list[tuple[str, str]],
     if not rumbos:
         return "abajo"
     mejor, aire = "abajo", -10.0
-    for candidato, (ux, uy) in (("abajo", (0, 1)), ("derecha", (1, 0)),
-                                ("izquierda", (-1, 0)), ("arriba", (0, -1))):
+    # En una banda —un tramo horizontal con equipos dentro— los cables corren de lado a
+    # lado y llegan al símbolo por la horizontal: un nombre a la derecha o a la izquierda
+    # se escribe encima del cable que entra. Arriba y abajo quedan libres, así que en una
+    # banda se prueban primero.
+    if banda:
+        # En una banda —un tramo horizontal entre dos aparatos— los cables llegan al
+        # símbolo por la horizontal, y un nombre escrito al lado se cruza con ellos. Sólo
+        # quedan arriba y abajo; si ninguno cabe, se vuelve a la lista entera.
+        rumbos_de_lado = (("arriba", (0, -1)), ("abajo", (0, 1)))
+    else:
+        rumbos_de_lado = (("abajo", (0, 1)), ("derecha", (1, 0)),
+                          ("izquierda", (-1, 0)), ("arriba", (0, -1)))
+    for candidato, (ux, uy) in rumbos_de_lado:
         hueco = min(1 - (ux * ex + uy * ey) for ex, ey in rumbos)
         if not dentro_del_lado(candidato):
             hueco -= 10.0   # sacar el nombre de su caja es peor que pisar un cable
@@ -2690,6 +2704,7 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
     red con equipos dentro: trazo discontinuo para la caja de fuera, para que se lea
     de un vistazo qué es un sitio y qué es una red.
     """
+    atravesada = bool(getattr(caja, "atravesada", False))
     textos = [
         f'<g data-area="{_esc(caja.titulo)}" data-x="{caja.x:.1f}" data-y="{caja.y:.1f}" '
         f'data-ancho="{caja.ancho:.1f}" data-alto="{caja.alto:.1f}" data-subred="{_esc(caja.subred)}" '

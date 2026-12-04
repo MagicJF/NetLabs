@@ -760,8 +760,19 @@ class TestConvenciones(unittest.TestCase):
                            if any(a["x"] <= e["x"] <= a["x"] + a["ancho"]
                                   and a["y"] <= e["y"] <= a["y"] + a["alto"]
                                   for e in equipos)]
+            # Y las ATRAVESADAS, tampoco: una caja con un aparato apoyado en su borde —la
+            # DMZ entre el cortafuegos exterior y el interior— es un tramo entre dos, no un
+            # departamento. Mide lo que mide el tramo, y pedirle el ancho de una red de
+            # clientes es pedirle que deje de estar entre los dos.
+            def atravesada(a):
+                return any(abs(e["y"] - a["y"]) < 26
+                           or abs(e["y"] - (a["y"] + a["alto"])) < 26
+                           for e in equipos
+                           if a["x"] - 26 <= e["x"] <= a["x"] + a["ancho"] + 26)
+
             hojas = [a for a in con_equipos
-                     if not a["hijas"] and not a["nube"] and not a["pasillo"]]
+                     if not a["hijas"] and not a["nube"] and not a["pasillo"]
+                     and not atravesada(a)]
             if len(hojas) < 2:
                 continue
             altos = {round(a["alto"], 1) for a in hojas}
