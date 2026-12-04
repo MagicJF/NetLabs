@@ -239,7 +239,7 @@
   # La ficha trae `sshPassword`: esta relectura abarca TODOS los equipos que quedan —también
   # los de otros laboratorios—, y con la salida detallada de Ansible esas claves acabarían en
   # logs/. Se calla la tarea, como la lectura equivalente de `netlabs apply` (`netxms.yml`).
-  no_log: true
+  no_log: "{{ calla | default(true) | bool }}"
 
 - name: netxms · releer el censo de subredes tras la retirada, con su marca
   include_tasks: netxms_subredes_censo.yml

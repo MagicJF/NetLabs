@@ -67,7 +67,7 @@
   ansible.builtin.set_fact:
     netxms_fichas: "{{ netxms_fichas_detalle }}"
   # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
-  no_log: true
+  no_log: "{{ calla | default(true) | bool }}"
 
 # --- escribir la diferencia ------------------------------------------------
 - name: netxms · la diferencia entre lo declarado y lo que la vista ya tiene
@@ -81,7 +81,7 @@
                                           env.observabilidad | default({}),
                                           rehechos | default([], true)) }}
       # El plan lleva los cuerpos de alta, con la clave de cada equipo: se calla el valor.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: netxms · no se pudo calcular la diferencia con la vista
       ansible.builtin.fail:
@@ -114,7 +114,7 @@
       # —lleva `interior_secreto`—, pero el valor pasa por esta tarea de bucle, y por eso
       # la tarea entera se calla también. El diagnóstico queda en «lo que hay que dar de
       # alta», que imprime el efecto de cada alta y no su cuerpo.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       when: netxms_plan.ops | length > 0
   rescue:
     # Un alta que falla con `no_log` se llevaba el motivo: se vuelve a parar con el

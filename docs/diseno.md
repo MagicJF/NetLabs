@@ -181,6 +181,18 @@ existía.
 *Evita:* el diario por llamada en formato máquina que nadie lee, que ensucia el repositorio y
 que hay que mantener sincronizado con el código; y el efecto contrario, no saber qué pasó.
 
+**Lo que se calla, y cómo se levanta.** Las tareas que llevan una credencial en el cuerpo —las
+escrituras a RouterOS, las órdenes al interior con clave— van con `no_log`, y en el informe sólo
+dejan `(censored due to no_log)`. No se pierde información de qué se hace: `plan` ya enumera
+operación por operación lo que se va a escribir. Lo que se calla es el campo que resuelve a una
+clave, y se calla porque el informe se pega en un PR o se enseña en una captura más veces de las
+que uno cree.
+
+Quien esté peleándose con un aparato concreto puede pedir el cuerpo entero: `log_sin_censura:
+true` en el `secrets.yml` del sitio —el fichero que no se versiona— levanta el `no_log` de esa
+máquina y sólo de ella. Es una decisión del sitio, no una variable de entorno que se cuela en
+un `cron`, y se lee donde se leen las claves que va a imprimir.
+
 ### 2.10. La documentación se comprueba, no se promete
 
 La página de cada laboratorio tiene dos regiones: una **generada** desde la declaración

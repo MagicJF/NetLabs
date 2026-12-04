@@ -23,7 +23,7 @@
       # El valor es una credencial: sin `no_log` sale en la salida detallada de Ansible
       # —y `netlabs` la guarda en logs/— cada vez que se resuelve. Se calla la tarea
       # entera, como ya se hace con la clave del servicio de gestión.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: "RouterOS · la clave declarada para {{ router.name }} no se pudo resolver"
       ansible.builtin.fail:
@@ -99,7 +99,7 @@
       # identidad SNMP v3— contiene la clave: sin `no_log` el hecho entero se imprime con `-v` y
       # el lanzador lo guarda en logs/. El diagnóstico no se pierde: la tarea de abajo enseña la
       # diferencia por su `effect`, que nunca nombra una clave.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     # El cálculo lleva la clave dentro; el MOTIVO de que falle no. Se vuelve a parar con él
     # saneado, en vez de dejar «the output has been hidden» como única pista.
@@ -183,7 +183,7 @@
       # informe del apply acaba en logs/: sin `no_log` esa clave queda escrita en disco.
       # El diagnóstico no se pierde —qué recurso y qué operación—: lo imprime la tarea de
       # arriba, que enseña la diferencia; lo único que se calla es el cuerpo.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       # Sólo se emite una llamada cuando hay diferencia, así que cada una es un cambio
       # de verdad. El módulo `uri` no lo marca por su cuenta y el `changed` del apply
       # tiene que decir la verdad: si escribió, cambió.
@@ -235,7 +235,7 @@
       loop_control:
         loop_var: ros_op
         label: "{{ ros_op.effect }}"
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       changed_when: ros_op.method != 'GET'
       register: ros_escritura_tardia
       failed_when: >-
@@ -272,7 +272,7 @@
       # Como la primera lectura: lo releído trae los cuerpos de `/rest/snmp/community` y `/rest/user`,
       # con sus claves. Sin `no_log`, la salida detallada con `-v` los imprimiría y el lanzador los
       # guardaría en logs/.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     # Igual que en la primera lectura: `no_log` no puede llevarse por delante la ruta ni el estado
     # de la relectura fallida. Se nombran los dos sin tocar el campo de respuesta y se vuelve a parar.
@@ -300,7 +300,7 @@
                env.observabilidad | default({}), env.dns | default({})) }}
       # `ros_resto` es otra diferencia calculada: lleva los mismos cuerpos con clave que `ros_ops`.
       # Se calla el hecho; lo que se dice en voz alta —si queda algo— es su `effect`, más abajo.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: "RouterOS · la comprobación final de {{ router.name }} no se pudo calcular"
       ansible.builtin.fail:

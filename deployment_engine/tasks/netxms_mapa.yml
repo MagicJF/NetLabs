@@ -172,7 +172,7 @@
   ansible.builtin.set_fact:
     netxms_fichas: "{{ netxms_fichas_detalle }}"
   # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
-  no_log: true
+  no_log: "{{ calla | default(true) | bool }}"
 
 # --- las interfaces, que son el otro extremo de cada cable ------------------
 # La vista dice el nombre de cada interfaz y la ficha de cada equipo cuáles son suyas.
@@ -229,7 +229,7 @@
         comando: "{{ netxms_mapa_op.cmd }}"
       loop: "{{ netxms_mapa_plan.ops }}"
       loop_control: {loop_var: netxms_mapa_op, label: "{{ netxms_mapa_op.effect }}"}
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       when: netxms_mapa_plan.ops | length > 0
   rescue:
     # Un mapa que no se pudo escribir tiene que decir por qué: el `no_log` del bucle se
