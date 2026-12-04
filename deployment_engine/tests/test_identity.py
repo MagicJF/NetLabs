@@ -656,6 +656,22 @@ class ElCortafuegosEsUnRouterDeUnaSolaResponsabilidad(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "el aparato y el tipo del nodo"):
             identity.plan(mundo(), lab, entorno())
 
+    def test_un_cortafuegos_es_el_salto_de_su_zona(self):
+        """Sin el cortafuegos como salto, su zona se queda sin ruta desde la gestión.
+
+        Demuestra que el espacio que sólo toca un cortafuegos —la DMZ, o el tramo entre
+        dos cortafuegos— tiene ruta: si no, el motor crea el servidor y no puede entrar
+        a configurarlo, y el plan no lo dice.
+        """
+        lab = copy.deepcopy(laboratorio())
+        self.renombrar(lab, "rte1", "fwi1")
+        next(n for n in lab["nodes"] if n["role"] == "fwi1")["type"] = "firewall"
+        plan = identity.plan(mundo(), lab, entorno())
+        saltos = [r for r in plan["rutas"] if r["role"] == "fwi1"]
+        self.assertTrue(saltos, "el plan no derivó la ruta de la zona del cortafuegos")
+        self.assertTrue(saltos[0]["space"])
+        self.assertTrue(saltos[0]["via"].startswith("10.30."))
+
     def test_un_router_puede_ser_concentrador_de_tuneles(self):
         """La función `v` —el concentrador de túneles— se acepta; `x` sigue siendo errata."""
         lab = copy.deepcopy(laboratorio())

@@ -771,6 +771,31 @@ class TestConvenciones(unittest.TestCase):
                 self.assertEqual(len(anchos), 1, f"redes de anchos distintos: {sorted(anchos)}")
 
 
+class TestElPasilloNoEsUnaRed(unittest.TestCase):
+    """Un `/30` entre dos aparatos se dibuja como lo que es: una banda con un nombre."""
+
+    def test_un_pasillo_se_dibuja_estrecho_y_ancho(self):
+        """Demuestra que el pasillo no vuelve a medir como una red de clientes.
+
+        Medido como red, el tránsito de un laboratorio con dos cortafuegos ocupaba dos
+        bandas de 1000x430: media pantalla para dos cables, y una caja grande alrededor
+        de un cable se lee como si dentro viviera algo.
+        """
+        vistos = []
+        for lab in todos_los_laboratorios():
+            areas, _ = cajas_y_equipos(plano.plano(laboratorio(lab), "topologia"))
+            for area in areas:
+                if not area["pasillo"]:
+                    continue
+                vistos.append(lab)
+                with self.subTest(laboratorio=lab, area=area["titulo"]):
+                    self.assertLessEqual(area["alto"], 90, "el pasillo mide como una sala")
+                    self.assertGreater(area["ancho"], area["alto"] * 3,
+                                       "un pasillo es una banda, no una caja")
+                    self.assertFalse(area["hijas"], "un pasillo no contiene áreas")
+        self.assertTrue(vistos, "ningún laboratorio declara un pasillo: la prueba no prueba nada")
+
+
 class TestLosCablesNoTachanElPlano(unittest.TestCase):
     def test_ningun_cable_atraviesa_un_simbolo_ajeno_ni_un_nombre(self):
         """Un cable que cruza un símbolo o un nombre dibuja un enlace que no existe.
