@@ -7,8 +7,10 @@
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -2715,6 +2717,36 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
             self.assertEqual(lineas[0].lstrip("'"), "IFS= read -r t; exec 3<<EOF")
             self.assertEqual(lineas[2], "EOF", lineas)
             self.assertIn("$t", lineas[1])
+
+    def test_el_dibujo_llega_entero_a_la_vista(self):
+        """El PNG viaja en base64 y se reconstruye byte a byte donde se sube.
+
+        Se ejecuta el trozo del guion que decodifica el dibujo —con su destino en un
+        fichero temporal— y se compara con el activo del repositorio. Con una letra de
+        más en el `printf` la imagen se decodificaba con una cola suelta, y si el base64
+        fallaba la subida seguía con un fichero a medias: la biblioteca se quedaba con un
+        dibujo roto sin decir por qué.
+        """
+        activo = converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()
+        # El guion viaja entrecomillado para `ssh`; se desentrecomilla para ejecutar su
+        # línea tal cual, que es lo que llega al invitado.
+        guion = shlex.split(converge.netxms_biblioteca_alta_cmd("http://x")[2])[0]
+        linea = next(l for l in guion.splitlines() if "base64 -d" in l)
+        self.assertIn("printf '%s' '", linea)
+        self.assertIn("exit 1", linea, "un fallo al decodificar tiene que parar la subida")
+        encontrado = re.search(r"printf '%s' '([^']+)'", linea)
+        self.assertIsNotNone(encontrado, linea)
+        datos = encontrado.group(1) if encontrado else ""
+        with tempfile.TemporaryDirectory() as carpeta:
+            destino = pathlib.Path(carpeta) / "cortafuegos.png"
+            trozo = linea.replace("/tmp/netlabs-cortafuegos.png", str(destino))
+            hecho = subprocess.run(["sh", "-c", trozo], capture_output=True)
+            self.assertEqual(hecho.returncode, 0, hecho.stderr)
+            self.assertEqual(destino.read_bytes(), activo)
+            # Y una carga rota no se sube: la decodificación falla y el guion se para
+            # antes del `curl`, en vez de mandar media imagen.
+            rota = trozo.replace(datos, datos[:-3])
+            self.assertNotEqual(subprocess.run(["sh", "-c", rota], capture_output=True).returncode, 0)
 
     def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
         # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.

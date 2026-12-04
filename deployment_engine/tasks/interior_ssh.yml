@@ -63,8 +63,13 @@
       until: >-
         (interior_reintentos | default(1) | int) <= 1
         or (interior.rc | default(0) | int) == 0
-      # Una tarea que toca una clave no imprime su salida.
-      no_log: "{{ (calla | default(true) | bool) and ((interior_secreto | default('')) | length > 0) }}"
+      # Una tarea que toca una clave no imprime su salida. Y una lectura que puede traer
+      # las fichas de todo el sitio —también las de otros laboratorios— se calla aunque
+      # `log_sin_censura` levante el silencio: esa decisión es sobre lo que este
+      # laboratorio escribe (docs/diseno.md §2.9), no sobre las claves de los demás.
+      no_log: >-
+        {{ ((interior_secreto | default('')) | length > 0)
+           and ((calla | default(true) | bool) or (interior_calla_siempre | default(false) | bool)) }}
       # Una lectura no cambia nada; una escritura sí, y decirlo es lo que permite
       # comprobar que el segundo apply no escribe: si `changed` no es cero, quedó
       # una decisión tomada por accidente. Sin delimitadores: son condiciones, no
