@@ -586,6 +586,18 @@ def tramos_de_los_cables(svg):
         for x1, y1, x2, y2 in re.findall(
                 r'x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"', m.group(3)):
             tramos.append(((float(x1), float(y1)), (float(x2), float(y2))))
+        # Un cable con puentes se escribe con `path`: el arco es una desviación de un
+        # radio, así que para saber qué tapa sirve su cuerda —el tramo que hay debajo—.
+        # Sin leerlos, cada puente dejaba un cable fuera de las comprobaciones.
+        for trazo in re.findall(r'<path d="([^"]*)"', m.group(3)):
+            puntos = []
+            for orden, cuerpo in re.findall(r"([MLA])([^MLA]*)", trazo):
+                numeros = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", cuerpo)]
+                if orden in ("M", "L"):
+                    puntos.append((numeros[0], numeros[1]))
+                elif len(numeros) >= 2:
+                    puntos.append((numeros[-2], numeros[-1]))
+            tramos += list(zip(puntos, puntos[1:]))
         salida.append(((m.group(1), m.group(2)), tramos))
     return salida
 
@@ -903,6 +915,18 @@ class TestLosCablesNoTachanElPlano(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
+    """Las pruebas de solapes tienen que ver también los cables dibujados con `path`."""
+
+    def test_un_cable_con_puente_entrega_sus_tramos(self):
+        svg = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+               '<path d="M0,0 L10,0 A4.5,4.5 0 0 1 20,0 L20,20" fill="none"/></g>')
+        cables = tramos_de_los_cables(svg)
+        self.assertEqual(1, len(cables))
+        self.assertEqual(3, len(cables[0][1]))
+        self.assertEqual(((0.0, 0.0), (10.0, 0.0)), cables[0][1][0])
+
+
 class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
     """Dos cables que se cruzan no se empalman: el de arriba salta con un arco.
 
@@ -919,6 +943,17 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
         # dibuja encima del otro cable y sigue pareciendo un empalme.
         self.assertIn("L50.0,-4.5", dibujo)
         self.assertIn("50.0,4.5", dibujo)
+
+    def test_una_ruta_en_u_no_puentea_su_cruce_dos_veces(self):
+        """El cruce de la ida no se dibuja también en la vuelta.
+
+        Con una ruta en U, la coordenada del cruce se proyecta sobre los dos tramos
+        horizontales: uno pasa por el cruce y el otro no. Sólo el primero lleva puente.
+        """
+        otro = plano._tramos_de([(50.0, -20.0), (50.0, 20.0)])
+        dibujo = plano._con_puentes(
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], otro)
+        self.assertEqual(1, dibujo.count("A4.5,4.5"))
 
     def test_dos_cables_que_comparten_punta_no_se_puentean(self):
         # Los dos salen del mismo switch: se tocan en la punta, no se cruzan.

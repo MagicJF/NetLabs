@@ -120,6 +120,11 @@ def disposicion(svg: str) -> dict:
                 "ancho": float(atributos["data-ancho"]),
                 "alto": float(atributos["data-alto"]),
                 "nube": atributos.get("data-nube") == "1",
+                # Un pasillo es el hueco sin equipos que sólo existe para nombrar un
+                # cable: el plano lo dibuja como una banda estrecha y el mapa tiene que
+                # dibujarlo igual, o los dos /30 del laboratorio vuelven a parecer
+                # compartimentos donde no vive nadie.
+                "pasillo": atributos.get("data-pasillo") == "1",
             })
         elif "data-salida" in atributos:
             # El rótulo de una salida a internet (`exit: true`): no es un área —dentro
@@ -471,6 +476,11 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
     interfaces = interfaces or {}
     elementos, numero, elemento_de = [], 0, {}
     for area in donde["areas"]:
+        if area["pasillo"]:
+            # Un pasillo no lleva caja: en la vista, una caja es un compartimento donde
+            # caben equipos, y ahí no hay ninguno. Su nombre se sigue leyendo —lo pone el
+            # rótulo de las áreas, más abajo—, pero sin la caja alrededor.
+            continue
         numero += 1
         elementos.append({
             "id": numero, "type": ELEMENTO_ADORNO, "decorationType": ADORNO_CAJA,

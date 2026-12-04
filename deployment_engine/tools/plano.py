@@ -2320,8 +2320,13 @@ def _con_puentes(puntos: list[tuple[float, float]], ajenos) -> str:
         # Los cruces de este tramo, en el orden en que se recorren.
         en_tramo = []
         for (x, y) in cruces:
+            # El cruce tiene que estar EN este tramo, no sólo a la altura de este tramo:
+            # en una ruta en U, el cruce de la ida se proyectaba también sobre la vuelta
+            # y salía un puente donde no pasa nada. La distancia al eje del tramo —el
+            # producto vectorial— lo dice sin cuentas de ángulos.
             d = (x - ini[0]) * ux + (y - ini[1]) * uy
-            if 0 < d < largo:
+            eje = abs((x - ini[0]) * uy - (y - ini[1]) * ux)
+            if 0 < d < largo and eje < 0.5:
                 en_tramo.append((d, x, y))
         en_tramo.sort()
         ultimo = 0.0

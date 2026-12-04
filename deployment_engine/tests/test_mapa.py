@@ -53,6 +53,30 @@ def con_vista_toda(lab):
 
 
 class ElMapaDelLaboratorio(unittest.TestCase):
+    def test_un_pasillo_no_se_dibuja_como_un_compartimento(self):
+        """El /30 de tránsito es un cable con nombre, no una zona: sin caja en el mapa.
+
+        El plano lo dibuja como banda estrecha y sin equipos; la vista, si le pone una
+        caja, dice que ahí cabe una red donde no vive nadie. Se comprueba con el
+        laboratorio que tiene pasillos: su caja no está, y su nombre sí se lee.
+        """
+        nombre = "i_acme_zonas_y_cortafuegos"
+        lab = laboratorio(nombre)
+        svg = plano.plano(lab, "topologia")
+        areas = mapa.disposicion(svg)["areas"]
+        pasillos = [a for a in areas if a["pasillo"]]
+        self.assertTrue(pasillos, "el laboratorio de zonas no tiene pasillos")
+        contenido = mapa.contenido(lab, svg, con_vista(lab))
+        cajas = [e for e in contenido["elements"]
+                 if e["type"] == mapa.ELEMENTO_ADORNO and e["decorationType"] == mapa.ADORNO_CAJA]
+        self.assertEqual(len(areas) - len(pasillos), len(cajas),
+                         "algún pasillo salió con caja en el mapa")
+        textos = [json.loads(mapa.texto_de(e))["text"]
+                  for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
+        for pasillo in pasillos:
+            self.assertTrue(any(pasillo["titulo"] in t for t in textos),
+                            f"el pasillo «{pasillo['titulo']}» se quedó sin nombre")
+
     def test_el_mapa_no_necesita_que_el_laboratorio_venga_derivado(self):
         # El mapa recibe el YAML tal y como lo lee Ansible: sin `type` ni `model` en cada
         # nodo, que los pone `por_defecto`. Dibujarlo no puede depender de que alguien lo
