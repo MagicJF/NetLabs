@@ -204,6 +204,20 @@ nodes:
           - {action: accept, in_interface: transito, out_interface: nucleo,
              protocol: tcp, dst_port: 443, dst_address: 10.82.128.10/32,
              comment: la web publicada}
+          # Y la sede llega a la web, y a administrarla, cruzando hacia la DMZ. Entra y
+          # sale por la misma pata: en este tramo no hay dos redes, hay una y un
+          # cortafuegos en medio. Sólo a esa dirección y sólo por esos dos puertos.
+          - {action: accept, in_interface: nucleo, out_interface: nucleo,
+             protocol: tcp, dst_port: [22, 443], dst_address: 10.82.128.10/32,
+             comment: la sede ve y administra la web}
+          # La DMZ se actualiza: sale al tránsito por los puertos de sus repositorios.
+          # La regla va por puerto y por origen, no por destino: el vocabulario no sabe
+          # decir «a cualquier sitio menos a la sede», y un `dst` del tránsito dejaba al
+          # servidor sin poder instalar nada. Lo que sostiene la frontera es que la DMZ
+          # sólo inicia 80 y 443, y que la sede no tiene nada escuchando ahí
+          - {action: accept, in_interface: nucleo, out_interface: transito,
+             protocol: tcp, dst_port: [80, 443], src_address: 10.82.128.10/32,
+             comment: la DMZ se actualiza}
           # Y lo que no es ninguna de las anteriores, se tira con su línea.
           - {action: drop, log: true, comment: nada más atraviesa el perímetro}
       dns: {enabled: true}
@@ -231,6 +245,17 @@ nodes:
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
           # La sede ve la web, y sólo la web: la DMZ no es un atajo hacia dentro.
           - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp, dst_port: 443, comment: la sede ve la web}
+          # Y la administra: el sitio entra por SSH a la web, y ese SSH llega por la
+          # sede. Es el único camino nuevo, y es a una dirección y un puerto.
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp,
+             dst_port: 22, dst_address: 10.82.128.10/32,
+             comment: la sede administra la web}
+          # La DMZ sale a actualizarse por el perímetro, por los puertos de sus
+          # repositorios y con su dirección como origen. Lo que no puede es llegar por
+          # otro puerto, ni iniciar nada que no sea una descarga.
+          - {action: accept, in_interface: dmz, out_interface: nucleo, protocol: tcp,
+             dst_port: [80, 443], src_address: 10.82.128.10/32,
+             comment: la DMZ se actualiza}
           # Y desde la DMZ, nada sale hacia dentro: un servidor comprometido no abre
           # caminos. La web responde a lo que se le pregunta y no inicia nada.
           - {action: drop, log: true, comment: la DMZ no inicia hacia la sede}
@@ -252,7 +277,6 @@ nodes:
     configure:
       packages:
         - nginx
-        - openssl
       files:
         - path: /var/www/netlabs/index.html
           content: |
@@ -280,19 +304,13 @@ nodes:
                 root /var/www/netlabs;
                 index index.html;
 
-                ssl_certificate     /etc/ssl/certs/netlabs-svd1.crt;
-                ssl_certificate_key /etc/ssl/private/netlabs-svd1.key;
+                # El certificado de fábrica del paquete (`ssl-cert`, que nginx ya
+                # arrastra): el 443 habla TLS desde la primera pasada y nadie firma
+                # nada. Un certificado propio obligaría a crearlo antes de arrancar el
+                # servicio, y el motor escribe ficheros antes de ejecutar comandos.
+                ssl_certificate     /etc/ssl/certs/ssl-cert-snakeoil.pem;
+                ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
             }
-      commands:
-        # El certificado es de laboratorio —nadie lo firma— y sirve para lo que tiene
-        # que servir: que el 443 hable TLS. La marca es el propio certificado, así que
-        # la segunda pasada no lo rehace.
-        - run: >-
-            openssl req -x509 -newkey rsa:2048 -nodes
-            -keyout /etc/ssl/private/netlabs-svd1.key
-            -out /etc/ssl/certs/netlabs-svd1.crt
-            -days 3650 -subj "/CN=acme.example"
-          creates: /etc/ssl/certs/netlabs-svd1.crt
       services: {nginx: true}
 
   # --- dos departamentos, como en `h` --------------------------------------------

@@ -132,6 +132,6 @@ Address spaces: `198.18.0.0/24`, `10.89.0.0/30`, `10.82.0.0/16`
 | `i_swa2p2_wsp2p1` | `swa2p2` | `wsp2p1` | `10.82.66.0/24` |
 | `i_swa2p3_svs2p1` | `swa2p3` | `svs2p1` | `10.82.66.0/24` |
 
-Configured areas: `addresses`, `agente`, `commands`, `dhcp_server`, `dns`, `files`, `firewall`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
+Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `files`, `firewall`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
 
 <!-- netlabs:end -->
