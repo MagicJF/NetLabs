@@ -46,8 +46,11 @@
              + interior_proxy + [interior_destino] + comando }}
         # La clave de una credencial viaja por la entrada estándar, nunca por la
         # línea de órdenes: así no aparece en `ps` ni en el informe. El resto de
-        # operaciones recibe una entrada vacía y no lee nada.
-        stdin: "{{ interior_secreto | default('') }}"
+        # operaciones recibe una entrada vacía y no lee nada. Quien manda una lista
+        # larga que no es secreta —el barrido manda sus direcciones— lo hace por
+        # `interior_entrada`: es la misma puerta y no una sexta vía, y al no llevar
+        # secreto no se calla la salida.
+        stdin: "{{ interior_entrada | default(interior_secreto | default('')) }}"
       register: interior
       # Una puerta que se cierra sola mientras se la usa —el túnel que se releva es la
       # misma conexión por la que se entra— no es un fallo del interior: es el relevo en

@@ -1,0 +1,73 @@
+# PROPÓSITO:   una tanda del barrido: las direcciones candidatas viajan por la entrada
+#              estándar y se sondean en paralelo acotado dentro del invitado de gestión.
+#              Sólo contesta lo que responde; lo demás no se imprime ni se guarda.
+# INVARIANTES: se entra por la única puerta a un interior (interior_ssh.yml), sin salto:
+#              el túnel aterriza en el propio invitado de gestión.
+#              El tope de la tanda es de tiempo, no un `sleep`: si se agota, la tanda se
+#              corta y quien llama lo dice en voz alta.
+#              El sondeo es ICMP de un paquete y un segundo por dirección (`ping -c1
+#              -W1`), con `xargs -P` acotado: ni un ping suelto ni un barrido sin freno.
+# LÍMITES:     no decide qué es un hallazgo ni contrasta con la ficha: eso es de
+#              barrido.py. Aquí sólo se ejecuta y se recoge.
+# VER:         docs/decisiones/0048-el-barrido-acotado-del-plano-de-gestion.md;
+#              deployment_engine/tools/barrido.py
+
+# El tope de esta tanda sale de su tamaño, no de una cifra fija: `n / paralelo` segundos
+# en el peor caso (cada ping agota su -W1) más un margen para arrancar el `xargs`. Así una
+# tanda pequeña no espera lo de una grande, y el tope global se puede repartir.
+- name: barrido · el tope y el sondeo de esta tanda
+  ansible.builtin.set_fact:
+    barrido_cap: "{{ ((item | length / (barrido_paralelo | int)) | round(0, 'ceil') | int) + 15 }}"
+    # `command -v ping` y el ping a la propia loopback no son adorno: un invitado sin
+    # `iputils-ping`, o sin permiso para abrir el socket ICMP (un LXC sin CAP_NET_RAW),
+    # devolvería silencio para todas las direcciones y el barrido se leería como «aquí no
+    # hay nada». Se para con un código propio (3) y quien llama lo convierte en un mensaje
+    # que dice qué corregir.
+    barrido_script: >-
+      command -v ping >/dev/null 2>&1 && ping -c1 -W1 127.0.0.1 >/dev/null 2>&1
+      || { echo SIN_PING >&2; exit 3; };
+      xargs -P {{ barrido_paralelo | int }} -n 1 sh -c 'ping -c1 -W1 "$1" >/dev/null 2>&1 && echo "$1"' _
+
+- name: barrido · sondear {{ item | length }} dirección(es)
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "barrido · {{ item | length }} dirección(es)"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_imprime: false
+    # El sondeo decide él qué hacer con el silencio (que es la respuesta normal de una
+    # dirección libre), así que un código distinto de cero no para la tarea: se mira abajo.
+    interior_falla: false
+    interior_entrada: "{{ item | join('\n') }}\n"
+    comando: ["timeout", "{{ barrido_cap }}", "sh", "-c", "{{ barrido_script | quote }}"]
+
+- name: barrido · el invitado de gestión no tiene ping
+  ansible.builtin.fail:
+    msg: >-
+      El invitado de gestión no tiene `ping` o no puede abrir su socket ICMP (un LXC sin
+      CAP_NET_RAW): sin él el barrido devolvería silencio para todo y parecería que el
+      plano está vacío. Instala `iputils-ping` en el invitado y dale permiso para ICMP, y
+      repite.
+  when: interior.rc | default(0) | int == 3
+
+- name: barrido · la puerta no dejó sondear
+  ansible.builtin.fail:
+    msg: >-
+      El sondeo de {{ item | length }} dirección(es) no llegó a correr por la puerta del
+      invitado de gestión (código {{ interior.rc }}): {{ interior.stderr | default('sin detalle', true) | trim }}.
+      Comprueba el camino con `./netlabs apply --site`.
+  when: interior.rc | default(0) | int not in [0, 1, 123, 124]
+
+- name: barrido · la tanda se cortó por su tope
+  ansible.builtin.set_fact:
+    barrido_cortado: true
+  when: interior.rc | default(0) | int == 124
+
+- name: barrido · reunir lo que contestó
+  ansible.builtin.set_fact:
+    barrido_respuestas: >-
+      {{ barrido_respuestas
+         + (interior.stdout_lines | default([]) | map('trim') | select('match', '^[0-9.]+$') | list) }}
+    barrido_sondeadas: "{{ (barrido_sondeadas | int) + (item | length) }}"
+  when: interior.rc | default(0) | int != 124

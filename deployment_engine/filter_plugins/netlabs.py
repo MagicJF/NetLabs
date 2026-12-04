@@ -12,6 +12,7 @@ import sys
 _HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "tools"))
 
+import barrido  # noqa: E402
 import converge  # noqa: E402
 import arranque  # noqa: E402
 import fallos  # noqa: E402
@@ -284,6 +285,11 @@ class FilterModule:
             "netlabs_netxms_fichas_cuerpo": lambda ids=None, api=None: converge.netxms_fichas_cuerpo(ids),
             "netlabs_netxms_fichas_tandas": lambda ids=None: converge.netxms_fichas_tandas(ids),
             "netlabs_netxms_ids": lambda nodes, encontrados: converge.netxms_ids(nodes, encontrados),
+            # El barrido acotado del plano de gestión: qué direcciones pudo dar el sitio
+            # y qué dice de ellas la vista. Sólo traduce; el sondeo lo hace la puerta.
+            "netlabs_barrido_ids": lambda censo: barrido.ids_de(censo),
+            "netlabs_barrido_vista": lambda fichas, espacio: barrido.vista_de(fichas, espacio),
+            "netlabs_barrido_declarados": lambda plan, env: barrido.declarados_de(plan, env),
             # El agente de los nodos finales: el motor lo instala y espera con tope a que
             # la vista lo vea (ADR 0019, P2). El tope sale del intervalo de sondeo **leído
             # de la vista**, no de una cifra supuesta.
