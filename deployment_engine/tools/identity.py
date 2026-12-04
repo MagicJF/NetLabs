@@ -873,9 +873,11 @@ def _punta(link, lado: str):
     if not isinstance(link, dict):
         return None
     punta = link.get(lado)
-    if not isinstance(punta, dict):
+    if not isinstance(punta, dict) or set(punta) != END_KEYS:
         return None
     nodo = punta.get("node")
+    # Un `node` que no es texto tampoco sirve de clave: devolverlo tal cual hacía que
+    # `a not in by_role` reventara con un `TypeError` que no dice qué corregir.
     return nodo if isinstance(nodo, str) else None
 
 
@@ -978,7 +980,9 @@ def normalizar(lab: dict) -> dict:
     orden = orden_de_arranque(copia)
     for nuevo in nuevos:
         role = nuevo.get("role") if isinstance(nuevo, dict) else None
-        if role not in orden:
+        # Un rol que no es texto lo rechaza `_validate_node` con su motivo; aquí no se
+        # consulta, porque una lista como clave revienta antes de que pueda explicarlo.
+        if not isinstance(role, str) or role not in orden:
             continue
         nuevo.setdefault("stage", orden[role]["stage"])
         if not nuevo.get("after") and orden[role]["after"]:
@@ -1189,8 +1193,10 @@ def validate(lab: dict, env: dict) -> None:
                     f"el nodo {node['role']!r} espera a {after!r}, que no está declarado en el laboratorio"
                 )
     _reject_stage_cycles(nodes)
-    _validate_orden(lab)
+    # La forma del cable se comprueba antes de derivar nada de él: si está mal escrita,
+    # el error que se lee es el que dice qué formato se espera, no uno de la derivación.
     _validate_links(lab)
+    _validate_orden(lab)
     _validate_reservas(lab, by_name)
 
 
@@ -1333,6 +1339,11 @@ def _validate_links(lab: dict) -> None:
             body = link[end]
             if not isinstance(body, dict) or set(body) != END_KEYS:
                 raise LabError(f"la punta {end!r} del cable {i + 1} es {{node, port}}")
+            if not isinstance(body["node"], str):
+                raise LabError(
+                    f"la punta {end!r} del cable {i + 1} es {{node, port}}, con 'node' el "
+                    f"nombre del equipo: {body['node']!r} no lo es"
+                )
             node = by_role.get(body["node"])
             if node is None:
                 raise LabError(
@@ -1552,13 +1563,16 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
     extra = set(node) - NODE_KEYS
     if extra:
         raise LabError(f"clave desconocida en el nodo {node.get('role')!r}: {', '.join(sorted(extra))}")
-    for key in ("role", "type", "stage", "networks"):
-        if key not in node:
-            raise LabError(f"el nodo {node.get('role')!r} no tiene '{key}', y es obligatorio")
-
+    if "role" not in node:
+        raise LabError(f"el nodo {node.get('role')!r} no tiene 'role', y es obligatorio")
     role = node["role"]
+    # El tipo del nombre se mira antes que el resto: un rol que no es texto no se puede
+    # consultar como clave ni comparar, y decir «tiene que ser texto» es lo que se corrige.
     if not isinstance(role, str):
         raise LabError(f"el nombre del equipo {role!r} no vale: tiene que ser texto")
+    for key in ("type", "stage", "networks"):
+        if key not in node:
+            raise LabError(f"el nodo {node.get('role')!r} no tiene '{key}', y es obligatorio")
     if role in roles:
         raise LabError(f"el nombre del equipo {role!r} está declarado dos veces: es el contrato de referencia")
     kind = node["type"]

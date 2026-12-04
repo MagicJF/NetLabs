@@ -1956,20 +1956,21 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
             "kind": "topology",
             "address_spaces": ["10.47.0.0/16"],
             "networks": [
-                {"name": "transito", "address": "10.47.0.0/24"},
                 {"name": "salida_wan", "address": "172.30.47.0/24", "shape": "cloud", "exit": True},
                 {"name": "lan", "address": "10.47.1.0/24"},
             ],
             "nodes": [
-                {"role": "rte1", "type": "router", "networks": ["transito", "salida_wan", "lan"],
+                {"role": "rte1", "type": "router", "networks": ["salida_wan", "lan"],
                  "resources": {"cores": 1, "memory": 256, "disk": 1}},
-                {"role": "swc1", "type": "switch", "networks": ["lan"],
+                # Un switch sin aparato declara una pata por puerto, y todas en su único
+                # dominio: es conmutación, no dos redes.
+                {"role": "swc1", "type": "switch", "networks": ["lan", "lan"],
                  "resources": {"cores": 1, "memory": 256, "disk": 1}},
                 {"role": "wsp1", "type": "workstation", "networks": ["lan"], "address": "dhcp",
                  "resources": {"cores": 1, "memory": 256, "disk": 1}},
             ],
             "links": [
-                {"a": {"node": "rte1", "port": 3}, "z": {"node": "swc1", "port": 1}},
+                {"a": {"node": "rte1", "port": 2}, "z": {"node": "swc1", "port": 1}},
                 {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
             ],
         }
@@ -1996,11 +1997,36 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "wsp1.*swc1.*no puede arrancar antes"):
             identity.validate(lab, entorno())
 
-    def test_un_cable_mal_escrito_se_explica_y_no_revienta(self):
-        # Derivar el orden no puede adelantarse a la comprobación que dice qué corregir:
-        # un cable con una punta que no es {node, port} se rechaza con su formato.
+    def test_un_cable_con_una_punta_que_no_es_texto_se_explica_y_no_revienta(self):
+        """`node` tiene que ser el nombre del equipo: una lista no sirve de clave.
+
+        Antes de decirlo, `orden_de_arranque` la usaba como clave del diccionario de
+        roles y reventaba con un `TypeError` que no dice qué corregir.
+        """
         lab = self._lab()
-        lab["links"][0] = {"a": "rte1", "z": {"node": "swc1", "port": 1}}
+        lab["links"][0]["a"]["node"] = ["rte1"]
         with self.assertRaisesRegex(identity.LabError, "la punta 'a' del cable 1 es"):
             identity.validate(lab, entorno())
 
+    def test_un_rol_que_no_es_texto_se_explica_y_no_revienta(self):
+        """El nombre del equipo es su identidad: una lista se rechaza con su motivo.
+
+        El rol es la clave con la que se consulta el orden derivado del cable; usarlo
+        tal cual reventaba antes de que `_validate_node` dijera qué corregir.
+        """
+        lab = self._lab()
+        lab["nodes"][2]["role"] = ["wsp1"]
+        lab["nodes"][2]["stage"] = 2
+        with self.assertRaisesRegex(identity.LabError, "tiene que ser texto"):
+            identity.validate(lab, entorno())
+
+    def test_un_cable_al_que_le_falta_un_lado_se_explica_y_no_revienta(self):
+        """Un cable sin `z` no tiene dos puntas: lo dice `_validate_links`, no un `KeyError`.
+
+        La forma del cable se comprueba antes de derivar el orden, que es lo que lee
+        las dos puntas.
+        """
+        lab = self._lab()
+        lab["links"][0].pop("z")
+        with self.assertRaisesRegex(identity.LabError, "necesita exactamente 'a' y 'z'"):
+            identity.validate(lab, entorno())
