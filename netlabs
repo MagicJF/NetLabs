@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PROPÓSITO:   el único punto de entrada del motor: `check`, `plan`, `apply`, `apply
-#              --site`, `destroy`, `docs`. Envuelve los libros de Ansible para que el
+# PROPÓSITO:   el único punto de entrada del motor: `check`, `plan`, `barrido`, `apply`,
+#              `apply --site`, `destroy`, `docs`. Envuelve los libros de Ansible para que el
 #              informe se guarde y para abrir, mientras dura, el camino hacia la red de
 #              gestión (un reenvío SSH por router, con puerto derivado de su vmid).
 # INVARIANTES: cada verbo escribe su salida real en logs/<lab>/ y devuelve el
@@ -30,6 +30,7 @@ sys.path.insert(0, str(MOTOR / "tools"))
 
 import checks  # noqa: E402
 import aseo  # noqa: E402
+import barrido  # noqa: E402
 import docs as docs_mod  # noqa: E402
 import identity  # noqa: E402
 import prepara  # noqa: E402
@@ -73,7 +74,7 @@ def _relativa(ruta: pathlib.Path) -> str:
         return str(ruta)
 
 
-def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
+def ansible(playbook: str, extra: dict, log: pathlib.Path, eco: bool = True) -> int:
     binario = shutil.which("ansible-playbook")
     if not binario:
         print("no encuentro ansible-playbook en el PATH: el motor lo necesita para ejecutar.")
@@ -106,7 +107,8 @@ def ansible(playbook: str, extra: dict, log: pathlib.Path) -> int:
         assert proceso.stdout is not None
         try:
             for linea in proceso.stdout:
-                print(linea, end="")
+                if eco:
+                    print(linea, end="")
                 salida.write(linea)
             return proceso.wait()
         finally:
@@ -398,6 +400,75 @@ def verbo_plan(lab: str) -> int:
     return codigo
 
 
+def verbo_barrido(lab: str) -> int:
+    """Contrasta el plano de gestión con lo que la ficha declara; no toca nada.
+
+    El acotamiento es la decisión: se sondean sólo las direcciones derivadas de los vmids
+    del rango del sitio, no el /16 entero. Un barrido a medias —el tope agotado— no da
+    verde aunque no encuentre nada: callarlo sería confundir «no hay» con «no lo miré».
+    """
+    ficha = RAIZ / "labs" / lab / f"{lab}.yml"
+    if lab.startswith("-"):
+        print(f"argumento desconocido para barrido: {lab}")
+        print(USO)
+        return 2
+    if not ficha.exists():
+        print(f"no hay laboratorio {lab!r}: falta {_relativa(ficha)}")
+        return 2
+    env = entorno()
+    candidatas = barrido.candidatos(env)
+    log = log_de("barrido", lab)
+    carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-barrido-", dir=os.environ.get("TMPDIR")))
+    destino = carpeta / "barrido.json"
+    print(f"barriendo {len(candidatas)} dirección(es) del plano de gestión "
+          f"({env['management']['address_space']}), vmid {env['vmids']['min']}..{env['vmids']['max']}; "
+          f"registro: {_relativa(log)}", flush=True)
+    try:
+        codigo = ansible("barrido.yml", {
+            "netlabs_lab": lab,
+            "netlabs_barrido_candidatos": candidatas,
+            "netlabs_barrido_paralelo": barrido.PARALELO,
+            "netlabs_barrido_lote": barrido.LOTE,
+            "netlabs_barrido_tope": barrido.TOPE_SEGUNDOS,
+            "barrido_out": destino,
+        }, log, eco=False)
+        if codigo != 0 or not destino.exists():
+            print(f"el barrido no terminó (código {codigo}): mira {_relativa(log)}")
+            return 1
+        datos = json.loads(destino.read_text())
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
+
+    declarados = datos.get("declarados") or []
+    vista = datos.get("vista") or []
+    servicio = barrido.servicio_del_sitio(env, vista)
+    encontrados = barrido.encontrados_de(datos.get("respuestas") or [],
+                                         vista, declarados, servicio=servicio)
+    informe = barrido.contrasta(declarados, encontrados,
+                                sondeadas=datos.get("sondeadas_direcciones") or [],
+                                candidatas=candidatas)
+    texto = barrido.formatea(
+        informe,
+        espacio=env["management"]["address_space"],
+        vmid_min=int(env["vmids"]["min"]), vmid_max=int(env["vmids"]["max"]),
+        candidatas=len(candidatas),
+        sondeadas=int(datos.get("sondeadas") or 0),
+        sin_sondear=int(datos.get("sin_sondear") or 0),
+        cortado=bool(datos.get("cortado")),
+        vista_error=str(datos.get("vista_error") or ""),
+    )
+    print("\n" + texto)
+    # El registro guarda la ejecución de Ansible y, detrás, el informe: quien lo lea mañana
+    # tiene el mismo texto que dio la consola, no una reconstrucción.
+    with log.open("a") as salida:
+        salida.write("\n" + texto + "\n")
+    print(f"\ninforme: {_relativa(log)}")
+    if (informe["hallazgos"] or datos.get("cortado")
+            or int(datos.get("sin_sondear") or 0) or datos.get("vista_error")):
+        return 1
+    return 0
+
+
 def verbo_apply(lab: str) -> int:
     env = entorno()
     log = log_de("apply", lab)
@@ -575,6 +646,7 @@ USO = """uso:
   ./netlabs check
   ./netlabs docs [--check]
   ./netlabs plan <laboratorio>
+  ./netlabs barrido <laboratorio>
   ./netlabs apply <laboratorio>
   ./netlabs apply --site
   ./netlabs destroy <laboratorio>
@@ -620,6 +692,8 @@ def main(argv: list[str]) -> int:
         return verbo_docs("--check" in resto)
     if verbo == "plan" and resto:
         return verbo_plan(resto[0])
+    if verbo == "barrido" and resto:
+        return verbo_barrido(resto[0])
     if verbo == "apply":
         return verbo_apply_site() if resto and resto[0] == "--site" else (
             verbo_apply(resto[0]) if resto else (print(USO) or 2))

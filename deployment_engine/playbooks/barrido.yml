@@ -1,0 +1,39 @@
+# PROPÓSITO:   `barrido <lab>`: el contraste acotado entre lo que el sitio pudo haber
+#              dado en el plano de gestión y lo que la ficha declara. Sólo lectura: no
+#              borra, no escribe en el hipervisor ni en la vista.
+# INVARIANTES: el rango del sondeo sale de `vmids.min..vmids.max` de `netlabs.yml`; no se
+#              recorre el /16 entero. Si el tope de tiempo se agota, la salida dice
+#              cuántas direcciones quedaron sin sondear y el verbo no da verde.
+# VER:         docs/decisiones/0048-el-barrido-acotado-del-plano-de-gestion.md;
+#              docs/diseno.md §3.3, §7.1
+
+- name: netlabs · barrido
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    raiz: "{{ playbook_dir | dirname | dirname }}"
+    # El sitio contra el que se despliega: el repositorio por defecto, o la
+    # carpeta que `./netlabs --sitio` señaló. Los laboratorios son siempre
+    # los del repositorio.
+    sitio_dir: "{{ netlabs_sitio_dir | default(raiz) }}"
+    env: "{{ lookup('file', sitio_dir ~ '/netlabs.yml') | from_yaml }}"
+    secrets: "{{ lookup('file', sitio_dir ~ '/secrets.yml') | from_yaml }}"
+    lab: "{{ lookup('file', raiz ~ '/labs/' ~ netlabs_lab ~ '/' ~ netlabs_lab ~ '.yml') | from_yaml }}"
+    # La puerta al interior es la de siempre (`interior_ssh.yml` la exige): sin la clave
+    # y el puerto del túnel, la primera tanda falla antes de sondear nada. Salen del
+    # sitio, igual que en `apply`, `destroy` y `site`; aquí no se escriben otra vez.
+    clave: "{{ env.management.tunnel.key | expanduser }}"
+    puerto: "{{ env.management.tunnel.local_ssh_port }}"
+    aterriza_el_tunel: "{{ env.management.tunnel.bind | default('127.0.0.1', true) }}"
+    # El ritmo lo decide quien llama (la capa pura, `barrido.py`), y aquí sólo se recibe:
+    # el número no se escribe dos veces.
+    barrido_candidatos: "{{ netlabs_barrido_candidatos }}"
+    barrido_paralelo: "{{ netlabs_barrido_paralelo | default(32) | int }}"
+    barrido_lote: "{{ netlabs_barrido_lote | default(1000) | int }}"
+    barrido_tope: "{{ netlabs_barrido_tope | default(600) | int }}"
+    barrido_vista: "{{ netlabs_barrido_vista | default(true) }}"
+  tasks:
+    - include_tasks: ../tasks/puerta_de_secrets.yml
+
+    - include_tasks: ../tasks/barrido.yml

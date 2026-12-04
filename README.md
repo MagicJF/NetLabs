@@ -61,6 +61,7 @@ Tomar un Proxmox recién instalado y dejarlo desplegando, paso a paso, en
 
 ```
 ./netlabs plan    <lab>     # qué haría, sin tocar el mundo
+./netlabs barrido <lab>     # qué hay en el plano de gestión que no está declarado
 ./netlabs apply   <lab>     # lo hace y termina demostrando servicio
 ./netlabs destroy <lab>     # lo retira; nunca toca lo ajeno
 ./netlabs apply   --site    # converge el plano de gestión

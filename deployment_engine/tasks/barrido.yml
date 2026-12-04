@@ -1,0 +1,129 @@
+# PROPÓSITO:   el barrido acotado del plano de gestión, a demanda y de sólo lectura:
+#              contrasta lo que el sitio pudo haber dado (las direcciones derivadas de los
+#              vmids de su rango) con lo que responde y con lo que la ficha declara.
+#              No borra, no da de alta y no escribe en nada: nombra lo que sobra.
+# INVARIANTES: una sola puerta —SSH al invitado de gestión, la de interior_ssh.yml—,
+#              sin abrir una sexta vía. El invitado es también la vista: su API se llama
+#              por la misma puerta, como en la quinta vía del diseño.
+#              Si el tope de tiempo se agota, se dice cuántas direcciones quedaron sin
+#              sondear; un barrido incompleto no se da por bueno.
+#              De la vista sólo salen dirección, nombre y marca: la ficha trae credenciales
+#              y este barrido no las necesita.
+# LÍMITES:     no decide qué hacer con un hallazgo; eso lo dice `barrido.py` y lo lee una
+#              persona. La vista es opcional: si no se puede leer, se dice y el contraste
+#              de la marca queda sin juzgar, no en falso.
+# VER:         docs/decisiones/0048-el-barrido-acotado-del-plano-de-gestion.md;
+#              docs/diseno.md §3.3, §7.1
+
+- name: barrido · de cero y con el reloj en marcha
+  ansible.builtin.set_fact:
+    barrido_respuestas: []
+    # Lo que de verdad se llegó a mirar, no lo que se quiso mirar: una tanda cortada por
+    # el tope deja aquí sólo las direcciones cuyo ping llegó a correr.
+    barrido_sondeadas_lista: []
+    barrido_cortado: false
+    barrido_inicio: "{{ lookup('pipe', 'date +%s') | int }}"
+    barrido_vista_obj: []
+    barrido_vista_error: ""
+
+# --- lo que la ficha declara, en el plano de gestión -------------------------
+# Se calcula con el mismo plan que `apply`, y por eso los vmids son los de verdad —los
+# que ya tienen los invitados del pool— y no una suposición: un nodo sin desplegar entra
+# con el vmid que le tocaría, y su ausencia se dirá como «declarado que no responde».
+- include_tasks: world.yml
+
+- name: barrido · el plan de la ficha
+  ansible.builtin.set_fact:
+    barrido_plan: "{{ world | netlabs_plan(lab, env) }}"
+
+- name: barrido · lo declarado que cae en el plano de gestión
+  ansible.builtin.set_fact:
+    barrido_declarados: "{{ barrido_plan | netlabs_barrido_declarados(env) }}"
+
+# --- el sondeo ---------------------------------------------------------------
+# En tandas: la lista entera viaja por la entrada estándar de una sesión SSH, y una lista
+# de decenas de miles de direcciones en una sola orden se acerca al límite de un argumento
+# del núcleo. Cada tanda es un `xargs -P` acotado con su propio tope de tiempo.
+- name: barrido · las direcciones candidatas, en tandas
+  include_tasks: barrido_tanda.yml
+  loop: "{{ barrido_candidatos | batch(barrido_lote | int) }}"
+  loop_control:
+    label: "{{ item | length }} dirección(es)"
+  when: >-
+    not (barrido_cortado | bool)
+    and ((lookup('pipe', 'date +%s') | int) - (barrido_inicio | int)) < (barrido_tope | int)
+
+- name: barrido · lo que se sondeó y lo que quedó sin sondear
+  ansible.builtin.set_fact:
+    barrido_sin_sondear: >-
+      {{ (barrido_candidatos | length)
+         - (barrido_sondeadas_lista | unique | length) }}
+    barrido_cortado: >-
+      {{ (barrido_cortado | bool)
+         or ((barrido_candidatos | length)
+             - (barrido_sondeadas_lista | unique | length)) > 0 }}
+
+# --- la vista, si se puede ---------------------------------------------------
+# La marca del motor (`netlabs lab=…`) sólo la dice la vista. Se lee por la misma puerta,
+# con la puerta de la quinta vía (`netxms_entrar.yml`), y si no contesta no se inventa:
+# el contraste de la marca queda «sin juzgar» y el informe lo dice.
+- name: barrido · leer la vista para saber nombres y marcas
+  when: barrido_vista | default(true) | bool
+  block:
+    - include_tasks: netxms_entrar.yml
+
+    - name: barrido · el censo de equipos de la vista
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "barrido · el censo de la vista"
+        interior_salto: false
+        objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+        interior_escribe: false
+        interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_censo_cuerpo }}"
+        interior_imprime: false
+        comando: "{{ netxms_api | netlabs_netxms_censo_cmd }}"
+
+    - name: barrido · lo que la vista tiene
+      ansible.builtin.set_fact:
+        barrido_censo: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+    - name: barrido · los números de objeto que hay que pedir
+      ansible.builtin.set_fact:
+        barrido_vista_ids: "{{ barrido_censo | netlabs_barrido_ids }}"
+
+    # Las fichas traen las credenciales de cada equipo: la tarea que las pide y la que
+    # las reúne ya se callan (`no_log`); de aquí sólo sale el resumen de tres campos.
+    - name: barrido · las fichas de la vista
+      include_tasks: netxms_fichas.yml
+      vars:
+        netxms_fichas_ids: "{{ barrido_vista_ids }}"
+        netxms_fichas_que: "barrido · las fichas de la vista"
+      when: barrido_vista_ids | length > 0
+
+    - name: barrido · sólo dirección, nombre y marca
+      ansible.builtin.set_fact:
+        barrido_vista_obj: >-
+          {{ (netxms_fichas_detalle | default([], true))
+             | netlabs_barrido_vista(env.management.address_space) }}
+  rescue:
+    - name: barrido · la vista no se pudo leer
+      ansible.builtin.set_fact:
+        barrido_vista_error: >-
+          {{ ansible_failed_result.msg | default('la vista no contestó', true)
+             | netlabs_saneado(secrets) }}
+
+- name: barrido · guardar el resultado para quien lo pidió
+  ansible.builtin.copy:
+    content: >-
+      {{ {'respuestas': barrido_respuestas | unique,
+          'sondeadas': barrido_sondeadas_lista | unique | length,
+          'sondeadas_direcciones': barrido_sondeadas_lista | unique,
+          'sin_sondear': barrido_sin_sondear | int,
+          'cortado': barrido_cortado | bool,
+          'declarados': barrido_declarados,
+          'vista': barrido_vista_obj,
+          'vista_error': barrido_vista_error} | to_nice_json }}
+    dest: "{{ barrido_out }}"
+    mode: "0600"
+  changed_when: false
+  when: barrido_out is defined
