@@ -348,8 +348,6 @@ nodes:
   # llevan el mismo agente, ya iban con 256 y nunca fallaron: la cifra es la que este mismo
   # laboratorio ya tiene probada, no una nueva que haya que adivinar.
   - role: wsp1
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     reserve: 10.50.55.50
@@ -357,8 +355,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp2
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ventas]
     reserve: 10.50.55.51
@@ -366,8 +362,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp3
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     reserve: 10.50.66.50
@@ -375,8 +369,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp4
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ny_ingenieria]
     reserve: 10.50.66.51
@@ -384,8 +376,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp5
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     reserve: 10.60.55.50
@@ -393,8 +383,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp6
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ventas]
     reserve: 10.60.55.51
@@ -402,8 +390,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp7
-    stage: 4
-    after: [swa4]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     reserve: 10.60.66.50
@@ -411,8 +397,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp8
-    stage: 4
-    after: [swa4]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [tk_ingenieria]
     reserve: 10.60.66.51
@@ -421,8 +405,6 @@ nodes:
 
   # --- los servidores: un servicio por departamento, con dirección propia -----------
   - role: svs1                    # el servidor de Sales en Nueva York
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 4}
     networks: [ny_ventas]
     address: 10.50.55.10/24
@@ -430,8 +412,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: svs2                    # el servidor de Engineering en Nueva York
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 4}
     networks: [ny_ingenieria]
     address: 10.50.66.10/24
@@ -439,8 +419,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: svs3                    # el servidor de Sales en Tokio
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 256, disk: 4}
     networks: [tk_ventas]
     address: 10.60.55.10/24
@@ -448,8 +426,6 @@ nodes:
     # agente de la vista, no un simple «responde / no responde».
 
   - role: svs4                    # el servidor de Engineering en Tokio
-    stage: 4
-    after: [swa4]
     resources: {cores: 1, memory: 256, disk: 4}
     networks: [tk_ingenieria]
     address: 10.60.66.10/24

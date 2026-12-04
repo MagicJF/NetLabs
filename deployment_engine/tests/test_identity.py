@@ -1943,3 +1943,62 @@ class ElAgenteDeLaVista(unittest.TestCase):
 
     def _nodo_de(self, lab, role):
         return next(n for n in lab["nodes"] if n["role"] == role)
+
+
+class ElOrdenLoDiceElCable(unittest.TestCase):
+    """Lo que el cable sabe del orden de arranque, sin preguntarlo (ADR 0047)."""
+
+    def _lab(self):
+        # El router de borde sale a la red pública, el switch cuelga de él y el puesto,
+        # del switch. Ningún nodo declara etapa: es el caso de una ficha nueva.
+        return {
+            "lab": "x_orden",
+            "kind": "topology",
+            "address_spaces": ["10.47.0.0/16"],
+            "networks": [
+                {"name": "transito", "address": "10.47.0.0/24"},
+                {"name": "salida_wan", "address": "172.30.47.0/24", "shape": "cloud", "exit": True},
+                {"name": "lan", "address": "10.47.1.0/24"},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["transito", "salida_wan", "lan"],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+                {"role": "swc1", "type": "switch", "networks": ["lan"],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+                {"role": "wsp1", "type": "workstation", "networks": ["lan"], "address": "dhcp",
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 3}, "z": {"node": "swc1", "port": 1}},
+                {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
+            ],
+        }
+
+    def test_un_nodo_final_arranca_despues_del_equipo_de_red_que_le_da_la_red(self):
+        by = {n["role"]: n for n in identity.normalizar(self._lab())["nodes"]}
+        self.assertEqual(by["wsp1"]["stage"], 2)
+        self.assertEqual(by["wsp1"]["after"], ["swc1"])
+        # Entre dos equipos de red el cable no dice quién manda: son vecinos, no deudores.
+        self.assertEqual(by["rte1"]["stage"], 1)
+        self.assertEqual(by["swc1"]["stage"], 1)
+        self.assertNotIn("after", by["swc1"])
+        self.assertNotIn("after", by["rte1"])
+
+    def test_lo_declarado_manda_y_puede_retrasar_un_nodo(self):
+        lab = self._lab()
+        lab["nodes"][2]["stage"] = 4
+        by = {n["role"]: n for n in identity.normalizar(lab)["nodes"]}
+        self.assertEqual(by["wsp1"]["stage"], 4)
+
+    def test_declarar_una_etapa_antes_que_quien_le_da_la_red_se_rechaza(self):
+        lab = self._lab()
+        lab["nodes"][2]["stage"] = 1
+        with self.assertRaisesRegex(identity.LabError, "wsp1.*swc1.*no puede arrancar antes"):
+            identity.validate(lab, entorno())
+
+    def test_las_fichas_del_repositorio_declaran_lo_que_el_cable_dice(self):
+        # Si una ficha declara una etapa que el cable contradice, esto lo enseña antes de
+        # desplegar: la declaración puede retrasar, nunca adelantar al que da la red.
+        for ficha in sorted((RAIZ / "labs").glob("*/*.yml")):
+            lab = yaml.safe_load(ficha.read_text())
+            identity.validate(lab, entorno())

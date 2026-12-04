@@ -353,80 +353,56 @@ nodes:
   # no está en el repositorio de fábrica y su `apt-get install` no cabe en 128. Esa cifra
   # está medida, no supuesta.
   - role: wsp1
-    stage: 4
-    after: [swa1]
     networks: [ny_ventas]
     reserve: 10.80.55.50
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
 
   - role: wsp2
-    stage: 4
-    after: [swa1]
     networks: [ny_ventas]
     reserve: 10.80.55.51
 
   - role: wsp3
-    stage: 4
-    after: [swa2]
     networks: [ny_ingenieria]
     reserve: 10.80.66.50
 
   - role: wsp4
-    stage: 4
-    after: [swa2]
     networks: [ny_ingenieria]
     reserve: 10.80.66.51
 
   - role: wsp5
-    stage: 4
-    after: [swa3]
     networks: [tk_ventas]
     reserve: 10.81.55.50
 
   - role: wsp6
-    stage: 4
-    after: [swa3]
     networks: [tk_ventas]
     reserve: 10.81.55.51
 
   - role: wsp7
-    stage: 4
-    after: [swa4]
     networks: [tk_ingenieria]
     reserve: 10.81.66.50
 
   - role: wsp8
-    stage: 4
-    after: [swa4]
     networks: [tk_ingenieria]
     reserve: 10.81.66.51
 
   # --- los servidores: un servicio por departamento, con dirección propia -----------
   - role: svs1                    # el servidor de Sales en Nueva York
-    stage: 4
-    after: [swa1]
     resources: {disk: 4}
     networks: [ny_ventas]
     address: 10.80.55.10/24
 
   - role: svs2                    # el servidor de Engineering en Nueva York
-    stage: 4
-    after: [swa2]
     resources: {disk: 4}
     networks: [ny_ingenieria]
     address: 10.80.66.10/24
 
   - role: svs3                    # el servidor de Sales en Tokio
-    stage: 4
-    after: [swa3]
     resources: {disk: 4}
     networks: [tk_ventas]
     address: 10.81.55.10/24
 
   - role: svs4                    # el servidor de Engineering en Tokio
-    stage: 4
-    after: [swa4]
     resources: {disk: 4}
     networks: [tk_ingenieria]
     address: 10.81.66.10/24

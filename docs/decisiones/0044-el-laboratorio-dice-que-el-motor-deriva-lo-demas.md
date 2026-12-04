@@ -43,7 +43,7 @@ saberlo.
 en la red del cable o en otra), `reserve`, las direcciones fijas y el orden de arranque
 (`stage`/`after`). El orden sí es derivable del cableado —un puesto va después del router que le
 da DHCP—, pero cambia cuándo crea y cuándo configura el motor: va en su propia rama y con su
-propio ADR, no de polizón en éste.
+propio ADR, no de polizón en éste. Ya está: **ADR 0047**.
 
 ## Alternativa descartada
 
