@@ -1488,6 +1488,22 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         ops = converge.ros_ops(nodo, actual, "clave")
         self.assertEqual([o["path"] for o in ops if "/firewall" in o["path"]], [])
 
+    def test_renombrar_una_boca_no_duplica_la_publicacion_que_ya_lleva(self):
+        """La publicación que ya entra por `ether1` no se da de alta otra vez en `sfp1`.
+
+        Demuestra el hallazgo de la revisión: la lectura tras la renombrada sólo
+        actualizaba `out-interface`, así que una publicación que entraba por la boca
+        renombrada se veía distinta y el plan borraba y creaba una regla sana.
+        """
+        nodo = self.nodo({"nat": [{"in": "lan1", "protocol": "tcp", "dst_port": 443,
+                                   "to": "10.44.1.10"}]})
+        actual = self.lectura(nat=[{
+            ".id": "*n", "comment": "netlabs-publica tcp/443", "chain": "dstnat",
+            "action": "dst-nat", "in-interface": "ether1", "protocol": "tcp",
+            "dst-port": "443", "to-addresses": "10.44.1.10"}])
+        ops = converge.ros_ops(nodo, actual, "clave")
+        self.assertEqual([o["path"] for o in ops if "/firewall" in o["path"]], [])
+
     def test_renombrar_una_boca_no_reescribe_su_servidor_de_direcciones(self):
         """El servidor DHCP que ya vive en `ether1` no se reprograma sobre `sfp1`."""
         nodo = self.nodo({
@@ -3421,6 +3437,34 @@ class LaTraduccionDeLaSalida(unittest.TestCase):
         actual = [{"chain": "srcnat", "action": "masquerade", "out-interface": "ether2",
                    "src-address": "192.0.2.0/24", "comment": "netlabs-salida", ".id": "*1"}]
         ops = converge._nat_ops(self.nodo(), [{"out": "salida"}], actual)
+        self.assertEqual([o["method"] for o in ops], ["PUT", "DELETE"])
+        self.assertEqual(ops[1]["path"], "/rest/ip/firewall/nat/*1")
+
+    def test_una_publicacion_bien_escrita_no_se_vuelve_a_escribir(self):
+        """La publicación que ya hace lo declarado no se toca: es la idempotencia del `apply`."""
+        actual = [{"chain": "dstnat", "action": "dst-nat", "in-interface": "ether1",
+                   "protocol": "tcp", "dst-port": "443", "to-addresses": "10.20.66.10",
+                   "comment": "netlabs-publica tcp/443", ".id": "*1"}]
+        self.assertEqual(
+            converge._nat_ops(self.nodo(),
+                              [{"in": "lan", "protocol": "tcp", "dst_port": 443,
+                                "to": "10.20.66.10"}], actual),
+            [])
+
+    def test_una_publicacion_con_una_condicion_de_mas_se_reemplaza(self):
+        """Una condición que la declaración no pide limita el acceso y se retira.
+
+        Demuestra el hallazgo de la revisión: una regla propia con un `src-address`
+        coincidía en pata, protocolo y puerto y se daba por buena, así que el servicio
+        quedaba accesible sólo desde ese origen y el `apply` terminaba sin repararlo.
+        """
+        actual = [{"chain": "dstnat", "action": "dst-nat", "in-interface": "ether1",
+                   "protocol": "tcp", "dst-port": "443", "to-addresses": "10.20.66.10",
+                   "src-address": "192.0.2.0/24", "comment": "netlabs-publica tcp/443",
+                   ".id": "*1"}]
+        ops = converge._nat_ops(self.nodo(),
+                                [{"in": "lan", "protocol": "tcp", "dst_port": 443,
+                                  "to": "10.20.66.10"}], actual)
         self.assertEqual([o["method"] for o in ops], ["PUT", "DELETE"])
         self.assertEqual(ops[1]["path"], "/rest/ip/firewall/nat/*1")
 

@@ -394,6 +394,7 @@ def _cambios_de_nombre(node: dict, interfaces: list | None) -> dict[str, str]:
 _CITAS_DE_INTERFAZ = (("addresses", "interface"),
                       ("bridge_ports", "interface"),
                       ("dhcp_servers", "interface"),
+                      ("nat", "in-interface"),
                       ("nat", "out-interface"),
                       # El filtro cita la boca por su nombre en las dos direcciones; si
                       # el mismo plan la renombra, comparar con el nombre viejo rehace
@@ -1202,6 +1203,30 @@ def _nat_ops(node: dict, declaradas: list, actuales: list) -> list[dict]:
     nuestras = [r for r in actuales if str(r.get("comment", "")).startswith(PREFIX)]
     sin_reclamar = list(nuestras)
     for item in declaradas:
+        if "in" in item:
+            # Publicar: lo que llega por una pata se entrega a un equipo de dentro. La
+            # regla vive en `dstnat` y no toca la salida; se reconoce por lo que HACE
+            # —pata, protocolo, puerto y destino—, no por su identificador.
+            cuerpo = {"chain": "dstnat", "action": "dst-nat",
+                      "in-interface": interface_of(node, item["in"]),
+                      "protocol": item["protocol"], "dst-port": str(item["dst_port"]),
+                      "to-addresses": item["to"],
+                      "comment": f"{PREFIX}publica {item['protocol']}/{item['dst_port']}"}
+            if "to_port" in item:
+                cuerpo["to-ports"] = str(item["to_port"])
+            igual = next((r for r in sin_reclamar if _es_la_publicacion(r, cuerpo)), None)
+            if igual is not None:
+                sin_reclamar.remove(igual)
+                if str(igual.get("disabled", "false")).lower() in ("true", "yes"):
+                    ops.append({"method": "PATCH",
+                                "path": f"/rest/ip/firewall/nat/{igual['.id']}",
+                                "body": {"disabled": "no"},
+                                "effect": f"volver a publicar {item['protocol']}/{item['dst_port']}"})
+                continue
+            ops.append({"method": "PUT", "path": "/rest/ip/firewall/nat", "body": cuerpo,
+                        "effect": (f"publicar {item['protocol']}/{item['dst_port']} por "
+                                   f"{item['in']} hacia {item['to']}")})
+            continue
         iface = interface_of(node, item["out"])
         if iface is None:
             raise LabError(
@@ -1377,6 +1402,24 @@ def _firewall_ops(node: dict, declarado: dict, actuales: list) -> list[dict]:
                         "tras_restricciones": True,
                         "effect": f"se retira una regla propia de {cadena} para rehacer el filtro"})
     return ops
+
+
+def _es_la_publicacion(regla: dict, cuerpo: dict) -> bool:
+    """Si la regla que hay ya hace exactamente lo que la publicación pide."""
+    campos = ("chain", "action", "in-interface", "protocol", "dst-port", "to-addresses")
+    for campo in campos:
+        if str(regla.get(campo, "")).strip().lower() != str(cuerpo[campo]).strip().lower():
+            return False
+    # Una condición que la publicación no pide —un `src-address`, un `dst-address`—
+    # limita a quién llega el servicio, y el motor no la escribe: con ella puesta la
+    # regla no publica lo declarado, aunque coincida en pata, protocolo y puerto. Se
+    # reemplaza, igual que se hace con la salida.
+    for campo in CONDICIONES_NAT:
+        if campo in campos:
+            continue
+        if str(regla.get(campo) or "").strip():
+            return False
+    return (str(regla.get("to-ports", "")).strip() == str(cuerpo.get("to-ports", "")).strip())
 
 
 def _dns_ops(declarado: dict, actual: dict, entorno: dict | None) -> list[dict]:
