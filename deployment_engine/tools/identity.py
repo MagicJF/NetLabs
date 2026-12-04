@@ -862,6 +862,22 @@ def _es_de_red(node: dict) -> bool:
     return bool(TYPES.get(tipo, {}).get("network_device"))
 
 
+def _punta(link, lado: str):
+    """El rol de una punta, o `None` si el cable no tiene esa forma.
+
+    Un cable mal escrito —una punta que no es un mapa, un lado que falta— no se adivina
+    aquí: se deja pasar para
+    que `_validate_links` lo explique con el formato que espera, en vez de reventar
+    con un `AttributeError` que no dice qué corregir.
+    """
+    if not isinstance(link, dict):
+        return None
+    punta = link.get(lado)
+    if not isinstance(punta, dict):
+        return None
+    return punta.get("node")
+
+
 def _etapa(valor, defecto: int) -> int:
     """La etapa declarada si vale; si no, la que pide el cable."""
     if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 1:
@@ -886,10 +902,7 @@ def orden_de_arranque(lab: dict) -> dict:
                if isinstance(n, dict) and isinstance(n.get("role"), str)}
     proveedores = {role: set() for role in by_role}
     for link in lab.get("links") or []:
-        if not isinstance(link, dict):
-            continue
-        a = (link.get("a") or {}).get("node")
-        z = (link.get("z") or {}).get("node")
+        a, z = _punta(link, "a"), _punta(link, "z")
         if a not in by_role or z not in by_role:
             continue
         if _es_de_red(by_role[a]) and not _es_de_red(by_role[z]):
@@ -913,7 +926,7 @@ def _validate_orden(lab: dict) -> None:
     """Un nodo no arranca antes que el equipo de red que le da la dirección."""
     by_role = {n["role"]: n for n in lab["nodes"]}
     for link in lab.get("links") or []:
-        a, z = link["a"]["node"], link["z"]["node"]
+        a, z = _punta(link, "a"), _punta(link, "z")
         for proveedor, deudor in ((a, z), (z, a)):
             if proveedor not in by_role or deudor not in by_role:
                 continue

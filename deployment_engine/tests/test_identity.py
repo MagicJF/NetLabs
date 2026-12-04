@@ -1996,6 +1996,14 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "wsp1.*swc1.*no puede arrancar antes"):
             identity.validate(lab, entorno())
 
+    def test_un_cable_mal_escrito_se_explica_y_no_revienta(self):
+        # Derivar el orden no puede adelantarse a la comprobación que dice qué corregir:
+        # un cable con una punta que no es {node, port} se rechaza con su formato.
+        lab = self._lab()
+        lab["links"][0] = {"a": "rte1", "z": {"node": "swc1", "port": 1}}
+        with self.assertRaisesRegex(identity.LabError, "la punta 'a' del cable 1 es"):
+            identity.validate(lab, entorno())
+
     def test_las_fichas_del_repositorio_declaran_lo_que_el_cable_dice(self):
         # Si una ficha declara una etapa que el cable contradice, esto lo enseña antes de
         # desplegar: la declaración puede retrasar, nunca adelantar al que da la red.
