@@ -12,6 +12,7 @@ import sys
 import ipaddress
 import math
 import unittest
+import xml.etree.ElementTree
 
 import yaml
 
@@ -901,6 +902,47 @@ class TestLosCablesNoTachanElPlano(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
+    """Dos cables que se cruzan no se empalman: el de arriba salta con un arco.
+
+    Un cruce dibujado como una cruz se lee como un empalme, y un plano de cableado dice
+    lo contrario: por ahí pasan dos cables, no uno que gira. El puente es la marca que
+    lo distingue sin escribir nada.
+    """
+
+    def test_el_cable_de_arriba_salta_sobre_el_de_abajo(self):
+        abajo = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
+        dibujo = plano._con_puentes([(50.0, -40.0), (50.0, 40.0)], abajo)
+        self.assertIn("A4.5,4.5", dibujo, "el cruce no lleva puente")
+        # El arco empieza y acaba a un radio del cruce, no en él: si no, el puente se
+        # dibuja encima del otro cable y sigue pareciendo un empalme.
+        self.assertIn("L50.0,-4.5", dibujo)
+        self.assertIn("50.0,4.5", dibujo)
+
+    def test_dos_cables_que_comparten_punta_no_se_puentean(self):
+        # Los dos salen del mismo switch: se tocan en la punta, no se cruzan.
+        salida = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
+        dibujo = plano._con_puentes([(0.0, 0.0), (0.0, 100.0)], salida)
+        self.assertEqual("", dibujo)
+
+    def test_un_cable_solo_no_lleva_puentes(self):
+        self.assertEqual("", plano._con_puentes([(0.0, 0.0), (10.0, 0.0)], []))
+
+    def test_el_plano_del_laboratorio_sigue_siendo_svg_valido(self):
+        # El puente cambia `<polyline>` por `<path>`: el dibujo tiene que seguir siendo
+        # un SVG que se abre, y con los mismos cables que antes.
+        svg = plano.plano(laboratorio(), modo="topologia")
+        arbol = xml.etree.ElementTree.fromstring(svg)
+        self.assertEqual("svg", arbol.tag.split("}")[-1])
+        cables = [g for g in arbol.iter()
+                  if (g.get("class") or "") == "cable"]
+        self.assertTrue(cables)
+        for g in cables:
+            # Un cable es un trazo —recto o con puentes—, y sus rótulos al lado.
+            trazos = [c for c in g if c.tag.split("}")[-1] in ("polyline", "path", "line")]
+            self.assertEqual(1, len(trazos), "un cable quedó con dos trazos")
+
 
 class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
     """El plano va, además, como fichero `.svg` al lado de la página del laboratorio.

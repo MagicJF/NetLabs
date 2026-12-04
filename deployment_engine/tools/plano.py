@@ -1813,7 +1813,7 @@ def _plano_anidado(lab: dict) -> str:
          f'font-size="11.5" fill="{TENUE}">'
          f'{_esc(" · ".join(_bloque(s) for s in lab.get("address_spaces") or []))}</text>'),
         f'<g transform="translate({dx:.1f},{dy:.1f})">',
-        *piezas,
+        *_puentes_de_cables(piezas),
         *textos,
         "</g>",
         "</svg>",
@@ -2261,6 +2261,101 @@ def _codo(puntos: list[tuple[float, float]], discontinua: bool = False) -> str:
             f'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"{guion}/>')
 
 
+# Un cable no se empalma con otro: pasan por el mismo sitio, no se tocan. Donde dos
+# cables se cruzan se dibuja un puentecito —el de arriba salta al de abajo—, que es como
+# se lee un plano de cableado y como se distingue un cruce de un empalme. Sin él, dos
+# cables que se cruzan en ángulo recto parecen uno solo que gira.
+_PUENTE_RADIO = 4.5
+_CABLE_RX = re.compile(r'(<g class="cable"[^>]*>)(<polyline points="([^"]*)"[^>]*/>)(</g>)')
+
+
+def _tramos_de(puntos: list[tuple[float, float]]):
+    """Los tramos rectos de un recorrido, en pares de punta a punta."""
+    return [(puntos[i], puntos[i + 1]) for i in range(len(puntos) - 1)
+            if puntos[i] != puntos[i + 1]]
+
+
+def _cruces(propios, ajenos, radio: float = _PUENTE_RADIO):
+    """Dónde un cable se cruza de verdad con otro ya dibujado.
+
+    Sólo cuenta el cruce perpendicular y por dentro de los dos tramos: dos cables que
+    comparten una punta —los dos que salen del mismo switch— se tocan, no se cruzan, y
+    un puente ahí sería un bulto que no dice nada.
+    """
+    cruces = []
+    for (a0, a1) in propios:
+        for (b0, b1) in ajenos:
+            horizontal = abs(a0[1] - a1[1]) < 0.5
+            vertical = abs(a0[0] - a1[0]) < 0.5
+            if horizontal and abs(b0[0] - b1[0]) < 0.5:
+                x, y = b0[0], a0[1]
+                dentrox = min(a0[0], a1[0]) + radio < x < max(a0[0], a1[0]) - radio
+                dentroy = min(b0[1], b1[1]) + radio < y < max(b0[1], b1[1]) - radio
+            elif vertical and abs(b0[1] - b1[1]) < 0.5:
+                x, y = a0[0], b0[1]
+                dentrox = min(b0[0], b1[0]) + radio < x < max(b0[0], b1[0]) - radio
+                dentroy = min(a0[1], a1[1]) + radio < y < max(a0[1], a1[1]) - radio
+            else:
+                continue
+            if dentrox and dentroy:
+                cruces.append((x, y))
+    return cruces
+
+
+def _con_puentes(puntos: list[tuple[float, float]], ajenos) -> str:
+    """El recorrido, con un arco en cada cruce con los cables que ya estaban."""
+    if not ajenos:
+        return ""
+    cruces = _cruces(_tramos_de(puntos), ajenos)
+    if not cruces:
+        return ""
+    r = _PUENTE_RADIO
+    partes = [f"M{puntos[0][0]:.1f},{puntos[0][1]:.1f}"]
+    for (ini, fin) in _tramos_de(puntos):
+        largo = abs(fin[0] - ini[0]) + abs(fin[1] - ini[1])
+        if largo == 0:
+            continue
+        ux = (fin[0] - ini[0]) / largo
+        uy = (fin[1] - ini[1]) / largo
+        # Los cruces de este tramo, en el orden en que se recorren.
+        en_tramo = []
+        for (x, y) in cruces:
+            d = (x - ini[0]) * ux + (y - ini[1]) * uy
+            if 0 < d < largo:
+                en_tramo.append((d, x, y))
+        en_tramo.sort()
+        ultimo = 0.0
+        for (d, x, y) in en_tramo:
+            if d - r < ultimo:      # dos cruces más juntos que un puente: uno solo
+                continue
+            partes.append(f"L{ini[0] + ux * (d - r):.1f},{ini[1] + uy * (d - r):.1f}")
+            partes.append(f"A{r},{r} 0 0 1 {ini[0] + ux * (d + r):.1f},{ini[1] + uy * (d + r):.1f}")
+            ultimo = d + r
+        partes.append(f"L{fin[0]:.1f},{fin[1]:.1f}")
+    return (f'<path d="{" ".join(partes)}" fill="none" stroke="{LINEA}" stroke-width="1.6" '
+            'stroke-linejoin="round" stroke-linecap="round"/></g>')
+
+
+def _puentes_de_cables(piezas: list[str]) -> list[str]:
+    """Cambia el trazo de los cables que se cruzan por uno que salta en cada cruce."""
+    vistas: list = []
+    salida = []
+    for pieza in piezas:
+        m = _CABLE_RX.search(pieza)
+        if m is None:
+            salida.append(pieza)
+            continue
+        puntos = [tuple(map(float, q.split(","))) for q in m.group(3).split()]
+        tramos = _tramos_de(puntos)
+        puente = _con_puentes(puntos, vistas)
+        if puente:
+            salida.append(m.group(1) + puente)
+        else:
+            salida.append(pieza)
+        vistas.extend(tramos)
+    return salida
+
+
 def _cruza(tramo: tuple[tuple[float, float], tuple[float, float]],
            caja: tuple[float, float, float, float]) -> bool:
     """Si un tramo recto pasa por dentro de una caja, aunque sólo sea por una esquina.
@@ -2654,7 +2749,7 @@ def plano(lab: dict, modo: str = "topologia") -> str:
         (f'<text x="{ancho / 2:.1f}" y="45" text-anchor="middle" font-family="{FUENTE}" '
          f'font-size="11.5" fill="{TENUE}">{_esc(espacios)}</text>'),
         f'<g transform="translate({dx:.1f},{dy:.1f})">',
-        *piezas,
+        *_puentes_de_cables(piezas),
         *textos,
         "</g>",
         "</svg>",
