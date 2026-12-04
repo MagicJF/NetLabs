@@ -150,12 +150,12 @@ sequenceDiagram
   participant F1 as fwi1 (perimeter)
   participant F2 as fwi2 (DMZ)
   participant S as svd1:443
-  W->>R: TCP dport 443 → 198.18.0.1
-  Note over R: nat dstnat<br/>dst-port 443 → 10.90.0.10:443
-  R->>F1: packet, dst 10.90.0.10
-  Note over F1: forward: transito → nucleo<br/>tcp/443 → 10.90.0.10/32
-  F1->>F2: in nucleo
-  Note over F2: forward: nucleo → dmz<br/>tcp/443
+  W->>R: TCP dport 443, arriving on salida_wan
+  Note over R: nat dstnat<br/>in salida_wan, tcp/443 → 10.90.0.10:443
+  R->>F1: routed as 10.90.0.0/24 → 198.18.0.2, then transito
+  Note over F1: forward: transito → paso_dmz<br/>tcp/443 → 10.90.0.10/32
+  F1->>F2: across the /30 corridor
+  Note over F2: forward: paso_dmz → dmz<br/>tcp/443
   F2->>S: delivered
   S-->>W: reply follows established/related
 ```
@@ -176,8 +176,11 @@ both, in the two places that own them.
 Here is the bug that took the longest to see, because it only appears after everything else works.
 
 A security laboratory's whole purpose is to end its `input` chain with `drop`. That is correct, and it
-is exactly what locks the engine out: after the first `apply`, the firewall no longer answers SSH, the
-engine cannot configure the rest of the laboratory, and the only way back in is the hypervisor console.
+is exactly what locks the engine out: the engine configures RouterOS over its REST API, through the
+management leg. After the first `apply` that ends in `drop`, the device stops answering REST, the
+engine cannot finish configuring the laboratory, and the only way back in is the hypervisor console.
+The same cut lands on a second path: Linux guests behind a firewall are configured over SSH, so a
+`drop` in `forward` also leaves them unreachable — created and unconfigurable.
 
 The naive fix is to write the management rule in the laboratory's YAML — and it is wrong twice. It
 makes every security laboratory repeat a rule that has nothing to do with its story, and it makes the
@@ -276,14 +279,19 @@ asserts its zone still gets a route.
 
 ## 8. What the checks prove, and what they do not
 
-The suite is not a formality; each test exists because something failed.
+The suite is not a formality; each test exists because something failed. Two kinds of claim follow, and
+they are not the same kind of thing: **[suite]** means a test asserts it on every run, without a
+hypervisor; **[deployment]** only becomes true when `apply` runs and its output is pasted next to the
+claim. A document that blurs the two ends up asserting things nobody measured.
 
-- **Identity does not repeat.** Two laboratories deployed at once never share a number. Verified by
-  reading the cluster, not by reasoning about the code.
-- **The engine is idempotent in the strict sense.** The second `apply` writes nothing. If it writes,
-  some decision was made by accident.
-- **The difference runs both ways.** Declared-but-missing and present-but-undeclared are two separate
-  counts, and both must be zero.
+- **[suite]** Derivation is a pure function: identifiers, names, MACs, management addresses and cable
+  names come from (what exists, what is declared), and are tested with invented worlds.
+- **[deployment]** Identity does not repeat. Two laboratories deployed at once never share a number —
+  verified by reading the cluster, not by reasoning about the code.
+- **[deployment]** The engine is idempotent in the strict sense: the second `apply` writes nothing. If
+  it writes, some decision was made by accident.
+- **[deployment]** The difference runs both ways. Declared-but-missing and present-but-undeclared are
+  two separate counts, and both must be zero.
 - **A corridor is a band, not a box.** Every area marked as a corridor must be at most 90 points tall,
   at least three times wider than tall, and contain no areas — and at least one laboratory must declare
   one, so the test cannot pass by finding nothing.
@@ -301,8 +309,11 @@ laboratory is deployed by it or it is not deployed at all.
   moment a laboratory needs one of those, the answer is a design conversation, not a YAML key.
 - **Some rules cannot be said.** "The DMZ may reach anywhere except the seat" has no expression in the
   closed vocabulary: there is no negation. So the DMZ egress is written by port and by source address,
-  and the boundary is held by the fact that the seat listens on nothing else — which is written in the
-  laboratory's page, not enforced by the device.
+  out towards the transit — and the seat is kept out of reach by the perimeter's own policy, where the
+  only forwarded path towards the seat that does not exist is the one that is not written: anything the
+  DMZ sends towards `nucleo` from `nucleo` falls into the final `drop` on `fwi1`. The limit is real
+  even though the boundary holds: the rule that stops it is implicit, and an implicit rule is one
+  nobody reads.
 - **Remote access is not built yet.** A mobile worker reaching this laboratory over an encrypted tunnel
   is a design in progress: it needs a concentrator, a network for the peers, a decision about where the
   keys come from (derived from the site's secret, or held as state) and a published UDP port on the
