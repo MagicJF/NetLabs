@@ -1819,6 +1819,21 @@ def _marca_repo(nombre: str) -> str:
     return f"{MARCA_DIR}/apt/{nombre}.ok"
 
 
+def _marca_de_lo_puesto(repo: dict) -> str:
+    """Lo que se guarda en la marca del índice: la línea del repositorio y su clave.
+
+    La huella de la clave entra en la marca para que un invitado que puso el repositorio
+    antes de que el motor comprobara las claves vuelva a ejecutar el guion UNA vez: la
+    marca vieja no casa, el guion baja la clave otra vez y la comprueba, en vez de
+    quedarse con una clave que nadie miró. Un repositorio sin clave sigue guardando lo
+    mismo que antes, así que no se reescribe por este cambio.
+    """
+    contenido = _repo_line(repo)
+    if repo.get("huella"):
+        contenido += "\n" + repo["huella"]
+    return _sha256(contenido)
+
+
 def _marca_recarga(ruta: str) -> str:
     """Dónde queda registrado que una unidad ya releyó la configuración de un fichero.
 
@@ -1942,22 +1957,55 @@ def _repo_script(repo: dict) -> str:
     ya coincidía— y un paquete que sólo está en el índice nuevo no se instalaba
     nunca, sin que nada lo dijera.
     """
+    # `gpg` no es adorno cuando hay clave: es quien lee su huella antes de dejarla
+    # puesta. Un repositorio sin clave no lo necesita y no se le pide.
+    faltan = "! command -v curl >/dev/null 2>&1"
+    if repo.get("key"):
+        faltan += " || ! command -v gpg >/dev/null 2>&1"
     lineas = [
         "set -e",
         "install -d /etc/apt/keyrings",
         "export DEBIAN_FRONTEND=noninteractive",
         # El `update` de aquí sólo hace falta si el invitado no tiene ningún índice: con
-        # índices, instalar `curl` no necesita refrescarlos. Antes eran dos `update`
-        # completos por equipo sin mirar si el primero ya había servido.
-        "if ! command -v curl >/dev/null 2>&1; then",
+        # índices, instalar `curl` —o `gpg`— no necesita refrescarlos. Antes eran dos
+        # `update` completos por equipo sin mirar si el primero ya había servido.
+        f"if {faltan}; then",
         "  ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1 || apt-get update -qq",
         "  apt-get install -y -qq --no-install-recommends curl ca-certificates gnupg",
         "fi",
     ]
     if repo.get("key"):
+        destino = shlex.quote(f"/etc/apt/keyrings/{repo['name']}.gpg")
+        nueva = shlex.quote(f"/etc/apt/keyrings/{repo['name']}.gpg.nueva")
+        huella = shlex.quote(repo["huella"])
+        # La clave puede venir de un espejo del sitio —el original, detrás de un bloqueo—
+        # pero no se usa por haber llegado: se comprueba su huella. Quien controle el
+        # espejo no debe poder elegir qué firma acepta APT; con su clave y sus paquetes
+        # firmados con ella, el invitado instalaría lo que le dieran. Se descarga al lado,
+        # se comprueba, y sólo entonces se mueve a donde APT la lee: un fichero que no
+        # pasa la comprobación no llega a usarse ni una vez.
+        lineas.append(f"curl -fsSL {shlex.quote(repo['key'])} -o {nueva}")
+        # No basta con leer la primera huella del fichero: un fichero puede traer la
+        # clave declarada y otra primera detrás, y APT aceptaría también las firmas de
+        # esa segunda, que nadie declaró. Se cuentan las claves primarias y sólo se
+        # devuelve huella si hay exactamente una; con dos, la comparación falla y el
+        # fichero no llega a moverse.
         lineas.append(
-            f"curl -fsSL {repo['key']} -o /etc/apt/keyrings/{repo['name']}.gpg"
+            f"huella=$(gpg --batch --with-colons --show-keys {nueva} 2>/dev/null "
+            "| awk -F: '/^pub:/ {claves++} /^fpr:/ && !huella {huella=$10} "
+            "END {if (claves == 1) print huella}')"
         )
+        lineas.append(
+            f'if [ "$huella" != {huella} ]; then rm -f {nueva}; '
+            f'echo "la clave del repositorio {repo["name"]} no es la declarada: gpg lee '
+            f'${{huella:-nada}}"; exit 1; fi'
+        )
+        # La marca del índice se retira ANTES de poner la clave nueva: si el `update`
+        # falla, la marca vieja —la de la clave anterior— no puede quedar validando una
+        # clave que ya no es la declarada. Sin ella, la siguiente ejecución vuelve a
+        # ejecutar el guion y comprueba e instala la que toque.
+        lineas.append(f"rm -f {shlex.quote(_marca_repo(repo['name']))}")
+        lineas.append(f"mv -f {nueva} {destino}")
     lineas.append(
         f"printf '%s\\n' {shlex.quote(_repo_line(repo))} > "
         f"/etc/apt/sources.list.d/{repo['name']}.list"
@@ -1978,7 +2026,7 @@ def _repo_script(repo: dict) -> str:
     marca = _marca_repo(repo["name"])
     lineas.append(f"install -d {shlex.quote(os.path.dirname(marca))}")
     lineas.append(
-        f"printf '%s' {shlex.quote(_sha256(_repo_line(repo)))} > {shlex.quote(marca)}"
+        f"printf '%s' {shlex.quote(_marca_de_lo_puesto(repo))} > {shlex.quote(marca)}"
     )
     return "\n".join(lineas)
 
@@ -2157,7 +2205,7 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         # mientras el `.list` no coincida **o** la marca de índice completado no esté,
         # y el script entero se vuelve a ejecutar (es idempotente) porque un `update`
         # que falló dejó el `.list` ya correcto.
-        actualizado = (current.get("repos_ok") or {}).get(repo["name"]) == _sha256(_repo_line(repo))
+        actualizado = (current.get("repos_ok") or {}).get(repo["name"]) == _marca_de_lo_puesto(repo)
         if puesto and actualizado:
             continue
         ops.append({
@@ -3006,7 +3054,7 @@ NETXMS_ICONO_POR_DEFECTO = "904e7291-ee3f-41b7-8132-2bd29288ecc8"
 # La biblioteca de imágenes de la vista: es de la instalación, no del laboratorio, y por eso
 # se lee cada vez en vez de suponerla. Trae un dibujo por tipo de aparato de red —router,
 # switch, servidor, puesto— y **ninguno de cortafuegos**, que es el que un laboratorio de
-# zonas necesita para que sus dos cortafuegos se lean como lo que son (ADR 0054).
+# zonas necesita para que sus dos cortafuegos se lean como lo que son (ADR 0055).
 NETXMS_RUTA_BIBLIOTECA = "/image-library"
 NETXMS_ICONO_CORTAFUEGOS = "Cortafuegos"
 NETXMS_ACTIVO_CORTAFUEGOS = (pathlib.Path(__file__).resolve().parent.parent

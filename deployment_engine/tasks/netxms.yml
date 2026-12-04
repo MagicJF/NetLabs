@@ -72,7 +72,7 @@
 # --- el dibujo del cortafuegos, que la biblioteca de la vista no trae ------
 # La vista dibuja cada aparato con una imagen de su biblioteca y no trae ninguna de
 # cortafuegos: sin esto, un perímetro y un router salen iguales y el plano del mapa
-# no dice dónde está la frontera (ADR 0054). Se lee la biblioteca cada vez —es de la
+# no dice dónde está la frontera (ADR 0055). Se lee la biblioteca cada vez —es de la
 # instalación— y sólo se pone el dibujo si no hay ya una imagen con ese nombre.
 - name: netxms · leer la biblioteca de imágenes de la vista
   block:

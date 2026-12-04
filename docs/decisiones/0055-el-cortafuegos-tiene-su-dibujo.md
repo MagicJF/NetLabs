@@ -1,4 +1,4 @@
-# 0054 — El cortafuegos tiene su dibujo, y lo pone el motor
+# 0055 — El cortafuegos tiene su dibujo, y lo pone el motor
 
 ## La decisión
 
