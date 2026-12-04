@@ -23,8 +23,10 @@ Y una frontera de carpetas que no se cruza: **cada carpeta de primer nivel tiene
 `<lab>.md` —que lleva dentro su plano como SVG en texto— y su `<lab>-topologia.svg`, el mismo
 plano suelto, para abrirlo y compartirlo; los informes de ejecución van a `logs/`, nunca dentro del motor ni de un laboratorio;
 `netlabs.yml` en la raíz es configuración del **sitio** (nodo, almacenes, gestión), no de un
-laboratorio concreto. La raíz no guarda código. `./netlabs check` comprueba esta estructura: un
-fichero fuera de su sitio es un fallo, no una convención.
+laboratorio concreto. La raíz no guarda código: lo que no es punto de entrada, configuración del
+sitio ni documentación, va a su carpeta. Las excepciones se justifican una a una —`greptile.json`,
+`LICENSE` y los ficheros de estilo— y `./netlabs check` las tiene escritas: un fichero fuera de su
+sitio es un fallo, no una convención.
 
 ## 2. Las cinco vías
 
