@@ -238,6 +238,15 @@ nodes:
           - {action: accept, in_interface: dmz, out_interface: transito,
              protocol: tcp, dst_port: [80, 443], src_address: 10.90.0.10/32,
              comment: la DMZ se actualiza}
+          # Y resuelve: sin nombre no hay repositorio, y una política que deja salir
+          # al 443 pero tapa el 53 es una política que parece abrir y no abre. Va
+          # declarada, con su puerto y su origen, como todo lo demás.
+          - {action: accept, in_interface: dmz, out_interface: transito,
+             protocol: udp, dst_port: 53, src_address: 10.90.0.10/32,
+             comment: la DMZ resuelve por UDP}
+          - {action: accept, in_interface: dmz, out_interface: transito,
+             protocol: tcp, dst_port: 53, src_address: 10.90.0.10/32,
+             comment: la DMZ resuelve por TCP}
           # Y lo que no es ninguna de las anteriores, se tira con su línea.
           - {action: drop, log: true, comment: nada más cruza el cortafuegos exterior}
       dns: {enabled: true}
