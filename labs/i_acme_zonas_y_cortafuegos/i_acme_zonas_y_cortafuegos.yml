@@ -287,6 +287,17 @@ nodes:
           - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp,
              dst_port: [22, 443], dst_address: 10.90.0.10/32,
              comment: la sede ve y administra la web}
+          # La sede navega y resuelve. Sin esto el cortafuegos interior sólo dejaba
+          # hablar con la web: un puesto no podía ni resolver el nombre de su
+          # repositorio, y la salida que declara `fwe1` no llegaba a usarse nunca.
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp,
+             dst_port: [80, 443], comment: la sede navega}
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: udp,
+             dst_port: 53, comment: la sede resuelve por UDP}
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp,
+             dst_port: 53, comment: la sede resuelve por TCP}
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: icmp,
+             comment: la sede hace ping}
           - {action: drop, log: true, comment: nada más sale de la sede hacia la DMZ}
 
   # --- la DMZ: la web que se enseña y su switch ----------------------------------
