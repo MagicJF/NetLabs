@@ -54,6 +54,10 @@ Con el orden bueno —el de creación, que es el `.id` de RouterOS, no la lista 
 | routers (4 de 5) | 10 | `ether1…ether8, sfp-sfpplus1, mgmt`: en su sitio |
 | dos switches | 27 | `ether1…ether24, sfp1, sfp2, mgmt`: en su sitio |
 | un switch | 27 | rotado 6: empieza en `ether7` y `ether1…ether6` van al final |
+
+`mgmt` aparece en estas fotos porque se tomaron antes de la [0049](0049-la-gestion-conserva-el-nombre-de-su-panel.md):
+desde ella la pata de gestión conserva el nombre de su panel. La numeración —lo que esta decisión
+fija— no cambia.
 | un switch | 26 | rotado 21 **y con `ether20` ausente** |
 
 Mismo modelo, mismas tarjetas, mismo hipervisor: unos arrancan en orden y otros no. **Es una
