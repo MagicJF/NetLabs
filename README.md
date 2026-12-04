@@ -90,6 +90,8 @@ logs/<lab>/                # informes de ejecución; gitignored
 logs/site/                 # informes del plano de gestión; gitignored
 docs/                      # diseño y decisiones (ADR)
 .coderabbit.yaml           # qué revisa CodeRabbit y qué no deja pasar
+.yamllint                  # las reglas con las que `./netlabs check` lee los YAML
+.gitignore                 # lo que no se versiona: informes, credenciales y caché
 greptile.json              # qué revisa Greptile; las reglas del repositorio, en su idioma
 .github/workflows/         # lo que se comprueba solo en cada PR: ./netlabs check
 systemd/                   # el aseo diario del repositorio (unidades de usuario)
