@@ -854,6 +854,96 @@ def _validate_por_defecto(defectos) -> None:
             )
 
 
+def _es_de_red(node: dict) -> bool:
+    """Un equipo de red da red; un nodo final la recibe."""
+    tipo = node.get("type") or tipo_de_role(node.get("role") or "")
+    if not isinstance(tipo, str):
+        return False
+    return bool(TYPES.get(tipo, {}).get("network_device"))
+
+
+def _punta(link, lado: str):
+    """El rol de una punta, o `None` si el cable no tiene esa forma.
+
+    Un cable mal escrito —una punta que no es un mapa, un lado que falta— no se adivina
+    aquí: se deja pasar para
+    que `_validate_links` lo explique con el formato que espera, en vez de reventar
+    con un `AttributeError` que no dice qué corregir.
+    """
+    if not isinstance(link, dict):
+        return None
+    punta = link.get(lado)
+    if not isinstance(punta, dict) or set(punta) != END_KEYS:
+        return None
+    nodo = punta.get("node")
+    # Un `node` que no es texto tampoco sirve de clave: devolverlo tal cual hacía que
+    # `a not in by_role` reventara con un `TypeError` que no dice qué corregir.
+    return nodo if isinstance(nodo, str) else None
+
+
+def _etapa(valor, defecto: int) -> int:
+    """La etapa declarada si vale; si no, la que pide el cable."""
+    if isinstance(valor, int) and not isinstance(valor, bool) and valor >= 1:
+        return valor
+    return defecto
+
+
+def orden_de_arranque(lab: dict) -> dict:
+    """El orden que el cableado ya dice: quién da red a quién (ADR 0047).
+
+    Un cable une dos puntas y no todas valen lo mismo. Cuando una punta es un equipo de
+    red y la otra un nodo final, el nodo final no puede arrancar antes que quien le da
+    la dirección: su etapa es una más y su `after` nombra al proveedor. Entre dos
+    equipos de red el cable no dice quién manda —son vecinos, no deudores—, así que su
+    etapa se queda como la declare el laboratorio, y la 1 si no dice nada.
+
+    Devuelve `{rol: {"stage", "after"}}` para todos los nodos. Lo declarado manda sobre
+    lo derivado en la etapa; la declaración puede retrasar un nodo, nunca adelantarlo a
+    quien le da la red —eso lo rechaza `_validate_orden`—.
+    """
+    by_role = {n["role"]: n for n in (lab.get("nodes") or [])
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
+    proveedores = {role: set() for role in by_role}
+    for link in lab.get("links") or []:
+        a, z = _punta(link, "a"), _punta(link, "z")
+        if a not in by_role or z not in by_role:
+            continue
+        if _es_de_red(by_role[a]) and not _es_de_red(by_role[z]):
+            proveedores[z].add(a)
+        elif _es_de_red(by_role[z]) and not _es_de_red(by_role[a]):
+            proveedores[a].add(z)
+
+    etapas = {role: _etapa(node.get("stage"), 1)
+              for role, node in by_role.items() if _es_de_red(node)}
+    for role, node in by_role.items():
+        if role in etapas:
+            continue
+        minima = 1 + max((etapas[p] for p in proveedores[role]), default=0)
+        etapas[role] = _etapa(node.get("stage"), minima)
+    return {role: {"stage": etapas[role],
+                   "after": list(by_role[role].get("after") or sorted(proveedores[role]))}
+            for role in by_role}
+
+
+def _validate_orden(lab: dict) -> None:
+    """Un nodo no arranca antes que el equipo de red que le da la dirección."""
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
+    for link in lab.get("links") or []:
+        a, z = _punta(link, "a"), _punta(link, "z")
+        for proveedor, deudor in ((a, z), (z, a)):
+            if proveedor not in by_role or deudor not in by_role:
+                continue
+            if not _es_de_red(by_role[proveedor]) or _es_de_red(by_role[deudor]):
+                continue
+            if by_role[deudor]["stage"] <= by_role[proveedor]["stage"]:
+                raise LabError(
+                    f"el nodo {deudor!r} declara etapa {by_role[deudor]['stage']} y el cable dice que "
+                    f"{proveedor!r} (etapa {by_role[proveedor]['stage']}) le da la red: no puede "
+                    "arrancar antes"
+                )
+
+
 def normalizar(lab: dict) -> dict:
     """El laboratorio con lo derivable ya derivado, sin tocar lo declarado.
 
@@ -885,6 +975,18 @@ def normalizar(lab: dict) -> dict:
     copia = dict(lab)
     copia["nodes"] = nuevos
     copia.pop("por_defecto", None)
+    # El orden ya no se declara: un nodo final no puede arrancar antes que el equipo de red
+    # que le da la dirección, y eso lo dice el cable (ADR 0047). Lo declarado manda.
+    orden = orden_de_arranque(copia)
+    for nuevo in nuevos:
+        role = nuevo.get("role") if isinstance(nuevo, dict) else None
+        # Un rol que no es texto lo rechaza `_validate_node` con su motivo; aquí no se
+        # consulta, porque una lista como clave revienta antes de que pueda explicarlo.
+        if not isinstance(role, str) or role not in orden:
+            continue
+        nuevo.setdefault("stage", orden[role]["stage"])
+        if not nuevo.get("after") and orden[role]["after"]:
+            nuevo["after"] = orden[role]["after"]
     return copia
 
 
@@ -903,14 +1005,15 @@ def validate(lab: dict, env: dict) -> None:
     kind = lab.get("kind", "topology")
     if kind not in KINDS:
         raise LabError(f"el laboratorio declara 'kind' {kind!r}, que no existe. Se admite: {', '.join(sorted(KINDS))}")
+    # A partir de aquí se trabaja con lo derivable ya derivado: el tipo de cada nodo, sus
+    # valores de fábrica, la dirección que pide un equipo final y el orden que impone el
+    # cableado (ADR 0047). Lo declarado no cambia.
+    if lab.get("por_defecto") is not None:
+        _validate_por_defecto(lab["por_defecto"])
+    lab = normalizar(lab)
     if kind == "control":
         _validate_control(lab, env)
         return
-    if lab.get("por_defecto") is not None:
-        _validate_por_defecto(lab["por_defecto"])
-    # A partir de aquí se trabaja con lo derivable ya derivado: el tipo de cada nodo, sus
-    # valores de fábrica y la dirección que pide un equipo final. Lo declarado no cambia.
-    lab = normalizar(lab)
 
     for key in ("lab", "networks", "nodes"):
         if key not in lab:
@@ -1090,7 +1193,10 @@ def validate(lab: dict, env: dict) -> None:
                     f"el nodo {node['role']!r} espera a {after!r}, que no está declarado en el laboratorio"
                 )
     _reject_stage_cycles(nodes)
+    # La forma del cable se comprueba antes de derivar nada de él: si está mal escrita,
+    # el error que se lee es el que dice qué formato se espera, no uno de la derivación.
     _validate_links(lab)
+    _validate_orden(lab)
     _validate_reservas(lab, by_name)
 
 
@@ -1215,7 +1321,8 @@ def _validate_links(lab: dict) -> None:
             "'links' tiene que ser una lista con al menos un cable: "
             "cada cable une dos puertos y se convierte en un puente"
         )
-    by_role = {n["role"]: n for n in lab["nodes"]}
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
     # Una salida no es un cable: no se une a nada de dentro (se usa más abajo).
     salidas = {n["name"] for n in lab["networks"] if n.get("exit")}
     used = set()
@@ -1232,6 +1339,11 @@ def _validate_links(lab: dict) -> None:
             body = link[end]
             if not isinstance(body, dict) or set(body) != END_KEYS:
                 raise LabError(f"la punta {end!r} del cable {i + 1} es {{node, port}}")
+            if not isinstance(body["node"], str):
+                raise LabError(
+                    f"la punta {end!r} del cable {i + 1} es {{node, port}}, con 'node' el "
+                    f"nombre del equipo: {body['node']!r} no lo es"
+                )
             node = by_role.get(body["node"])
             if node is None:
                 raise LabError(
@@ -1451,13 +1563,16 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
     extra = set(node) - NODE_KEYS
     if extra:
         raise LabError(f"clave desconocida en el nodo {node.get('role')!r}: {', '.join(sorted(extra))}")
-    for key in ("role", "type", "stage", "networks"):
-        if key not in node:
-            raise LabError(f"el nodo {node.get('role')!r} no tiene '{key}', y es obligatorio")
-
+    if "role" not in node:
+        raise LabError(f"el nodo {node.get('role')!r} no tiene 'role', y es obligatorio")
     role = node["role"]
+    # El tipo del nombre se mira antes que el resto: un rol que no es texto no se puede
+    # consultar como clave ni comparar, y decir «tiene que ser texto» es lo que se corrige.
     if not isinstance(role, str):
         raise LabError(f"el nombre del equipo {role!r} no vale: tiene que ser texto")
+    for key in ("type", "stage", "networks"):
+        if key not in node:
+            raise LabError(f"el nodo {node.get('role')!r} no tiene '{key}', y es obligatorio")
     if role in roles:
         raise LabError(f"el nombre del equipo {role!r} está declarado dos veces: es el contrato de referencia")
     kind = node["type"]
@@ -2474,7 +2589,8 @@ def cables(lab: dict) -> dict:
     el router. Van en `exits`, y ocupan su puerto como cualquier otra pata.
     """
     letra = lab["lab"][0]
-    by_role = {n["role"]: n for n in lab["nodes"]}
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
     cidrs = {n["name"]: str(ipaddress.ip_network(n["address"], strict=False)) for n in lab["networks"]}
     salidas = {n["name"]: n for n in lab["networks"] if n.get("exit")}
     per_port = {}

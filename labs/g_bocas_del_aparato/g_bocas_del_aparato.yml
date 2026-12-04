@@ -62,8 +62,6 @@ nodes:
 
   - role: wsp1
     type: workstation
-    stage: 3
-    after: [swc1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [lan1]
     address: dhcp

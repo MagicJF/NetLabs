@@ -143,5 +143,47 @@ class LosNumerosDeDecision(unittest.TestCase):
         )
 
 
+class LasDeclaracionesDeLosLaboratorios(unittest.TestCase):
+    """La ficha que contradice su cableado se ve en `check`, sin leer `labs/` a mano.
+
+    Cada laboratorio se valida contra el vocabulario cerrado —y contra el orden que el
+    cable impone (ADR 0047)— en el chequeo global del repositorio, no en las pruebas del
+    motor: `deployment_engine/` es el motor y no lee `labs/`.
+    """
+
+    def comprobar(self, etapa):
+        rutas = {"x_orden": (RAIZ / "labs" / "x_orden" / "x_orden.yml",
+                             self._lab(etapa))}
+        with mock.patch.object(checks, "laboratorios", return_value=rutas):
+            return checks.comprobar_declaraciones(entorno())
+
+    @staticmethod
+    def _lab(etapa):
+        # El router da la red al puesto: declarar la misma etapa —o una anterior— es
+        # declarar que arranca antes que quien le da la dirección.
+        return {
+            "lab": "x_orden",
+            "address_spaces": ["10.44.0.0/16"],
+            "networks": [{"name": "lan", "address": "10.44.1.0/24"}],
+            "nodes": [
+                {"role": "rte1", "type": "router", "stage": 1, "after": [],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1},
+                 "networks": ["lan"], "address": "10.44.1.1/24"},
+                {"role": "wsp1", "type": "workstation", "stage": etapa, "after": ["rte1"],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1},
+                 "networks": ["lan"], "address": "dhcp"},
+            ],
+            "links": [{"a": {"node": "rte1", "port": 1},
+                       "z": {"node": "wsp1", "port": 1}}],
+        }
+
+    def test_un_nodo_que_arranca_antes_que_quien_le_da_la_red_se_rechaza(self):
+        errores = self.comprobar(etapa=1)
+        self.assertTrue(any("no puede arrancar antes" in e for e in errores), errores)
+
+    def test_un_nodo_que_arranca_despues_de_quien_le_da_la_red_pasa(self):
+        self.assertEqual(self.comprobar(etapa=2), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

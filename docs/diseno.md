@@ -864,8 +864,13 @@ nodes:
                                          # una de función y el ordinal (`swc2`)
     type: router | server | workstation | switch   # opcional: si no está, lo dicen las dos
                                          # primeras letras del nombre (`sw…` = switch)
-    stage: <entero>                      # orden grueso: una etapa espera a la anterior
-    after: [<rol>, ...]                  # opcional: orden fino dentro de la misma etapa
+    stage: <entero>                      # opcional: si no está, lo deriva el cableado —
+                                         # un nodo final, una etapa después del equipo de
+                                         # red que le da la dirección; los equipos de red,
+                                         # en la 1. Lo declarado manda y sólo puede retrasar
+    after: [<rol>, ...]                  # opcional: si no está, lo derivan los cables; el
+                                         # orden fino entre equipos de red, donde el cable no
+                                         # dice quién manda, se declara
     model: <aparato del catálogo>        # opcional (sólo router/switch): de qué aparato real
                                          # es la máquina — sus bocas, sus nombres y sus tipos
                                          # (`hEX`, `CRS310-8G+2S+IN`, …). NO cambia los

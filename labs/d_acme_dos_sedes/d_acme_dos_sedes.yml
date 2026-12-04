@@ -285,57 +285,41 @@ nodes:
 
   # --- los clientes: piden dirección al router de su departamento -------------------
   - role: wsp1
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ventas]
     reserve: 10.20.55.50
 
   - role: wsp2
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ventas]
     reserve: 10.20.55.51
 
   - role: wsp3
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_ingenieria]
     reserve: 10.20.66.50
 
   - role: svs1                    # el servidor de ingeniería, con dirección propia
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 4}
     networks: [ny_ingenieria]
     address: 10.20.66.10/24
 
   - role: wsp4
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [ny_marketing]
     reserve: 10.20.77.50
 
   - role: wsp5
-    stage: 4
-    after: [swa4]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_ventas]
     reserve: 10.40.55.50
 
   - role: wsp6
-    stage: 4
-    after: [swa5]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_ingenieria]
     reserve: 10.40.66.50
 
   - role: wsp7
-    stage: 4
-    after: [swa6]
     resources: {cores: 1, memory: 128, disk: 2}
     networks: [tk_marketing]
     reserve: 10.40.77.50

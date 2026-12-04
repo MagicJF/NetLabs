@@ -68,14 +68,10 @@ nodes:
     networks: [lan, lan, lan]
 
   - role: wsp1
-    stage: 3
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [lan]
 
   - role: wsp2
-    stage: 3
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [lan]
 

@@ -1943,3 +1943,90 @@ class ElAgenteDeLaVista(unittest.TestCase):
 
     def _nodo_de(self, lab, role):
         return next(n for n in lab["nodes"] if n["role"] == role)
+
+
+class ElOrdenLoDiceElCable(unittest.TestCase):
+    """Lo que el cable sabe del orden de arranque, sin preguntarlo (ADR 0047)."""
+
+    def _lab(self):
+        # El router de borde sale a la red pública, el switch cuelga de él y el puesto,
+        # del switch. Ningún nodo declara etapa: es el caso de una ficha nueva.
+        return {
+            "lab": "x_orden",
+            "kind": "topology",
+            "address_spaces": ["10.47.0.0/16"],
+            "networks": [
+                {"name": "salida_wan", "address": "172.30.47.0/24", "shape": "cloud", "exit": True},
+                {"name": "lan", "address": "10.47.1.0/24"},
+            ],
+            "nodes": [
+                {"role": "rte1", "type": "router", "networks": ["salida_wan", "lan"],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+                # Un switch sin aparato declara una pata por puerto, y todas en su único
+                # dominio: es conmutación, no dos redes.
+                {"role": "swc1", "type": "switch", "networks": ["lan", "lan"],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+                {"role": "wsp1", "type": "workstation", "networks": ["lan"], "address": "dhcp",
+                 "resources": {"cores": 1, "memory": 256, "disk": 1}},
+            ],
+            "links": [
+                {"a": {"node": "rte1", "port": 2}, "z": {"node": "swc1", "port": 1}},
+                {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
+            ],
+        }
+
+    def test_un_nodo_final_arranca_despues_del_equipo_de_red_que_le_da_la_red(self):
+        by = {n["role"]: n for n in identity.normalizar(self._lab())["nodes"]}
+        self.assertEqual(by["wsp1"]["stage"], 2)
+        self.assertEqual(by["wsp1"]["after"], ["swc1"])
+        # Entre dos equipos de red el cable no dice quién manda: son vecinos, no deudores.
+        self.assertEqual(by["rte1"]["stage"], 1)
+        self.assertEqual(by["swc1"]["stage"], 1)
+        self.assertNotIn("after", by["swc1"])
+        self.assertNotIn("after", by["rte1"])
+
+    def test_lo_declarado_manda_y_puede_retrasar_un_nodo(self):
+        lab = self._lab()
+        lab["nodes"][2]["stage"] = 4
+        by = {n["role"]: n for n in identity.normalizar(lab)["nodes"]}
+        self.assertEqual(by["wsp1"]["stage"], 4)
+
+    def test_declarar_una_etapa_antes_que_quien_le_da_la_red_se_rechaza(self):
+        lab = self._lab()
+        lab["nodes"][2]["stage"] = 1
+        with self.assertRaisesRegex(identity.LabError, "wsp1.*swc1.*no puede arrancar antes"):
+            identity.validate(lab, entorno())
+
+    def test_un_cable_con_una_punta_que_no_es_texto_se_explica_y_no_revienta(self):
+        """`node` tiene que ser el nombre del equipo: una lista no sirve de clave.
+
+        Antes de decirlo, `orden_de_arranque` la usaba como clave del diccionario de
+        roles y reventaba con un `TypeError` que no dice qué corregir.
+        """
+        lab = self._lab()
+        lab["links"][0]["a"]["node"] = ["rte1"]
+        with self.assertRaisesRegex(identity.LabError, "la punta 'a' del cable 1 es"):
+            identity.validate(lab, entorno())
+
+    def test_un_rol_que_no_es_texto_se_explica_y_no_revienta(self):
+        """El nombre del equipo es su identidad: una lista se rechaza con su motivo.
+
+        El rol es la clave con la que se consulta el orden derivado del cable; usarlo
+        tal cual reventaba antes de que `_validate_node` dijera qué corregir.
+        """
+        lab = self._lab()
+        lab["nodes"][2]["role"] = ["wsp1"]
+        lab["nodes"][2]["stage"] = 2
+        with self.assertRaisesRegex(identity.LabError, "tiene que ser texto"):
+            identity.validate(lab, entorno())
+
+    def test_un_cable_al_que_le_falta_un_lado_se_explica_y_no_revienta(self):
+        """Un cable sin `z` no tiene dos puntas: lo dice `_validate_links`, no un `KeyError`.
+
+        La forma del cable se comprueba antes de derivar el orden, que es lo que lee
+        las dos puntas.
+        """
+        lab = self._lab()
+        lab["links"][0].pop("z")
+        with self.assertRaisesRegex(identity.LabError, "necesita exactamente 'a' y 'z'"):
+            identity.validate(lab, entorno())

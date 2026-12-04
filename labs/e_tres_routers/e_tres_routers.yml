@@ -150,43 +150,31 @@ nodes:
   # Dos puestos por departamento, para tener a quien pedirle la dirección por DHCP y
   # desde donde probar que se llega a los otros dos departamentos.
   - role: wsp1
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ventas]
     reserve: 10.48.11.50
 
   - role: wsp4
-    stage: 4
-    after: [swa1]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [ventas]
     reserve: 10.48.11.51
 
   - role: wsp2
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [almacen]
     reserve: 10.48.12.50
 
   - role: wsp5
-    stage: 4
-    after: [swa2]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [almacen]
     reserve: 10.48.12.51
 
   - role: wsp3
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [taller]
     reserve: 10.48.13.50
 
   - role: wsp6
-    stage: 4
-    after: [swa3]
     resources: {cores: 1, memory: 256, disk: 2}
     networks: [taller]
     reserve: 10.48.13.51
