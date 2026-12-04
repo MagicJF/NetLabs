@@ -2278,7 +2278,11 @@ def _rutas(lab: dict, nodes: list[dict]) -> list[dict]:
     no deje pasar nada, y dar el salto por la red es declarar visto un
     laboratorio que puede seguir siendo un agujero negro.
     """
-    routers = [n for n in nodes if n["type"] == "router" and n.get("management")]
+    # Un cortafuegos enruta igual que un router: es el salto de la DMZ y del tramo
+    # entre los dos cortafuegos, y sin él esos espacios se quedan sin ruta desde la
+    # gestión —el motor no puede entrar al servidor que acaba de crear— (ADR 0053).
+    routers = [n for n in nodes
+               if n["type"] in ("router", "firewall") and n.get("management")]
     rutas = []
     for espacio in lab.get("address_spaces") or []:
         red = ipaddress.ip_network(espacio, strict=False)

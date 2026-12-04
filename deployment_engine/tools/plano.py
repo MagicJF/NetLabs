@@ -411,6 +411,11 @@ class Region(Caja):
         self.nodos: list[str] = []
         self.pasillos: list[tuple[Region, Region, str]] = []
         self.espina = False
+        # Un pasillo es un área sin equipos que sólo existe para dar nombre a un cable
+        # entre dos aparatos (un /30 de tránsito). Se dibuja estrecha: medida como una
+        # red de clientes, dos pasillos se comían media pantalla y el dibujo parecía
+        # decir que el tránsito ocupa todo ese ancho.
+        self.pasillo = False
         self.cabecera = 40.0
         self.servicios: list[str] = []
         # La leyenda de un área que no es una red del cliente: ocupa el renglón del bloque
@@ -695,6 +700,7 @@ def _marcar_pasillos(raiz: Region, cruces: dict[str, list[Region]]) -> None:
                 hija.espina = True
             if not hija.nodos and not hija.hijas and any(hija in g for g in cruces.values()):
                 hija.espina = True
+                hija.pasillo = True
 
 
 def _servicios(lab: dict, por_red: dict[str, Region]) -> None:
@@ -768,6 +774,11 @@ def _medir_region(region: Region) -> None:
             # es estrecha, su rótulo y los equipos se pisan.
             region.alto = max(region.alto, 210.0)
             region.ancho = max(region.ancho, 420.0)
+        if region.pasillo:
+            # El pasillo sólo tiene que caber su cabecera y la mitad del aparato que se
+            # apoya en su borde: es el nombre de un cable, no una sala.
+            region.alto = region.cabecera + 34
+            region.alto_min = 0.0
         region.alto = max(region.alto, region.alto_min)
         region.ancho = max(region.ancho, region.ancho_min)
         return
@@ -786,9 +797,15 @@ def _medir_region(region: Region) -> None:
         if region.corredor:
             ancho += BANDA_PASILLO
     else:
-        if len(fila) > 1:
-            for hija in fila:
-                hija.alto = max(h.alto for h in fila)
+        # El alto se iguala entre REDES —hojas con equipos—, no con un área que contiene
+        # otras: la sede crece por lo que lleva dentro y estirar con ella a la DMZ de al
+        # lado dejaba dos cajas de altura distinta a la regla y una DMZ con el doble de
+        # aire del que necesita.
+        redes = [h for h in fila if not h.hijas and not h.pasillo]
+        if len(redes) > 1:
+            alto_comun = max(h.alto for h in redes)
+            for hija in redes:
+                hija.alto = alto_comun
         ancho = max([sum(h.ancho for h in fila) + _huecos(region, fila)] +
                     [h.ancho for h in espina] + [0])
     alto = region.cabecera + MARGEN_ARRIBA
@@ -2678,6 +2695,7 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
         f'data-ancho="{caja.ancho:.1f}" data-alto="{caja.alto:.1f}" data-subred="{_esc(caja.subred)}" '
         f'data-lema="{_esc(getattr(caja, "lema", ""))}" '
         f'data-nube="{int(getattr(caja, "nube", False))}" '
+        f'data-pasillo="{int(getattr(caja, "pasillo", False))}" '
         f'data-hijas="{len(getattr(caja, "hijas", []))}"/>',
         f'<text x="{caja.x + 16:.1f}" y="{caja.y + 21:.1f}" font-family="{FUENTE}" '
         f'font-size="12.5" font-weight="650" fill="{EQUIPO_TRAZO}" '

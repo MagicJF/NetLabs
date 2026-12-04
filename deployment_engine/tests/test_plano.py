@@ -445,11 +445,13 @@ def cajas_y_equipos(svg):
     areas = [
         {"titulo": m.group(1), "x": float(m.group(2)), "y": float(m.group(3)),
          "ancho": float(m.group(4)), "alto": float(m.group(5)), "subred": m.group(6),
-         "lema": m.group(7), "nube": m.group(8) == "1", "hijas": int(m.group(9))}
+         "lema": m.group(7), "nube": m.group(8) == "1",
+         "pasillo": m.group(9) == "1", "hijas": int(m.group(10))}
         for m in re.finditer(
             r'<g data-area="([^"]*)" data-x="([\d.-]+)" data-y="([\d.-]+)" '
             r'data-ancho="([\d.-]+)" data-alto="([\d.-]+)" data-subred="([^"]*)" '
-            r'data-lema="([^"]*)" data-nube="(\d)" data-hijas="(\d+)"/>', svg)
+            r'data-lema="([^"]*)" data-nube="(\d)" data-pasillo="(\d)" '
+            r'data-hijas="(\d+)"/>', svg)
     ]
     equipos = [
         {"rol": m.group(1), "x": float(m.group(2)), "y": float(m.group(3))}
@@ -675,7 +677,8 @@ class TestLoQueElPlanoDeclara(unittest.TestCase):
         esfumaba— y su geometría dejaba de comprobarse.
         """
         svg = ('<g data-area="sede" data-x="1.0" data-y="2.0" data-ancho="3.0" '
-               'data-alto="4.0" data-subred="" data-lema="" data-nube="0" data-hijas="10"/>')
+               'data-alto="4.0" data-subred="" data-lema="" data-nube="0" '
+               'data-pasillo="0" data-hijas="10"/>')
         areas, _ = cajas_y_equipos(svg)
         self.assertEqual([a["hijas"] for a in areas], [10])
 
@@ -757,7 +760,8 @@ class TestConvenciones(unittest.TestCase):
                            if any(a["x"] <= e["x"] <= a["x"] + a["ancho"]
                                   and a["y"] <= e["y"] <= a["y"] + a["alto"]
                                   for e in equipos)]
-            hojas = [a for a in con_equipos if not a["hijas"] and not a["nube"]]
+            hojas = [a for a in con_equipos
+                     if not a["hijas"] and not a["nube"] and not a["pasillo"]]
             if len(hojas) < 2:
                 continue
             altos = {round(a["alto"], 1) for a in hojas}
@@ -765,6 +769,31 @@ class TestConvenciones(unittest.TestCase):
             with self.subTest(laboratorio=lab):
                 self.assertEqual(len(altos), 1, f"redes de altos distintos: {sorted(altos)}")
                 self.assertEqual(len(anchos), 1, f"redes de anchos distintos: {sorted(anchos)}")
+
+
+class TestElPasilloNoEsUnaRed(unittest.TestCase):
+    """Un `/30` entre dos aparatos se dibuja como lo que es: una banda con un nombre."""
+
+    def test_un_pasillo_se_dibuja_estrecho_y_ancho(self):
+        """Demuestra que el pasillo no vuelve a medir como una red de clientes.
+
+        Medido como red, el tránsito de un laboratorio con dos cortafuegos ocupaba dos
+        bandas de 1000x430: media pantalla para dos cables, y una caja grande alrededor
+        de un cable se lee como si dentro viviera algo.
+        """
+        vistos = []
+        for lab in todos_los_laboratorios():
+            areas, _ = cajas_y_equipos(plano.plano(laboratorio(lab), "topologia"))
+            for area in areas:
+                if not area["pasillo"]:
+                    continue
+                vistos.append(lab)
+                with self.subTest(laboratorio=lab, area=area["titulo"]):
+                    self.assertLessEqual(area["alto"], 90, "el pasillo mide como una sala")
+                    self.assertGreater(area["ancho"], area["alto"] * 3,
+                                       "un pasillo es una banda, no una caja")
+                    self.assertFalse(area["hijas"], "un pasillo no contiene áreas")
+        self.assertTrue(vistos, "ningún laboratorio declara un pasillo: la prueba no prueba nada")
 
 
 class TestLosCablesNoTachanElPlano(unittest.TestCase):

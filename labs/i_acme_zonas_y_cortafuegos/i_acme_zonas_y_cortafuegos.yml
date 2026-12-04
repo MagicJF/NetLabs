@@ -6,36 +6,50 @@
 # le llegaba. Este laboratorio pone la pregunta que un administrador se hace el
 # primer día: **¿quién deja pasar qué, y dónde está escrito?**
 #
-#   Internet (172.30.40.0/24)      <- la salida del sitio; el mundo, que no es de ACME
-#        |
-#      rte1  (borde: traduce y publica)
-#        |
-#      fwi1  (perímetro: decide si la sede sale)
-#        |
-#      swc1  (el conmutador de la sede)
-#      /   \         \
-#   rta1   rta2      fwi2 (DMZ: decide qué se enseña)
-#    |       |         |
-#   swa1    swa2      swd1
-#   /  \    /  \        |
-# wsp1 svs1 wsp2 svs2  svd1 (la web de ACME, publicada en el 443)
+#   Internet (198.18.0.0/24)
+#        |  rtp1   la puerta del proveedor: traduce la salida y publica el 443
+#        |  rte1   el borde de ACME: enruta y no decide
+#    == transito 10.89.0.0/30 — dos puntas ==
+#        |  fwi1   el perímetro: decide si la sede sale
+#      --+-- swc1 -- rta1 -- swa1 -- wsp1, svs1
+#                 \  rta2 -- swa2 -- wsp2, svs2
+#    == cruce 10.91.0.0/30 — dos puntas ==
+#        |  fwi2   el cortafuegos de la DMZ: decide qué se enseña
+#        |  swd1
+#        |  svd1   la web de ACME, publicada en el 443
 #
-# DOS CORTAFUEGOS, Y CADA UNO CON UN TRABAJO. `fwi1` está entre la sede y el mundo:
-# decide si la empresa sale y qué vuelve. `fwi2` está entre la sede y la DMZ: decide
-# qué se enseña a quien entra. Ninguno traduce, ninguno da DHCP, ninguno enruta
-# departamentos. **Un equipo, una responsabilidad**; y si mañana hay que cambiar la
-# política de la DMZ, se cambia en `fwi2` y el perímetro no se toca.
+# DOS CORTAFUEGOS, CADA UNO CON UN TRABAJO, Y UNO DETRÁS DEL OTRO. `fwi1` está entre
+# la sede y el mundo: decide si la empresa sale y qué vuelve. `fwi2` está **detrás** de
+# `fwi1`, entre el perímetro y la DMZ: decide qué se enseña. La web no cuelga de un
+# switch que también toque la sede: para llegar a ella desde un departamento hay que
+# cruzar los dos cortafuegos, y para llegar desde internet, también. Ninguno traduce,
+# ninguno da DHCP, ninguno enruta departamentos. **Un equipo, una responsabilidad**; y
+# si mañana hay que cambiar la política de la DMZ, se cambia en `fwi2` y el perímetro
+# no se toca.
 #
-# EL BORDE NO ES UN CORTAFUEGOS. `rte1` tiene la pata pública, la ruta por defecto y el
-# `masquerade` de la salida, y publica el 443 de la web. No tiene ni una regla de
-# `forward`: si mañana alguien le mete una, el plano tendrá dos políticas que se
-# contradicen. Quien decide es `fwi1`; quien enseña es `fwi2`.
+# EN SERIE, NO EN PARALELO, Y ESTO SE PAGÓ UNA VEZ. La tentación es la DMZ "entre" los
+# dos cortafuegos, con una pata de cada uno en el mismo tramo. Un servidor en un tramo
+# con dos routers tiene que **elegir puerta**, y en esta emulación el nodo final no
+# declara rutas: se le pone la puerta de la red y nada más. Con `fwi2` de puerta, la
+# respuesta de la web a quien la publicó saldría hacia un `fwi1` que nunca vio la
+# petición, y su tabla de estados la tiraría; con `fwi1` de puerta, la web tendría el
+# camino a la sede por el perímetro y `fwi2` no vería ni un paquete —un cortafuegos
+# de adorno—. En serie, cada flujo cruza los dos en los dos sentidos y el estado
+# cuadra. Y la profundidad que se buscaba no se pierde: la web no tiene camino a la
+# sede si no es por `fwi2`, y `fwi2` no tiene camino al mundo si no es por `fwi1`.
 #
-# LA WEB DE ACME VIVE EN LA DMZ. `svd1` tiene una dirección propia en 10.82.128.0/24;
-# `rte1` publica el 443 hacia ella y los dos cortafuegos la dejan pasar por su puerta
-# y sólo hacia ella. Un servidor que se enseña al mundo no se sienta al lado de los
-# servidores que no se enseñan: esa es la lección de la DMZ, y es la razón de que haya
-# un switch y un cortafuegos más.
+# EL BORDE NO ES UN CORTAFUEGOS. `rte1` enruta y no decide: no tiene ni una regla de
+# `forward`. La pata pública, el `masquerade` de la salida y la publicación del 443 los
+# pone `rtp1`, la puerta del proveedor, que no es de ACME; así el borde de la empresa no
+# tiene que asomarse al mundo para publicar. Si mañana alguien le mete una regla de
+# `forward` a `rte1`, el plano tendrá dos políticas que se contradicen.
+#
+# LA WEB DE ACME VIVE EN LA DMZ, Y LA DMZ TIENE SU PROPIO BLOQUE. `svd1` tiene una
+# dirección en 10.90.0.0/24 —fuera de la numeración de la sede, y por eso el plano la
+# dibuja en su caja y no dentro de la de ACME—; `rtp1` publica el 443 hacia ella y los
+# dos cortafuegos la dejan pasar por su puerta y sólo hacia ella. Un servidor que se
+# enseña al mundo no se sienta al lado de los servidores que no se enseñan: esa es la
+# lección de la DMZ, y es la razón de que haya un switch y un cortafuegos más.
 #
 # LA SEDE SALE, PERO NO ENTRA. La política de `fwi1` acepta lo que vuelve (establecido
 # y relacionado), deja salir a la sede hacia internet, y tira lo demás con su línea y su
@@ -56,7 +70,9 @@ lab: i_acme_zonas_y_cortafuegos
 
 address_spaces:
   - 198.18.0.0/24       # el mundo: el tramo de pruebas de RFC 2544, que no es de nadie
-  - 10.89.0.0/30        # el tramo entre el borde y el cortafuegos
+  - 10.89.0.0/30        # el tramo entre el borde y el perímetro
+  - 10.91.0.0/30        # el tramo entre el perímetro y el cortafuegos de la DMZ
+  - 10.90.0.0/24        # la DMZ: una zona con su bloque, no un rincón de la sede
   - 10.82.0.0/16        # ACME: la sede y sus departamentos
 
 networks:
@@ -69,13 +85,19 @@ networks:
   # (172.30.40.1) como puerta del hipervisor. Es de ACME y es la única que traduce.
   - {name: salida_wan, address: 172.30.40.0/24, title: Salida a internet, shape: cloud, exit: true}
   # El tramo entre el borde y el perímetro: /30, porque en el cable sólo estamos dos.
+  - {name: transito, address: 10.89.0.0/30, title: Tránsito borde-perímetro}
+  # Y el tramo entre los dos cortafuegos: otra vez dos puntas. Es el cable que hace
+  # que la DMZ esté detrás del perímetro y no al lado.
+  - {name: paso_dmz, address: 10.91.0.0/30, title: Cruce perímetro-DMZ}
+  # La DMZ: su bloque, fuera de 10.82.0.0/16. El plano reparte jerarquía por contención,
+  # así que una DMZ dentro del /16 de la sede se dibujaría dentro de la caja de la sede
+  # —diciendo lo contrario de lo que es—. Con bloque propio, su caja es suya.
+  - {name: dmz, address: 10.90.0.0/24, title: DMZ}
   # La sede: el segmento donde se juntan el perímetro y los routers de departamento.
   # /16: el área dice cuánto espacio hay; la máscara del cable, qué hay en él.
   - {name: nucleo, address: 10.82.0.0/16, title: Sede}
-  - {name: dmz, address: 10.82.128.0/24, title: DMZ}
   - {name: ventas, address: 10.82.55.0/24, title: Sales}
   - {name: ingenieria, address: 10.82.66.0/24, title: Engineering}
-  - {name: transito, address: 10.89.0.0/30, title: Tránsito borde-perímetro}
 
 por_defecto:
   switch:
@@ -109,7 +131,7 @@ nodes:
     stage: 1
     networks: {ether1: internet_ficticia, ether2: internet_ficticia}
 
-  # --- la puerta del proveedor: la pata pública y la salida -----------------------
+  # --- la puerta del proveedor: la pata pública, la salida y la publicación -------
   # Es de quien da la conexión, no de ACME, y por eso vive en la nube. Traduce la
   # salida y publica la web; lo que entra lo entrega al borde de ACME y no decide
   # nada más. Así el borde de ACME no tiene que asomarse al mundo para publicar.
@@ -123,10 +145,14 @@ nodes:
         - {network: salida_wan, address: 172.30.40.2/24}
       routes:
         - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
-        - {destination: 10.80.0.0/14, gateway: 198.18.0.2}
+        # Las dos zonas de ACME que hay que saber alcanzar desde fuera: la sede (para
+        # las pruebas del laboratorio) y la DMZ, porque el 443 publicado se entrega
+        # ahí y la traducción de destino no enruta por sí sola.
+        - {destination: 10.82.0.0/16, gateway: 198.18.0.2}
+        - {destination: 10.90.0.0/24, gateway: 198.18.0.2}
       nat:
         - {out: salida_wan}
-        - {in: salida_wan, protocol: tcp, dst_port: 443, to: 10.82.128.10, to_port: 443}
+        - {in: salida_wan, protocol: tcp, dst_port: 443, to: 10.90.0.10, to_port: 443}
       firewall:
         input:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
@@ -137,9 +163,9 @@ nodes:
       services: {telnet: false, ftp: false}
 
   # --- el borde: la pata pública y la salida, una hacia dentro ---------------------
-  # No tiene reglas de `forward`. Traduce la salida (es el único `masquerade` del
-  # laboratorio), publica el 443 de la web y enruta. Nada más. En su `input` sí se
-  # protege: lo que llega a él desde fuera y no es una respuesta ni un ping, se tira.
+  # No tiene reglas de `forward`: enruta y nada más. La traducción y la publicación
+  # las pone la puerta del proveedor. En su `input` sí se protege: lo que llega a él
+  # desde fuera y no es una respuesta ni un ping, se tira.
   - role: rte1
     stage: 2
     networks: {ether1: internet_ficticia, ether2: transito}
@@ -150,7 +176,9 @@ nodes:
         - {network: transito, address: 10.89.0.1/30}
       routes:
         - {destination: 0.0.0.0/0, gateway: 198.18.0.1}
+        # Las dos zonas de ACME cuelgan de la misma pata: el perímetro mira a las dos.
         - {destination: 10.82.0.0/16, gateway: 10.89.0.2}
+        - {destination: 10.90.0.0/24, gateway: 10.89.0.2}
       # Lo que llega al propio router. El mundo no tiene nada que decirle: sólo se
       # aceptan respuestas, diagnóstico y lo que entra por la pata interna.
       firewall:
@@ -165,17 +193,19 @@ nodes:
       services: {telnet: false, ftp: false}
 
   # --- el perímetro: un equipo cuya única función es decidir si la sede sale -------
-  # No traduce, no publica, no da DHCP: filtra. Dos patas —el tránsito y la sede— y una
-  # política escrita entera. Si mañana hay que cambiar qué sale, se cambia aquí.
+  # No traduce, no publica, no da DHCP: filtra. Tres patas —el tránsito, la sede y el
+  # cruce hacia la DMZ— y una política escrita entera. Si mañana hay que cambiar qué
+  # sale, se cambia aquí.
   - role: fwi1
     stage: 2
     after: [rte1]
-    networks: {ether1: transito, ether2: nucleo}
+    networks: {ether1: transito, ether2: nucleo, ether3: paso_dmz}
     address: 10.89.0.2/30
     configure:
       addresses:
         - {network: transito, address: 10.89.0.2/30}
         - {network: nucleo, address: 10.82.0.1/28}
+        - {network: paso_dmz, address: 10.91.0.1/30}
       routes:
         # Su pata de fuera es el tránsito: por ahí sale, y por ahí entra lo publicado.
         - {destination: 0.0.0.0/0, gateway: 10.89.0.1}
@@ -183,9 +213,10 @@ nodes:
         # el perímetro no los conoce de oído, se los declaran.
         - {destination: 10.82.55.0/24, gateway: 10.82.0.11}
         - {destination: 10.82.66.0/24, gateway: 10.82.0.12}
-        # Y la DMZ no se alcanza por la sede: se cruza otro cortafuegos, y esa es la
-        # lección. Sin esta ruta, lo publicado volvería al borde y se perdería.
-        - {destination: 10.82.128.0/24, gateway: 10.82.0.2}
+        # Y la DMZ no cuelga de la sede: está detrás, al otro lado del cruce, y se
+        # llega a ella cruzando `fwi2`. Sin esta ruta, lo publicado se perdería en el
+        # borde.
+        - {destination: 10.90.0.0/24, gateway: 10.91.0.2}
       firewall:
         # Al propio equipo: sólo lo que sale de él, el diagnóstico y la sede, que lo
         # administra. Todo lo demás, tirado y anotado.
@@ -199,65 +230,77 @@ nodes:
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
           # La sede sale a internet por el borde.
           - {action: accept, in_interface: nucleo, out_interface: transito, comment: la sede sale}
-          # La web publicada: entra por el tránsito (el borde ya la tradujo) y sólo
-          # hacia el 443 de la web. El resto de la DMZ no se enseña.
-          - {action: accept, in_interface: transito, out_interface: nucleo,
-             protocol: tcp, dst_port: 443, dst_address: 10.82.128.10/32,
+          # La web publicada: entra por el tránsito (la puerta del proveedor ya la
+          # tradujo) y sigue hacia la DMZ. El resto de la DMZ no se enseña.
+          - {action: accept, in_interface: transito, out_interface: paso_dmz,
+             protocol: tcp, dst_port: 443, dst_address: 10.90.0.10/32,
              comment: la web publicada}
-          # Y la sede llega a la web, y a administrarla, cruzando hacia la DMZ. Entra y
-          # sale por la misma pata: en este tramo no hay dos redes, hay una y un
-          # cortafuegos en medio. Sólo a esa dirección y sólo por esos dos puertos.
-          - {action: accept, in_interface: nucleo, out_interface: nucleo,
-             protocol: tcp, dst_port: [22, 443], dst_address: 10.82.128.10/32,
+          # Y la sede llega a la web, y a administrarla, cruzando el perímetro hacia
+          # el cruce: sólo a esa dirección y sólo por esos dos puertos.
+          - {action: accept, in_interface: nucleo, out_interface: paso_dmz,
+             protocol: tcp, dst_port: [22, 443], dst_address: 10.90.0.10/32,
              comment: la sede ve y administra la web}
-          # La DMZ se actualiza: sale al tránsito por los puertos de sus repositorios.
-          # La regla va por puerto y por origen, no por destino: el vocabulario no sabe
-          # decir «a cualquier sitio menos a la sede», y un `dst` del tránsito dejaba al
-          # servidor sin poder instalar nada. Lo que sostiene la frontera es que la DMZ
-          # sólo inicia 80 y 443, y que la sede no tiene nada escuchando ahí
-          - {action: accept, in_interface: nucleo, out_interface: transito,
-             protocol: tcp, dst_port: [80, 443], src_address: 10.82.128.10/32,
+          # La sede administra también el cortafuegos de la DMZ, que está detrás y no
+          # al lado: es el único camino hacia él por la red del laboratorio.
+          - {action: accept, in_interface: nucleo, out_interface: paso_dmz,
+             protocol: tcp, dst_port: [22, 443], dst_address: 10.91.0.2/32,
+             comment: la sede administra el cortafuegos de la DMZ}
+          # La DMZ se actualiza: sale al tránsito por los puertos de sus repositorios,
+          # y con su dirección como origen. La regla va por puerto y por origen, no por
+          # destino: el vocabulario no sabe decir «a cualquier sitio menos a la sede»,
+          # y lo que sostiene esa frontera es `fwi2`, que es quien la deja salir.
+          - {action: accept, in_interface: paso_dmz, out_interface: transito,
+             protocol: tcp, dst_port: [80, 443], src_address: 10.90.0.10/32,
              comment: la DMZ se actualiza}
-          # Y lo que no es ninguna de las anteriores, se tira con su línea.
+          # Y lo que no es ninguna de las anteriores, se tira con su línea. Aquí cae
+          # lo que intente la DMZ hacia la sede si algún día `fwi2` falla: este
+          # cortafuegos no tiene regla que lo deje pasar.
           - {action: drop, log: true, comment: nada más atraviesa el perímetro}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
-  # --- la DMZ: un segundo cortafuegos cuya única función es decidir qué se enseña ---
+  # --- el cortafuegos de la DMZ: un segundo filtro, del otro lado del cruce --------
+  # Su única pata de fuera es el cruce y su única pata de dentro es la DMZ: dos
+  # interfaces y una política. **Es la puerta de la web**: su dirección en la DMZ es la
+  # que el servidor tiene como puerta, así que todo lo que la web hable con el mundo o
+  # con la sede pasa por aquí, en los dos sentidos, y su tabla de estados cuadra.
   - role: fwi2
     stage: 3
     after: [fwi1]
-    networks: {ether1: nucleo, ether2: dmz}
-    address: 10.82.0.2/28
+    networks: {ether1: paso_dmz, ether2: dmz}
+    address: 10.91.0.2/30
     configure:
       addresses:
-        - {network: nucleo, address: 10.82.0.2/28}
-        - {network: dmz, address: 10.82.128.1/24}
+        - {network: paso_dmz, address: 10.91.0.2/30}
+        - {network: dmz, address: 10.90.0.1/24}
       routes:
-        - {destination: 0.0.0.0/0, gateway: 10.82.0.1}
+        # Por defecto hacia el perímetro, que es su única salida: aquí no hay ruta a
+        # la sede, porque la sede no está de su lado.
+        - {destination: 0.0.0.0/0, gateway: 10.91.0.1}
       firewall:
         input:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
-          - {action: accept, in_interface: nucleo, comment: la sede administra su DMZ}
-          - {action: drop, log: true, comment: lo demás no llega a la DMZ}
+          - {action: accept, in_interface: paso_dmz, comment: quien la administra llega por el perímetro}
+          - {action: drop, log: true, comment: lo demás no llega al cortafuegos de la DMZ}
         forward:
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
-          # La sede ve la web, y sólo la web: la DMZ no es un atajo hacia dentro.
-          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp, dst_port: 443, comment: la sede ve la web}
-          # Y la administra: el sitio entra por SSH a la web, y ese SSH llega por la
-          # sede. Es el único camino nuevo, y es a una dirección y un puerto.
-          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp,
-             dst_port: 22, dst_address: 10.82.128.10/32,
-             comment: la sede administra la web}
-          # La DMZ sale a actualizarse por el perímetro, por los puertos de sus
-          # repositorios y con su dirección como origen. Lo que no puede es llegar por
-          # otro puerto, ni iniciar nada que no sea una descarga.
-          - {action: accept, in_interface: dmz, out_interface: nucleo, protocol: tcp,
-             dst_port: [80, 443], src_address: 10.82.128.10/32,
+          # Lo que entra del perímetro —la web publicada y la propia sede— sólo puede
+          # ir al 443 de la web, o a su 22 para administrarla. Es la misma regla para
+          # los dos caminos: de este lado no se distingue quién llama, se decide qué
+          # se enseña.
+          - {action: accept, in_interface: paso_dmz, out_interface: dmz, protocol: tcp,
+             dst_port: [22, 443], dst_address: 10.90.0.10/32,
+             comment: la web y su administración}
+          # La DMZ sale a actualizarse, por los puertos de sus repositorios y con su
+          # dirección como origen. Sale hacia el perímetro, no al mundo: el mundo lo
+          # abre `fwi1`, que es quien tiene la pata.
+          - {action: accept, in_interface: dmz, out_interface: paso_dmz, protocol: tcp,
+             dst_port: [80, 443], src_address: 10.90.0.10/32,
              comment: la DMZ se actualiza}
-          # Y desde la DMZ, nada sale hacia dentro: un servidor comprometido no abre
-          # caminos. La web responde a lo que se le pregunta y no inicia nada.
+          # Y desde la DMZ, nada sale hacia la sede: un servidor comprometido no abre
+          # caminos. La web responde a lo que se le pregunta y no inicia nada. Si este
+          # cortafuegos cayera, el paquete llegaría al perímetro y moriría allí.
           - {action: drop, log: true, comment: la DMZ no inicia hacia la sede}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
@@ -271,7 +314,7 @@ nodes:
   - role: svd1                    # la web de ACME, en la DMZ y publicada
     resources: {disk: 4}
     networks: [dmz]
-    address: 10.82.128.10/24
+    address: 10.90.0.10/24
     # Publicar un puerto sin servicio detrás es publicar un rechazo. La web existe:
     # nginx escuchando en el 443 con su certificado, y una página que dice de quién es.
     configure:
@@ -283,8 +326,9 @@ nodes:
             <!doctype html>
             <html lang="es"><head><meta charset="utf-8"><title>ACME</title></head>
             <body><h1>ACME, Inc.</h1>
-            <p>Esta página vive en la DMZ, detrás de <code>fwi2</code>, y se publica
-            por el 443 del borde.</p></body></html>
+            <p>Esta página vive en la DMZ, detrás de <code>fwi2</code> y de
+            <code>fwi1</code>, y se publica por el 443 de la puerta del
+            proveedor.</p></body></html>
         # El sitio por defecto de Debian escucha en el 80 y contesta con su página:
         # se reescribe en su sitio —no se añade otro— para que el 443 sea lo único
         # que se enseña.
@@ -378,7 +422,7 @@ nodes:
   - role: swc1
     stage: 2
     after: [fwi1]
-    networks: {ether1: nucleo, ether2: nucleo, ether3: nucleo, ether4: nucleo}
+    networks: {ether1: nucleo, ether2: nucleo, ether3: nucleo}
 
 links:
   # La sede hacia dentro: primero el perímetro, después el switch. Nunca al revés: el
@@ -395,8 +439,10 @@ links:
     z: {node: rta1, port: ether1}
   - a: {node: swc1, port: ether3}
     z: {node: rta2, port: ether1}
-  # La DMZ cuelga de su propio cortafuegos, no del switch de la sede.
-  - a: {node: swc1, port: ether4}
+  # La DMZ no cuelga de la sede: desde el switch de la sede hay que volver al
+  # perímetro, cruzar el cruce y pasar por el cortafuegos de la DMZ. Dos cortafuegos
+  # en serie y ninguna puerta lateral.
+  - a: {node: fwi1, port: ether3}
     z: {node: fwi2, port: ether1}
   - a: {node: fwi2, port: ether2}
     z: {node: swd1, port: ether1}
