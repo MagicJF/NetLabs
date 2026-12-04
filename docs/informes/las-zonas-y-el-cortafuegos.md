@@ -121,6 +121,10 @@ firewall:
     - {action: accept, in_interface: nucleo, out_interface: paso_dmz, protocol: tcp, dst_port: 443}
 ```
 
+*(Abridged. The real rule also pins the destination —`dst_address: 10.90.0.10/32`—; a rule that
+accepts 443 anywhere is a policy, and this document will not teach a wider one than the laboratory
+runs.)*
+
 Three decisions are hidden in those nine lines.
 
 **Closed vocabulary over expressive power.** `accept`, `drop`, `reject`; a protocol; ports; states;
@@ -140,8 +144,9 @@ which rule.
 
 ## 4. Publishing a service is two rules, not one
 
-The DMZ exists to be reached from outside. Reaching it needs a translation *and* a permission, and
-the interesting part is that neither is useful alone:
+The DMZ exists to be reached from outside. Reaching it needs a translation *and* a permission at every
+device the packet crosses — one `dstnat` on the edge and one filter rule on each firewall along the
+path — and the interesting part is that neither is useful alone:
 
 ```mermaid
 sequenceDiagram
@@ -167,7 +172,8 @@ destination written explicitly.
 
 That explicitness is the point. A translation without a permission is a service nobody can use; a
 permission without a translation is a hole that reaches nothing. Publishing a service means declaring
-both, in the two places that own them.
+both, in every place that owns one — three declarations in this laboratory (one `dstnat`, two filters),
+each of them written where the device that applies it lives.
 
 ---
 
