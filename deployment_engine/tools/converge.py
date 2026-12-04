@@ -3439,7 +3439,16 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
             ficha = leidos.get(int(sobrante["id"])) or {}
             suya_de_aqui = (marca_de(node)
                             and marca_de(node) in str(ficha.get("comments") or ""))
-            if suya_de_aqui and suya in direcciones_del_lab:
+            # Con la marca de este laboratorio y una dirección que ya no tiene ningún
+            # invitado del clúster, el registro es un resto de este mismo laboratorio: el
+            # equipo que fue antes de que el plano lo moviera a otra red. Antes sólo se
+            # retiraba si la dirección era hoy de un invitado suyo, así que los restos de
+            # una pasada anterior se quedaban: dos equipos con el mismo nombre en la
+            # vista, uno de ellos en rojo y sin aparato detrás, y el mapa enseñando los
+            # dos. La marca es la prueba de quién lo puso; que la dirección esté libre es
+            # la prueba de que ya no representa a nadie.
+            resto_de_aqui = suya_de_aqui and suya not in vivas_set
+            if suya_de_aqui and (suya in direcciones_del_lab or resto_de_aqui):
                 borrados.append({
                     "cmd": netxms_borrar_cmd(api, sobrante["id"]),
                     "cuerpo": "",

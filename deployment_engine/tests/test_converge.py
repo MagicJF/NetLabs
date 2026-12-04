@@ -2525,6 +2525,25 @@ class ElRegistroEnLaVista(unittest.TestCase):
         self.assertIn("registrar rte1 (10.30.0.101)", plan["ops"][1]["effect"])
         self.assertEqual(plan["pendientes"], [])
 
+    def test_un_resto_con_nuestra_marca_y_una_direccion_de_nadie_se_retira(self):
+        """Con la marca, un registro que apunta a una dirección vacía es un resto nuestro.
+
+        Es el caso del equipo que el plano movió de red: queda el registro viejo, con el
+        mismo nombre, apuntando a una dirección que ya no tiene ninguna máquina. Antes se
+        dejaba —«no consta que sea suyo»— y la vista enseñaba dos equipos con el mismo
+        nombre, uno de ellos en rojo y sin aparato detrás. La marca dice quién lo puso y
+        la dirección vacía dice que ya no representa a nadie: se retira.
+        """
+        resto = {"id": 700, "name": "rte1", "ipAddress": {"address": "10.30.0.107"}}
+        plan = converge.netxms_ops([self.equipo()], [resto],
+                                   [{"id": 700, "comments": "netlabs lab=b_prueba role=rte1"}],
+                                   self.API, self.SECRETS,
+                                   vivas=["10.30.0.101"])
+        self.assertEqual([op["effect"].split()[0] for op in plan["ops"]],
+                         ["retirar", "registrar"])
+        self.assertIn("/objects/700", plan["ops"][0]["cmd"][2])
+        self.assertEqual(plan["pendientes"], [])
+
     def test_un_resto_que_no_consta_de_este_laboratorio_no_se_borra(self):
         """Compartir nombre y que la dirección no sea de nadie no demuestra propiedad.
 
