@@ -97,6 +97,30 @@ class ElRegistroSeVeAlPasar(unittest.TestCase):
             # Y al terminar no falta nada: lo que se escribe al paso se escribe entero.
             self.assertIn("TASK [la segunda]", registro.read_text())
 
+    def test_el_sitio_que_pide_los_cuerpos_pone_la_verbosidad_en_la_orden(self):
+        """La opción del sitio llega a la línea de órdenes, no se queda en el libro.
+
+        Demuestra que `log_sin_censura: true` hace que `ansible()` lance el libro con `-v`:
+        sin ella, Ansible no imprime el cuerpo de las tareas que salieron bien y el
+        informe seguiría sin enseñar lo que la opción promete.
+        """
+        with tempfile.TemporaryDirectory() as casa:
+            binario = pathlib.Path(casa) / "ansible-playbook"
+            binario.write_text("#!/bin/sh\nexit 0\n")
+            binario.chmod(binario.stat().st_mode | stat.S_IXUSR)
+            sitio = pathlib.Path(casa) / "sitio"
+            sitio.mkdir()
+            (sitio / "secrets.yml").write_text("log_sin_censura: true\n")
+            registro = pathlib.Path(casa) / "apply.log"
+            anterior = self.netlabs.SITIO
+            setattr(self.netlabs, "SITIO", sitio)
+            self.addCleanup(setattr, self.netlabs, "SITIO", anterior)
+            entorno = {"PATH": f"{casa}:{os.environ.get('PATH', '')}"}
+            with mock.patch.dict(os.environ, entorno):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(self.netlabs.ansible("apply.yml", {}, registro), 0)
+            self.assertIn(" -v ", registro.read_text().splitlines()[0])
+
 
 if __name__ == "__main__":
     unittest.main()
