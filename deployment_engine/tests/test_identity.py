@@ -2008,6 +2008,60 @@ class ElAgenteDeLaVista(unittest.TestCase):
         return next(n for n in lab["nodes"] if n["role"] == role)
 
 
+class LaClaveDelRepositorioVaConSuHuella(unittest.TestCase):
+    """Una clave sin huella es una clave que elige quien la sirve.
+
+    El repositorio del agente se sirve por un espejo del sitio, así que la clave no se
+    acepta por venir de ahí: el laboratorio o el entorno declaran también su huella
+    OpenPGP, y el motor la comprueba en el invitado. Se rechaza al validar —con el nombre
+    delante— una clave sin huella, una huella sin clave y una huella que no es la de gpg.
+    """
+
+    def repo(self, **cambios):
+        base = {"name": "netxms", "url": "https://espejo/7.x/debian", "suite": "trixie",
+                "components": "main", "key": "https://espejo/netxms-keyring.gpg",
+                "huella": "C72F55498B31A527181D91D9179C0A80CDFADDB1"}
+        base.update(cambios)
+        return base
+
+    def test_una_clave_con_su_huella_se_admite(self):
+        identity._validate_repo("'prueba'", self.repo())
+
+    def test_una_clave_sin_huella_se_rechaza(self):
+        item = self.repo()
+        del item["huella"]
+        with self.assertRaisesRegex(identity.LabError, "'key' sin 'huella'"):
+            identity._validate_repo("'prueba'", item)
+
+    def test_una_huella_sin_clave_se_rechaza(self):
+        item = self.repo()
+        del item["key"]
+        with self.assertRaisesRegex(identity.LabError, "'huella' sin 'key'"):
+            identity._validate_repo("'prueba'", item)
+
+    def test_una_huella_que_no_es_la_de_gpg_se_rechaza(self):
+        # gpg la imprime en mayúsculas y con 40 dígitos: comparar en el invitado una
+        # huella corta o en minúsculas sería un `apply` que se para sin decir por qué.
+        for mala in ("C72F5549", "c72f55498b31a527181d91d9179c0a80cddaddb1", ""):
+            with self.subTest(huella=mala):
+                with self.assertRaisesRegex(identity.LabError, "40 dígitos hexadecimales"):
+                    identity._validate_repo("'prueba'", self.repo(huella=mala))
+
+    def test_el_plan_del_sitio_lleva_la_huella_al_nodo(self):
+        # Lo que se declara en `netlabs.yml` llega al invitado tal cual: si el plan
+        # perdiera la huella, el guion no tendría con qué comparar la clave bajada.
+        env = entorno()
+        repo = env["observabilidad"]["agente"]["repositorio"]
+        self.assertTrue(repo.get("huella"), "el repositorio del sitio va sin huella")
+        lab = copy.deepcopy(laboratorio())
+        nodo = next(n for n in lab["nodes"] if n["role"] == "wsp1")
+        nodo["address"] = "10.44.1.50/24"
+        nodo["configure"] = {"agente": {"enabled": True}}
+        plan = identity.plan(mundo(), lab, env)
+        config = next(n for n in plan["nodes"] if n["role"] == "wsp1")["configure"]
+        self.assertEqual(config["repositories"][0]["huella"], repo["huella"])
+
+
 class ElVocabularioDelFiltro(unittest.TestCase):
     """Lo que el filtro no sabe decir se dice al validar, no a mitad del apply."""
 

@@ -24,6 +24,9 @@ nodes:
           suite: trixie
           components: main
           key: https://packages.netxms.org/netxms-keyring.gpg
+          # La huella del OpenPGP de esa clave, la que publica NetXMS. El motor la
+          # comprueba en el invitado antes de dejar la clave donde APT la lee.
+          huella: C72F55498B31A527181D91D9179C0A80CDFADDB1
       packages:
         - netxms-server
         # La consola web no viene con el servidor: es un WAR de Jakarta Servlet

@@ -1049,6 +1049,74 @@ class ElInteriorLinux(unittest.TestCase):
         )
 
 
+class LaClaveDelRepositorioNoLaEligeElEspejo(unittest.TestCase):
+    """La clave de un repositorio se comprueba por su huella antes de dejarla puesta.
+
+    El repositorio del agente se sirve por un espejo del sitio —el original está detrás
+    de un bloqueo— y quien sirve el fichero elegiría qué firma acepta APT si la clave se
+    diera por buena al llegar: bastaría con entregar su propia clave y sus paquetes
+    firmados con ella. El motor la descarga al lado, compara su huella OpenPGP con la
+    declarada y sólo entonces la pone donde APT la lee.
+    """
+
+    HUELLA = "C72F55498B31A527181D91D9179C0A80CDFADDB1"
+
+    def repo(self, **cambios):
+        base = {"name": "netxms", "url": "https://espejo/7.x/debian", "suite": "trixie",
+                "components": "main", "key": "https://espejo/netxms-keyring.gpg",
+                "huella": self.HUELLA}
+        base.update(cambios)
+        return base
+
+    def test_la_huella_declarada_se_comprueba_en_el_invitado(self):
+        guion = converge._repo_script(self.repo())
+        # La huella se lee de la clave que se acaba de bajar, con gpg, no del nombre del
+        # fichero ni de la URL: es lo único que dice qué clave es.
+        self.assertIn("--show-keys", guion)
+        self.assertIn(self.HUELLA, guion)
+        self.assertIn("exit 1", guion)
+
+    def test_la_clave_se_mueve_a_su_sitio_solo_si_pasa(self):
+        guion = converge._repo_script(self.repo())
+        # Se baja a `.nueva` y el `mv` va DESPUÉS de la comparación: una clave que no casa
+        # no llega a estar donde APT la lee ni un instante.
+        self.assertIn("/etc/apt/keyrings/netxms.gpg.nueva", guion)
+        self.assertLess(guion.index("--show-keys"), guion.index("mv -f"))
+        # Y el `signed-by` sigue apuntando a la clave buena, no a la que se acaba de bajar.
+        self.assertIn("signed-by=/etc/apt/keyrings/netxms.gpg]", guion)
+
+    def test_sin_clave_no_se_pide_gpg_ni_se_habla_de_huellas(self):
+        guion = converge._repo_script({"name": "debian", "url": "https://x",
+                                       "suite": "trixie", "components": "main"})
+        self.assertNotIn("--show-keys", guion)
+        self.assertNotIn("command -v gpg", guion)
+        self.assertIn("deb https://x trixie main", guion)
+
+    def nodo(self, repo):
+        return {"role": "netxms", "name": "netxms", "type": "control",
+                "configure": {"repositories": [repo]}}
+
+    def test_una_clave_que_nadie_comprobo_se_vuelve_a_bajar(self):
+        # La marca del índice guarda también la huella de la clave: un invitado que puso
+        # el repositorio antes de que el motor comprobara las claves tiene una marca que
+        # ya no casa, así que el guion se ejecuta otra vez y comprueba la que hay, en vez
+        # de quedarse para siempre con una clave que nadie miró.
+        repo = self.repo()
+        actual = {"hostname": "netxms",
+                  "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+                  "repos_ok": {"netxms": converge._sha256(converge._repo_line(repo))}}
+        ops = converge.linux_ops(self.nodo(repo), actual)
+        self.assertEqual(len(ops), 1)
+        self.assertIn("--show-keys", ops[0]["cmd"][2])
+
+    def test_una_clave_ya_comprobada_no_se_vuelve_a_tocar(self):
+        repo = self.repo()
+        actual = {"hostname": "netxms",
+                  "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+                  "repos_ok": {"netxms": converge._marca_de_lo_puesto(repo)}}
+        self.assertEqual(converge.linux_ops(self.nodo(repo), actual), [])
+
+
 class LaClaveDelRouter(unittest.TestCase):
     """El laboratorio nombra la credencial; el valor vive en secrets.yml."""
 
@@ -4018,8 +4086,8 @@ class ElAgenteSeExpandeYNoSeRepite(unittest.TestCase):
 
         estado = {
             "hostname": "wsp1",
-            "repositories": {repo["name"]: converge._repo_line(repo) + "\n"},
-            "repos_ok": {repo["name"]: converge._sha256(converge._repo_line(repo))},
+            "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+            "repos_ok": {"netxms": converge._marca_de_lo_puesto(repo)},
             "packages": {"netxms-agent": "7.0.5-1+trixie"},
             "files": {fichero["path"]: converge._sha256(fichero["content"])},
             "modes": {fichero["path"]: "644"},
