@@ -30,7 +30,8 @@ from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO
 # que no existe no es un equipo, es una errata— y no se admite cualquier cosa.
 TYPES = {
     "router": {"code": "rt", "guest": "qemu", "network_device": True, "routes": True,
-               "functions": {"e": "borde", "c": "núcleo", "a": "acceso", "p": "proveedor"}},
+               "functions": {"e": "borde", "c": "núcleo", "a": "acceso", "p": "proveedor",
+                             "v": "concentrador de túneles"}},
     "firewall": {"code": "fw", "guest": "qemu", "network_device": True, "routes": True,
                  "functions": {"e": "borde", "i": "interior"}},
     "switch": {"code": "sw", "guest": "qemu", "network_device": True, "routes": False,
@@ -123,7 +124,8 @@ PUERTOS = {"up", "down"}
 # el laboratorio no lo repite una vez por nodo. Si además lo declara, tiene que decir lo
 # mismo que su nombre —`_check_device_name` lo comprueba—, porque un nodo con dos
 # identidades es una que se va a contradecir.
-PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "ws": "workstation", "sv": "server"}
+PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "fw": "firewall",
+                     "ws": "workstation", "sv": "server"}
 
 # Un equipo final pide dirección si no dice otra cosa; el que la quiere fija, la declara.
 # Un equipo de red no la declara nunca —su dirección de gestión se deriva de su vmid—,
@@ -1484,7 +1486,11 @@ def _validate_modelo(node: dict) -> None:
             f"el nodo {role!r} declara el modelo {modelo!r}, que no está en el catálogo "
             f"de aparatos. Modelos disponibles: {', '.join(sorted(CATALOGO))}"
         )
-    if kind != ficha["type"]:
+    # Un cortafuegos no es otro aparato: es un router haciendo sólo de cortafuegos, y
+    # por eso se emula con el mismo modelo. Lo que cambia es la responsabilidad —y las
+    # áreas que declara—, no el hardware; pedirle un aparato que no existe obligaría a
+    # inventarse una ficha.
+    if kind != ficha["type"] and not (kind == "firewall" and ficha["type"] == "router"):
         raise LabError(
             f"el nodo {role!r} se declara {kind!r} y el modelo {modelo!r} es un "
             f"{ficha['type']!r}: el aparato y el tipo del nodo tienen que contar lo mismo"

@@ -620,6 +620,49 @@ class ElVocabularioDeLosEquipos(unittest.TestCase):
             identity.plan(mundo(), lab, entorno())
 
 
+class ElCortafuegosEsUnRouterDeUnaSolaResponsabilidad(unittest.TestCase):
+    """`fw` declara un cortafuegos, y un cortafuegos se emula con un router.
+
+    No es otro aparato: es un router que sólo filtra, y por eso acepta los modelos de
+    router y rechaza los de switch. Sin esta prueba, la excepción del modelo podía
+    quedarse abierta a cualquier aparato —o cerrarse y dejar el tipo sin desplegar—.
+    """
+
+    @staticmethod
+    def renombrar(lab, de, a):
+        for nodo in lab["nodes"]:
+            if nodo["role"] == de:
+                nodo["role"] = a
+            nodo["after"] = [a if rol == de else rol for rol in nodo.get("after") or []]
+        for cable in lab["links"]:
+            for punta in ("a", "z"):
+                if cable[punta]["node"] == de:
+                    cable[punta]["node"] = a
+
+    def test_un_cortafuegos_se_emula_con_un_router_y_no_con_un_switch(self):
+        lab = copy.deepcopy(laboratorio())
+        self.renombrar(lab, "rte1", "fwi1")
+        nodo = next(n for n in lab["nodes"] if n["role"] == "fwi1")
+        nodo["type"] = "firewall"
+        nodo.pop("model", None)
+        plan = identity.plan(mundo(), lab, entorno())
+        self.assertIn("fwi1", [n["name"] for n in plan["nodes"]])
+        # El aparato de un switch no sirve: no enruta, y un cortafuegos decide rutas.
+        nodo["model"] = "CRS326-24G-2S+RM"
+        with self.assertRaisesRegex(identity.LabError, "el aparato y el tipo del nodo"):
+            identity.plan(mundo(), lab, entorno())
+
+    def test_un_router_puede_ser_concentrador_de_tuneles(self):
+        """La función `v` —el concentrador de túneles— se acepta; `x` sigue siendo errata."""
+        lab = copy.deepcopy(laboratorio())
+        self.renombrar(lab, "rte1", "rtv1")
+        plan = identity.plan(mundo(), lab, entorno())
+        self.assertIn("rtv1", [n["name"] for n in plan["nodes"]])
+        self.renombrar(lab, "rtv1", "rtx1")
+        with self.assertRaisesRegex(identity.LabError, "no existe para un router"):
+            identity.plan(mundo(), lab, entorno())
+
+
 class Rechazos(unittest.TestCase):
     CASOS = [
         (lambda l: l.update(extra=1), "clave desconocida"),
