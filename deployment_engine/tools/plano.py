@@ -670,6 +670,11 @@ def _marcar_pasillos(raiz: Region, cruces: dict[str, list[Region]]) -> None:
             if hija.nube:
                 hija.espina = True
                 continue
+            # Un tramo sin nada dentro —el cable entre el borde y su cortafuegos— no es
+            # un área donde vivir: es el pasillo por el que se sale. Dibujado como caja
+            # en la fila de abajo, el cortafuegos que lo cruza cae al pie del dibujo y su
+            # cable hasta la sede atraviesa la sede entera. Como banda, queda arriba,
+            # pegado al techo del que sale, y el cable baja recto.
             # Dos equipos distintos, cada uno asomándose a otra hermana: es un reparto
             # —el core de una sede—. Un solo equipo que toca tres áreas a la vez es un
             # firewall, y ese se dibuja en medio de las tres, no como banda.
@@ -687,6 +692,8 @@ def _marcar_pasillos(raiz: Region, cruces: dict[str, list[Region]]) -> None:
                         quienes.add(rol)
                         hermanas.add(id(otro))
             if len(quienes) >= 2 and len(hermanas) >= 2:
+                hija.espina = True
+            if not hija.nodos and not hija.hijas and any(hija in g for g in cruces.values()):
                 hija.espina = True
 
 
@@ -1094,6 +1101,32 @@ def _plano_anidado(lab: dict) -> str:
             else:
                 x, y = _entre(una, otra)
                 repartible = True
+                # Dos áreas apiladas comparten una frontera horizontal: el equipo que
+                # las une baja desde ella hasta la de abajo y su cable atraviesa toda
+                # la columna de equipos que queden en la misma vertical. Antes de
+                # quedarse en el centro, se busca un hueco de esa frontera cuya
+                # vertical esté despejada.
+                comun = (max(una.x, otra.x), min(una.x + una.ancho, otra.x + otra.ancho))
+                arriba, abajo = sorted((una, otra), key=lambda r: r.y)
+                if comun[1] - comun[0] > 60 and abs(y - abajo.y) <= abs(y - (arriba.y + arriba.alto)):
+                    ocupadas = [(p[0], p[1], max(SIMBOLO[por_nodo[rol]["type"]]) / 2 + 6)
+                                for r in regiones for rol, p in r.dentro.items()]
+                    franja = (arriba.y + arriba.alto - 1, abajo.y + 1)
+                    estorban_columna = [o for o in ocupadas
+                                        if franja[0] <= o[1] <= franja[1]]
+                    # La cabecera del área de abajo —su nombre y su subred— ocupa la
+                    # esquina: un equipo apoyado en la frontera justo encima de ella
+                    # escribe su nombre encima del de la red.
+                    estorban_columna.append((abajo.x + 70, abajo.y + 20, 90.0))
+
+                    def despeje(candidata: float) -> int:
+                        return sum(1 for (ox, oy, radio) in estorban_columna
+                                   if abs(ox - candidata) < radio + 22)
+
+                    if despeje(x):
+                        hueco = (comun[1] - comun[0]) / 8
+                        mejores = [comun[0] + hueco * i for i in range(1, 8)]
+                        x = min(mejores, key=lambda c: (despeje(c), abs(c - x)))
             hermanos = por_frontera[tuple(sorted((id(una), id(otra))))]
             # Sólo se reparten los que se colocaron en mitad del aire entre dos áreas: los
             # que se apoyan en una frontera ya saben dónde van —cada sede tiene la suya— y
@@ -1240,6 +1273,14 @@ def _plano_anidado(lab: dict) -> str:
         x0, y0 = region.x + 16, region.y + 21
         rotulos.append((x0, y0 - 12.5 * 0.8, x0 + len(region.titulo) * 12.5 * 0.52,
                         y0 + 12.5 * 0.25))
+        # La cabecera tiene dos renglones —el nombre y el bloque de direcciones—, y el
+        # segundo también ocupa: un equipo apoyado en la frontera escribía su dirección
+        # justo encima de la de la red.
+        segundo = region.subred or getattr(region, "lema", "")
+        if segundo:
+            y1 = region.y + 36
+            rotulos.append((x0, y1 - 10.5 * 0.8, x0 + len(segundo) * 10.5 * 0.52,
+                            y1 + 10.5 * 0.25))
     simbolos: dict[str, tuple[float, float, float, float]] = {}
     for region in regiones:
         for rol, (cx, cy) in region.dentro.items():
@@ -1272,8 +1313,23 @@ def _plano_anidado(lab: dict) -> str:
             else:
                 boca = (cx + (ancho / 2 + 9) * (1 if ox >= cx else -1), cy)
             bocas.append((boca[0] - 36, boca[1] - 9, boca[0] + 36, boca[1] + 9))
+    # El cable también ocupa sitio. Un nombre escrito sobre su propio cable deja al
+    # equipo sin identificar —el plano enseña una raya donde había un nombre—, y el
+    # cable no estaba en la lista de lo ocupado: sólo se miraban los símbolos, los
+    # rótulos de boca y las bocas. Se añaden los tramos rectos, que son los que un
+    # nombre puede tachar sin darse cuenta.
+    tramos_rectos: list[tuple[float, float, float, float]] = []
+    for rol_a, _, rol_z, _ in cables:
+        try:
+            (ax, ay), (zx, zy) = punto_de(rol_a), punto_de(rol_z)
+        except KeyError:
+            continue
+        if abs(ax - zx) <= 6 or abs(ay - zy) <= 6:
+            tramos_rectos.append((min(ax, zx) - 4, min(ay, zy) - 2,
+                                  max(ax, zx) + 4, max(ay, zy) + 2))
     ocupado: list[tuple[float, float, float, float]] = (list(simbolos.values())
-                                                        + list(rotulos) + bocas)
+                                                        + list(rotulos) + bocas
+                                                        + tramos_rectos)
     for region in regiones:
         for rol, (cx, cy) in region.dentro.items():
             lineas = _que_dice(por_nodo[rol])
@@ -1480,7 +1536,22 @@ def _plano_anidado(lab: dict) -> str:
             return _linea(pa, pz, ta, tz, la, lz,
                           rotulos=rotulos_de_boca if hay_aparatos else None)
         abajo = pz[1] > pa[1]
-        caja = casa_z if abajo else casa_a
+
+        def mas_honda(punto: tuple[float, float]) -> "Region | None":
+            """El área más pequeña que contiene un punto.
+
+            El corredor de un cable se abre sobre el borde del área de destino, y una
+            punta a caballo —un cortafuegos— no vive en ninguna: su «casa» es la caja
+            que envuelve a todas sus zonas. Con esa caja, el corredor se abría en el
+            techo de la empresa y el cable bajaba después por la columna de todos los
+            equipos. Se usa la caja de verdad, la que se ve en el dibujo.
+            """
+            dentro_de = [r for r in regiones
+                         if r.x <= punto[0] <= r.x + r.ancho
+                         and r.y <= punto[1] <= r.y + r.alto]
+            return max(dentro_de, key=lambda r: r.prefijo) if dentro_de else None
+
+        caja = (mas_honda(pz) if abajo else mas_honda(pa)) or (casa_z if abajo else casa_a)
         # Cuando una punta vive en la nube, la frontera que hay que rodear es la base de
         # la nube y no el borde del lienzo: la nube es el techo del dibujo, y la raíz
         # sintética que la envuelve no tiene borde propio, así que el corredor caía por
@@ -1533,20 +1604,57 @@ def _plano_anidado(lab: dict) -> str:
             borde = (izquierda if (izquierda - raiz.x) < (raiz.x + raiz.ancho - derecha)
                      else derecha)
             borde = min(max(borde, raiz.x + 8), raiz.x + raiz.ancho - 8)
+            # La entrada se hace de costado, a la altura del equipo de destino: bajar
+            # después del pasillo por la vertical de la punta atravesaba la columna de
+            # equipos que hay entre las dos áreas —el caso del cortafuegos que separa
+            # dos zonas apiladas—. Entrando de lado, el cable llega sin tachar nada.
             return "".join([
                 _codo([(pa[0], salida), (pa[0], arranque), (borde, arranque),
-                       (borde, y), (pz[0], y), (pz[0], entrada)]),
+                       (borde, pz[1]), (pz[0], pz[1])]),
                 # El punto de salida es el mismo para las tres bajadas de un router entre
                 # áreas, así que el rótulo va donde el cable ya va por su carril: con la
                 # coordenada de salida, tres puertos se escribían uno encima de otro.
                 _pide_rotulo(x_via, arranque, la, arriba=not abajo),
-                _pide_rotulo(pz[0], entrada, lz, arriba=abajo),
+                _pide_rotulo(pz[0] + (12 if borde > pz[0] else -12), pz[1], lz, arriba=abajo),
             ])
+        # `estorban` devuelve los símbolos y los nombres que un cable no puede tachar.
+        # Se consulta aquí también: bajar entre dos áreas no basta con rodear las cajas
+        # que haya en medio —un cable puede pasar por dentro de una caja vacía sin
+        # tachar nada y, sin embargo, cruzar el símbolo y el nombre del equipo que vive
+        # en ella, que es lo que hace ilegible el plano—.
+        pliego = estorban(rol_a, rol_z)
+
+        def ruta(xv: float) -> list[tuple[float, float]]:
+            """El recorrido de siempre: baja por `xv` y entra de costado."""
+            return [(pa[0], salida), (pa[0], arranque), (xv, arranque),
+                    (xv, y), (pz[0], y), (pz[0], entrada)]
+
+        elegido, x_rotulo = None, x_via
+        # Primero el carril natural y sus vecinos: un equipo que estorba en la vertical
+        # se esquiva moviendo el tramo lo justo, sin dar la vuelta al dibujo.
+        for xv in (x_via, x_via - 34, x_via + 34, x_via - 68, x_via + 68):
+            if _libre(ruta(xv), pliego):
+                elegido, x_rotulo = ruta(xv), xv
+                break
+        if elegido is None:
+            # Y si la vertical entera está ocupada —una columna de áreas apiladas—, se
+            # rodea por fuera de lo que estorba, por el costado que quede más cerca.
+            choques = [c for c in pliego if _cruza(((x_via, arranque), (x_via, y)), c)]
+            if choques:
+                para_bordes = (min(c[0] for c in choques) - 18,
+                               max(c[2] for c in choques) + 18)
+                para_bordes = tuple(min(max(b, raiz.x + 8), raiz.x + raiz.ancho - 8)
+                                    for b in para_bordes)
+                for borde in para_bordes:
+                    prueba = ruta(borde)
+                    if _libre(prueba, pliego):
+                        elegido, x_rotulo = prueba, borde
+                        break
+        puntos = elegido or ruta(x_via)
         return "".join([
-            _codo([(pa[0], salida), (pa[0], arranque), (pa[0] + desvio, arranque),
-                   (pa[0] + desvio, y), (pz[0], y), (pz[0], entrada)]),
+            _codo(puntos),
             # Igual que arriba: el rótulo sigue a su carril, no al punto común de salida.
-            _pide_rotulo(pa[0] + desvio, arranque, la, arriba=not abajo),
+            _pide_rotulo(x_rotulo, arranque, la, arriba=not abajo),
             _pide_rotulo(pz[0], entrada, lz, arriba=abajo),
         ])
 

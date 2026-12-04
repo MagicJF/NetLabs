@@ -30,7 +30,8 @@ from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO
 # que no existe no es un equipo, es una errata— y no se admite cualquier cosa.
 TYPES = {
     "router": {"code": "rt", "guest": "qemu", "network_device": True, "routes": True,
-               "functions": {"e": "borde", "c": "núcleo", "a": "acceso", "p": "proveedor"}},
+               "functions": {"e": "borde", "c": "núcleo", "a": "acceso", "p": "proveedor",
+                             "v": "concentrador de túneles"}},
     "firewall": {"code": "fw", "guest": "qemu", "network_device": True, "routes": True,
                  "functions": {"e": "borde", "i": "interior"}},
     "switch": {"code": "sw", "guest": "qemu", "network_device": True, "routes": False,
@@ -123,7 +124,8 @@ PUERTOS = {"up", "down"}
 # el laboratorio no lo repite una vez por nodo. Si además lo declara, tiene que decir lo
 # mismo que su nombre —`_check_device_name` lo comprueba—, porque un nodo con dos
 # identidades es una que se va a contradecir.
-PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "ws": "workstation", "sv": "server"}
+PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "fw": "firewall",
+                     "ws": "workstation", "sv": "server"}
 
 # Un equipo final pide dirección si no dice otra cosa; el que la quiere fija, la declara.
 # Un equipo de red no la declara nunca —su dirección de gestión se deriva de su vmid—,
@@ -1484,7 +1486,11 @@ def _validate_modelo(node: dict) -> None:
             f"el nodo {role!r} declara el modelo {modelo!r}, que no está en el catálogo "
             f"de aparatos. Modelos disponibles: {', '.join(sorted(CATALOGO))}"
         )
-    if kind != ficha["type"]:
+    # Un cortafuegos no es otro aparato: es un router haciendo sólo de cortafuegos, y
+    # por eso se emula con el mismo modelo. Lo que cambia es la responsabilidad —y las
+    # áreas que declara—, no el hardware; pedirle un aparato que no existe obligaría a
+    # inventarse una ficha.
+    if kind != ficha["type"] and not (kind == "firewall" and ficha["type"] == "router"):
         raise LabError(
             f"el nodo {role!r} se declara {kind!r} y el modelo {modelo!r} es un "
             f"{ficha['type']!r}: el aparato y el tipo del nodo tienen que contar lo mismo"
@@ -1748,6 +1754,49 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
         )
 
 
+def _validate_publicacion(role: str, item: dict, networks: dict, nodo_nets) -> None:
+    """Publicar un servicio: lo que llega por una pata se entrega a un equipo de dentro.
+
+    Es la mitad de la traducción que casi nunca se declara y casi siempre existe: sin
+    ella, el mundo no llega a nada que no sea el propio router. Se valida con el mismo
+    criterio que el filtro: clave cerrada, puerto con protocolo, y el destino tiene que
+    ser una dirección, no un nombre —el motor no resuelve por ti—.
+    """
+    sobran = set(item) - {"in", "protocol", "dst_port", "to", "to_port"}
+    if sobran:
+        raise LabError(
+            f"la publicación de {role!r} lleva {', '.join(sorted(sobran))}, que no se "
+            "admite. Se admite: in, protocol, dst_port, to, to_port")
+    if item["in"] not in networks:
+        raise LabError(
+            f"la publicación de {role!r} entra por la red {item['in']!r}, que no existe")
+    if nodo_nets is not None and item["in"] not in nodo_nets:
+        raise LabError(
+            f"la publicación de {role!r} entra por {item['in']!r}, que es una red del "
+            "laboratorio pero no una pata de este nodo")
+    if item.get("protocol") not in ("tcp", "udp"):
+        raise LabError(
+            f"la publicación de {role!r} tiene que decir `protocol: tcp` o `udp`")
+    for clave in ("dst_port", "to_port"):
+        if clave not in item:
+            continue
+        puerto = item[clave]
+        if not isinstance(puerto, int) or not 1 <= puerto <= 65535:
+            raise LabError(
+                f"la publicación de {role!r} lleva {clave}: {puerto!r}, y un puerto es "
+                "un entero entre 1 y 65535")
+    try:
+        destino = ipaddress.ip_address(item.get("to"))
+    except (TypeError, ValueError) as exc:
+        raise LabError(
+            f"la publicación de {role!r} entrega a {item.get('to')!r}, que no es una "
+            "dirección IPv4") from exc
+    if not isinstance(destino, ipaddress.IPv4Address):
+        raise LabError(
+            f"la publicación de {role!r} entrega a una dirección IPv6: el motor escribe "
+            "la tabla IPv4 del equipo")
+
+
 def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                    nodo_nets=None) -> None:
     """Cada área tiene su forma; lo que no encaja se rechaza con el porqué."""
@@ -1784,8 +1833,13 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
     elif area == "nat":
         _require_list(role, area, body)
         for item in body:
+            if isinstance(item, dict) and "in" in item:
+                _validate_publicacion(role, item, networks, nodo_nets)
+                continue
             if not isinstance(item, dict) or set(item) not in ({"out"}, {"out", "action"}):
-                raise LabError(f"cada traducción de {role!r} es {{out, action?}}")
+                raise LabError(
+                    f"cada traducción de {role!r} es {{out, action?}} —lo que sale— o "
+                    "{in, protocol, dst_port, to, to_port?} —lo que se publica—")
             if item["out"] not in networks:
                 raise LabError(
                     f"el área 'nat' de {role!r} cita la red {item['out']!r}, que no existe")

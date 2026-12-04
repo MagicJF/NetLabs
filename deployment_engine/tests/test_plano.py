@@ -748,8 +748,16 @@ class TestConvenciones(unittest.TestCase):
     def test_el_pie_del_plano_queda_a_plomo(self):
         """Las redes de un mismo plano miden lo mismo: con altos distintos, el pie se descose."""
         for lab in todos_los_laboratorios():
-            areas, _ = cajas_y_equipos(plano.plano(laboratorio(lab), "topologia"))
-            hojas = [a for a in areas if not a["hijas"] and not a["nube"]]
+            areas, equipos = cajas_y_equipos(plano.plano(laboratorio(lab), "topologia"))
+            # Sólo las redes CON equipos: un pasillo —el tramo declarado entre el borde y
+            # su cortafuegos, que no tiene nada dentro— se dibuja como banda de lado a
+            # lado del área que lo contiene, y pedirle el ancho de una red de clientes es
+            # pedirle que deje de ser un pasillo.
+            con_equipos = [a for a in areas
+                           if any(a["x"] <= e["x"] <= a["x"] + a["ancho"]
+                                  and a["y"] <= e["y"] <= a["y"] + a["alto"]
+                                  for e in equipos)]
+            hojas = [a for a in con_equipos if not a["hijas"] and not a["nube"]]
             if len(hojas) < 2:
                 continue
             altos = {round(a["alto"], 1) for a in hojas}

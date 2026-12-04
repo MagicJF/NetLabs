@@ -1995,6 +1995,32 @@ class ElVocabularioDelFiltro(unittest.TestCase):
                                       "dst_port": 65536}]})
 
 
+class ElVocabularioDeLaPublicacion(unittest.TestCase):
+    REDES = {"lan": {"name": "lan"}, "wan": {"name": "wan"}}
+
+    def valida(self, item):
+        identity._validate_area("rte1", "nat", [item], self.REDES, salidas={"wan"},
+                                nodo_nets={"lan", "wan"})
+
+    def test_una_publicacion_bien_escrita_pasa(self):
+        self.valida({"in": "wan", "protocol": "tcp", "dst_port": 443,
+                     "to": "10.82.10.10", "to_port": 8443})
+
+    def test_un_destino_que_no_es_direccion_se_dice(self):
+        with self.assertRaisesRegex(identity.LabError, "web.acme"):
+            self.valida({"in": "wan", "protocol": "tcp", "dst_port": 443,
+                         "to": "web.acme"})
+
+    def test_publicar_sin_protocolo_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "protocol"):
+            self.valida({"in": "wan", "dst_port": 443, "to": "10.82.10.10"})
+
+    def test_una_clave_de_mas_no_pasa(self):
+        with self.assertRaisesRegex(identity.LabError, "chain"):
+            self.valida({"in": "wan", "protocol": "tcp", "dst_port": 443,
+                         "to": "10.82.10.10", "chain": "dstnat"})
+
+
 class ElOrdenLoDiceElCable(unittest.TestCase):
     """Lo que el cable sabe del orden de arranque, sin preguntarlo (ADR 0047)."""
 

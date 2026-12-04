@@ -1,0 +1,347 @@
+# ACME, Inc. — la misma empresa de `h`, ahora con zonas y con quien decide.
+#
+# `h` demostró que el motor emula aparatos de verdad: 26 equipos, no 26 cajas
+# parecidas. Lo que no demostró es que la red de una empresa esté separada: allí
+# todos los departamentos colgaban del mismo cable y el borde enrutaba todo lo que
+# le llegaba. Este laboratorio pone la pregunta que un administrador se hace el
+# primer día: **¿quién deja pasar qué, y dónde está escrito?**
+#
+#   Internet (172.30.40.0/24)      <- la salida del sitio; el mundo, que no es de ACME
+#        |
+#      rte1  (borde: traduce y publica)
+#        |
+#      fwi1  (perímetro: decide si la sede sale)
+#        |
+#      swc1  (el conmutador de la sede)
+#      /   \         \
+#   rta1   rta2      fwi2 (DMZ: decide qué se enseña)
+#    |       |         |
+#   swa1    swa2      swd1
+#   /  \    /  \        |
+# wsp1 svs1 wsp2 svs2  svd1 (la web de ACME, publicada en el 443)
+#
+# DOS CORTAFUEGOS, Y CADA UNO CON UN TRABAJO. `fwi1` está entre la sede y el mundo:
+# decide si la empresa sale y qué vuelve. `fwi2` está entre la sede y la DMZ: decide
+# qué se enseña a quien entra. Ninguno traduce, ninguno da DHCP, ninguno enruta
+# departamentos. **Un equipo, una responsabilidad**; y si mañana hay que cambiar la
+# política de la DMZ, se cambia en `fwi2` y el perímetro no se toca.
+#
+# EL BORDE NO ES UN CORTAFUEGOS. `rte1` tiene la pata pública, la ruta por defecto y el
+# `masquerade` de la salida, y publica el 443 de la web. No tiene ni una regla de
+# `forward`: si mañana alguien le mete una, el plano tendrá dos políticas que se
+# contradicen. Quien decide es `fwi1`; quien enseña es `fwi2`.
+#
+# LA WEB DE ACME VIVE EN LA DMZ. `svd1` tiene una dirección propia en 10.83.0.0/24;
+# `rte1` publica el 443 hacia ella y los dos cortafuegos la dejan pasar por su puerta
+# y sólo hacia ella. Un servidor que se enseña al mundo no se sienta al lado de los
+# servidores que no se enseñan: esa es la lección de la DMZ, y es la razón de que haya
+# un switch y un cortafuegos más.
+#
+# LA SEDE SALE, PERO NO ENTRA. La política de `fwi1` acepta lo que vuelve (establecido
+# y relacionado), deja salir a la sede hacia internet, y tira lo demás con su línea y su
+# `log`. El registro no es adorno: es lo que se mira cuando alguien pregunta «¿por qué
+# no llego?».
+#
+# EL PLANO DE GESTIÓN NO SE TOCA. Todos los equipos de red siguen teniendo su pata de
+# gestión en la red del sitio (10.30.0.0/16), fuera de las zonas del laboratorio: el
+# motor entra por ahí y ni la DMZ ni el borde pueden alcanzarla. La API de RouterOS no
+# se expone a propósito: `services` deja sólo lo que se usa, y lo que no (telnet, ftp)
+# se apaga y se queda dicho.
+#
+# LO QUE ESTE LABORATORIO **NO** TIENE: la segunda sede. `h` tenía dos para demostrar el
+# tránsito entre sedes; aquí el presupuesto de memoria del hipervisor manda y una sede
+# entera con sus zonas ocupa lo mismo que la mitad de `h`.
+
+lab: i_acme_zonas_y_cortafuegos
+
+address_spaces:
+  - 198.18.0.0/24       # el mundo: el tramo de pruebas de RFC 2544, que no es de nadie
+  - 10.89.0.0/30        # el tramo entre el borde y el cortafuegos
+  - 10.82.0.0/16        # ACME: la sede y sus departamentos
+
+networks:
+  # La nube no es de ACME y por eso se dibuja fuera: es el segmento donde vive el
+  # mundo —y el portátil de quien se conecte en movilidad—. `shape: cloud` no cambia
+  # nada del despliegue; cambia cómo se dibuja.
+  - {name: wan, address: 198.18.0.0/24, title: Internet, shape: cloud}
+  # La salida real del sitio: `exit: true` la saca del plan de direcciones del
+  # laboratorio y su puente lo pone el entorno, con la primera dirección del tramo
+  # (172.30.40.1) como puerta del hipervisor. Es de ACME y es la única que traduce.
+  - {name: salida_wan, address: 172.30.40.0/24, title: Salida a internet, shape: cloud, exit: true}
+  # El tramo entre el borde y el perímetro: /30, porque en el cable sólo estamos dos.
+  # La sede: el segmento donde se juntan el perímetro y los routers de departamento.
+  # /16: el área dice cuánto espacio hay; la máscara del cable, qué hay en él.
+  - {name: nucleo, address: 10.82.0.0/16, title: Sede}
+  - {name: dmz, address: 10.82.128.0/24, title: DMZ}
+  - {name: ventas, address: 10.82.55.0/24, title: Sales}
+  - {name: ingenieria, address: 10.82.66.0/24, title: Engineering}
+  - {name: transito, address: 10.89.0.0/30, title: Tránsito borde-perímetro}
+
+por_defecto:
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  router:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  firewall:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  workstation:
+    configure:
+      agente: {enabled: true}
+  server:
+    configure:
+      agente: {enabled: true}
+
+nodes:
+  # --- el armario del mundo: el sitio del que cuelga lo que no es de ACME ---------
+  - role: swc2
+    stage: 1
+    networks: {ether1: wan, ether2: wan}
+
+  # --- la puerta del proveedor: la pata pública y la salida -----------------------
+  # Es de quien da la conexión, no de ACME, y por eso vive en la nube. Traduce la
+  # salida y publica la web; lo que entra lo entrega al borde de ACME y no decide
+  # nada más. Así el borde de ACME no tiene que asomarse al mundo para publicar.
+  - role: rtp1
+    stage: 1
+    networks: {ether1: wan, ether2: salida_wan}
+    address: 198.18.0.1/24
+    configure:
+      addresses:
+        - {network: wan, address: 198.18.0.1/24}
+        - {network: salida_wan, address: 172.30.40.2/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
+        - {destination: 10.80.0.0/14, gateway: 198.18.0.2}
+      nat:
+        - {out: salida_wan}
+        - {in: salida_wan, protocol: tcp, dst_port: 443, to: 10.82.128.10, to_port: 443}
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
+          - {action: accept, protocol: icmp, comment: diagnóstico}
+          - {action: accept, in_interface: wan, comment: el lado de ACME administra su puerta}
+          - {action: drop, in_interface: salida_wan, log: true, comment: el mundo no habla con la puerta}
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+
+  # --- el borde: la pata pública y la salida, una hacia dentro ---------------------
+  # No tiene reglas de `forward`. Traduce la salida (es el único `masquerade` del
+  # laboratorio), publica el 443 de la web y enruta. Nada más. En su `input` sí se
+  # protege: lo que llega a él desde fuera y no es una respuesta ni un ping, se tira.
+  - role: rte1
+    stage: 2
+    networks: {ether1: wan, ether2: transito}
+    address: 198.18.0.2/24
+    configure:
+      addresses:
+        - {network: wan, address: 198.18.0.2/24}
+        - {network: transito, address: 10.89.0.1/30}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 198.18.0.1}
+        - {destination: 10.82.0.0/16, gateway: 10.82.0.2}
+      # Lo que llega al propio router. El mundo no tiene nada que decirle: sólo se
+      # aceptan respuestas, diagnóstico y lo que entra por la pata interna.
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
+          - {action: accept, protocol: icmp, comment: diagnóstico}
+          - {action: accept, in_interface: transito, comment: la sede y su perímetro}
+          - {action: drop, in_interface: wan, log: true, comment: el mundo no habla con el borde}
+      dns: {enabled: true}
+      # Lo que no se usa, apagado. El API REST por el que entra el motor se queda: es
+      # la puerta del plano de gestión, no un servicio de más.
+      services: {telnet: false, ftp: false}
+
+  # --- el perímetro: un equipo cuya única función es decidir si la sede sale -------
+  # No traduce, no publica, no da DHCP: filtra. Dos patas —el tránsito y la sede— y una
+  # política escrita entera. Si mañana hay que cambiar qué sale, se cambia aquí.
+  - role: fwi1
+    stage: 2
+    after: [rte1]
+    networks: {ether1: transito, ether2: nucleo}
+    address: 10.89.0.2/30
+    configure:
+      addresses:
+        - {network: transito, address: 10.89.0.2/30}
+        - {network: nucleo, address: 10.82.0.1/28}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.82.0.1}
+
+        - {destination: 10.82.55.0/24, gateway: 10.82.0.11}
+        - {destination: 10.82.66.0/24, gateway: 10.82.0.12}
+      firewall:
+        # Al propio equipo: sólo lo que sale de él, el diagnóstico y la sede, que lo
+        # administra. Todo lo demás, tirado y anotado.
+        input:
+          - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
+          - {action: accept, protocol: icmp, comment: diagnóstico}
+          - {action: accept, in_interface: nucleo, comment: la sede administra su perímetro}
+          - {action: drop, log: true, comment: lo demás no llega al perímetro}
+        forward:
+          # Lo que vuelve nunca se vuelve a decidir.
+          - {action: accept, connection_state: [established, related], comment: lo que vuelve}
+          # La sede sale a internet por el borde.
+          - {action: accept, in_interface: nucleo, out_interface: transito, comment: la sede sale}
+          # La web publicada: entra por el tránsito (el borde ya la tradujo) y sólo
+          # hacia el 443 de la web. El resto de la DMZ no se enseña.
+          - {action: accept, in_interface: transito, out_interface: nucleo,
+             protocol: tcp, dst_port: 443, dst_address: 10.82.128.10/32,
+             comment: la web publicada}
+          # Y lo que no es ninguna de las anteriores, se tira con su línea.
+          - {action: drop, log: true, comment: nada más atraviesa el perímetro}
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+
+  # --- la DMZ: un segundo cortafuegos cuya única función es decidir qué se enseña ---
+  - role: fwi2
+    stage: 3
+    after: [fwi1]
+    networks: {ether1: nucleo, ether2: dmz}
+    address: 10.82.0.2/28
+    configure:
+      addresses:
+        - {network: nucleo, address: 10.82.0.2/28}
+        - {network: dmz, address: 10.82.128.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.82.0.1}
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
+          - {action: accept, protocol: icmp, comment: diagnóstico}
+          - {action: accept, in_interface: nucleo, comment: la sede administra su DMZ}
+          - {action: drop, log: true, comment: lo demás no llega a la DMZ}
+        forward:
+          - {action: accept, connection_state: [established, related], comment: lo que vuelve}
+          # La sede ve la web, y sólo la web: la DMZ no es un atajo hacia dentro.
+          - {action: accept, in_interface: nucleo, out_interface: dmz, protocol: tcp, dst_port: 443, comment: la sede ve la web}
+          # Y desde la DMZ, nada sale hacia dentro: un servidor comprometido no abre
+          # caminos. La web responde a lo que se le pregunta y no inicia nada.
+          - {action: drop, log: true, comment: la DMZ no inicia hacia la sede}
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+
+  # --- la DMZ: su switch y la web que se enseña ----------------------------------
+  - role: swd1
+    stage: 4
+    after: [fwi2]
+    networks: {ether1: dmz, ether2: dmz}
+
+  - role: svd1                    # la web de ACME, en la DMZ y publicada
+    resources: {disk: 4}
+    networks: [dmz]
+    address: 10.82.128.10/24
+
+  # --- dos departamentos, como en `h` --------------------------------------------
+  - role: rta1
+    stage: 3
+    after: [swc1]
+    networks: {ether1: nucleo, ether2: ventas}
+    address: 10.82.0.11/28
+    configure:
+      addresses:
+        - {network: nucleo, address: 10.82.0.11/28}
+        - {network: ventas, address: 10.82.55.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.82.0.1}
+      dhcp_server:
+        - {network: ventas, pool: 10.82.55.100-10.82.55.199, gateway: 10.82.55.1}
+      dns: {enabled: true}
+      services: {www: true, telnet: false, ftp: false}
+
+  - role: rta2
+    stage: 3
+    after: [swc1]
+    networks: {ether1: nucleo, ether2: ingenieria}
+    address: 10.82.0.12/28
+    configure:
+      addresses:
+        - {network: nucleo, address: 10.82.0.12/28}
+        - {network: ingenieria, address: 10.82.66.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.82.0.1}
+      dhcp_server:
+        - {network: ingenieria, pool: 10.82.66.100-10.82.66.199, gateway: 10.82.66.1}
+      dns: {enabled: true}
+      services: {www: true, telnet: false, ftp: false}
+
+  - role: swa1
+    stage: 4
+    after: [rta1]
+    networks: {ether1: ventas, ether2: ventas, ether3: ventas}
+
+  - role: swa2
+    stage: 4
+    after: [rta2]
+    networks: {ether1: ingenieria, ether2: ingenieria, ether3: ingenieria}
+
+  - role: wsp1
+    networks: [ventas]
+    reserve: 10.82.55.50
+
+  - role: wsp2
+    networks: [ingenieria]
+    reserve: 10.82.66.50
+
+  - role: svs1                    # el servidor de Sales
+    resources: {disk: 4}
+    networks: [ventas]
+    address: 10.82.55.10/24
+
+  - role: svs2                    # el servidor de Engineering
+    resources: {disk: 4}
+    networks: [ingenieria]
+    address: 10.82.66.10/24
+
+  # --- la sede: su switch y los dos routers de departamento ----------------------
+  - role: swc1
+    stage: 2
+    after: [fwi1]
+    networks: {ether1: nucleo, ether2: nucleo, ether3: nucleo, ether4: nucleo}
+
+links:
+  # La sede hacia dentro: primero el perímetro, después el switch. Nunca al revés: el
+  # cable no sabe de política, y quien la aplica tiene que estar en medio.
+  - a: {node: swc2, port: ether1}
+    z: {node: rtp1, port: ether1}
+  - a: {node: swc2, port: ether2}
+    z: {node: rte1, port: ether1}
+  - a: {node: rte1, port: ether2}
+    z: {node: fwi1, port: ether1}
+  - a: {node: fwi1, port: ether2}
+    z: {node: swc1, port: ether1}
+  - a: {node: swc1, port: ether2}
+    z: {node: rta1, port: ether1}
+  - a: {node: swc1, port: ether3}
+    z: {node: rta2, port: ether1}
+  # La DMZ cuelga de su propio cortafuegos, no del switch de la sede.
+  - a: {node: swc1, port: ether4}
+    z: {node: fwi2, port: ether1}
+  - a: {node: fwi2, port: ether2}
+    z: {node: swd1, port: ether1}
+  - a: {node: swd1, port: ether2}
+    z: {node: svd1, port: 1}
+  # Los departamentos.
+  - a: {node: rta1, port: ether2}
+    z: {node: swa1, port: ether1}
+  - a: {node: swa1, port: ether2}
+    z: {node: wsp1, port: 1}
+  - a: {node: swa1, port: ether3}
+    z: {node: svs1, port: 1}
+  - a: {node: rta2, port: ether2}
+    z: {node: swa2, port: ether1}
+  - a: {node: swa2, port: ether2}
+    z: {node: wsp2, port: 1}
+  - a: {node: swa2, port: ether3}
+    z: {node: svs2, port: 1}
