@@ -84,6 +84,10 @@ RAIZ_PERMITIDA = {
     # punto-directorio deja de revisar, su check obligatorio no se pronuncia y el PR se
     # queda cerrado sin que nada lo explique. Se queda aquí por eso, no por descuido.
     "greptile.json",
+    # La licencia se lee donde la busca quien la busca: GitHub sólo la detecta en la raíz
+    # —y con ella el programa open source de Greptile—, así que subirla a `docs/` sería
+    # esconderla. No es código: dice qué se puede hacer con lo que sí lo es.
+    "LICENSE",
     # Un artefacto de un tercero que el motor sirve **parcheado** (ADR 0029): su fuente,
     # su receta de construcción y sus huellas. No vive dentro del motor porque no es
     # motor —no converge nada— ni dentro de un laboratorio, porque no es de uno solo.
