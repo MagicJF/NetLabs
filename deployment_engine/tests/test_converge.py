@@ -6,6 +6,8 @@
 
 import json
 import pathlib
+import re
+import subprocess
 import sys
 import unittest
 
@@ -559,6 +561,37 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
                          ["DELETE"] * 3)
 
 
+
+class LaDireccionSueltaSeGuardaSinMascara(unittest.TestCase):
+    """RouterOS no guarda el `/32`: una regla con él se rehacía en cada pasada.
+
+    Medido en `fwe1`: las siete reglas de `forward` estaban escritas, en su orden y con
+    su comentario, y el motor las daba por ausentes porque comparaba `10.90.0.10/32` con
+    el `10.90.0.10` que el aparato devuelve. Como la comparación de una cadena es
+    posicional, una sola regla con `/32` mandaba rehacer las siete.
+    """
+
+    def test_la_firma_ignora_la_mascara_de_una_sola_direccion(self):
+        escrito = converge._firma_de_regla({"chain": "forward", "action": "accept",
+                                           "dst-address": "10.90.0.10/32"})
+        leido = converge._firma_de_regla({"chain": "forward", "action": "accept",
+                                          "dst-address": "10.90.0.10"})
+        self.assertEqual(escrito, leido)
+
+    def test_la_red_con_su_mascara_no_se_toca(self):
+        a = converge._firma_de_regla({"dst-address": "10.82.0.0/16"})
+        b = converge._firma_de_regla({"dst-address": "10.82.0.0/16"})
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, converge._firma_de_regla({"dst-address": "10.82.0.0"}))
+
+    def test_lo_que_se_escribe_va_sin_la_mascara_de_una(self):
+        cuerpo, _ = converge._regla_de_filtro({"name": "fwe1", "networks": {}},
+                                              "forward",
+                                              {"action": "accept",
+                                               "dst_address": "10.90.0.10/32"},
+                                              1)
+        self.assertEqual(cuerpo["dst-address"], "10.90.0.10")
+
 class LasReservasDeLosNodosFinales(unittest.TestCase):
     def nodo(self):
         return {
@@ -1016,6 +1049,126 @@ class ElInteriorLinux(unittest.TestCase):
                                       "enabled": {"x": "enabled"}}),
             [],
         )
+
+
+class LaClaveDelRepositorioNoLaEligeElEspejo(unittest.TestCase):
+    """La clave de un repositorio se comprueba por su huella antes de dejarla puesta.
+
+    El repositorio del agente se sirve por un espejo del sitio —el original está detrás
+    de un bloqueo— y quien sirve el fichero elegiría qué firma acepta APT si la clave se
+    diera por buena al llegar: bastaría con entregar su propia clave y sus paquetes
+    firmados con ella. El motor la descarga al lado, compara su huella OpenPGP con la
+    declarada y sólo entonces la pone donde APT la lee.
+    """
+
+    HUELLA = "C72F55498B31A527181D91D9179C0A80CDFADDB1"
+
+    def repo(self, **cambios):
+        base = {"name": "netxms", "url": "https://espejo/7.x/debian", "suite": "trixie",
+                "components": "main", "key": "https://espejo/netxms-keyring.gpg",
+                "huella": self.HUELLA}
+        base.update(cambios)
+        return base
+
+    def test_la_huella_declarada_se_comprueba_en_el_invitado(self):
+        guion = converge._repo_script(self.repo())
+        # La huella se lee de la clave que se acaba de bajar, con gpg, no del nombre del
+        # fichero ni de la URL: es lo único que dice qué clave es.
+        self.assertIn("--show-keys", guion)
+        self.assertIn(self.HUELLA, guion)
+        self.assertIn("exit 1", guion)
+
+    def test_la_clave_se_mueve_a_su_sitio_solo_si_pasa(self):
+        guion = converge._repo_script(self.repo())
+        # Se baja a `.nueva` y el `mv` va DESPUÉS de la comparación: una clave que no casa
+        # no llega a estar donde APT la lee ni un instante.
+        self.assertIn("/etc/apt/keyrings/netxms.gpg.nueva", guion)
+        self.assertLess(guion.index("--show-keys"), guion.index("mv -f"))
+        # Y el `signed-by` sigue apuntando a la clave buena, no a la que se acaba de bajar.
+        self.assertIn("signed-by=/etc/apt/keyrings/netxms.gpg]", guion)
+
+    def test_sin_clave_no_se_pide_gpg_ni_se_habla_de_huellas(self):
+        guion = converge._repo_script({"name": "debian", "url": "https://x",
+                                       "suite": "trixie", "components": "main"})
+        self.assertNotIn("--show-keys", guion)
+        self.assertNotIn("command -v gpg", guion)
+        self.assertIn("deb https://x trixie main", guion)
+
+    def _huella_que_lee_el_guion(self, repo, salida_de_gpg):
+        """Ejercita el `awk` del guion sobre una salida de `gpg --with-colons`.
+
+        El guion corre en el invitado, así que lo que se prueba aquí es su pieza
+        aritmética: dada la salida que dejaría `--show-keys`, qué huella acepta.
+        """
+        guion = converge._repo_script(repo)
+        programa = re.search(r"\| awk -F: '(?P<programa>[^']*)'\)", guion)
+        self.assertIsNotNone(programa, "el guion ya no lee la huella con awk")
+        assert programa is not None
+        salida = subprocess.run(["awk", "-F:", programa.group("programa")],
+                                input=salida_de_gpg, capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(salida.returncode, 0, salida.stderr)
+        return salida.stdout.strip()
+
+    def test_una_segunda_clave_primaria_en_el_fichero_no_se_cuela_por_la_primera(self):
+        """Un fichero con la clave declarada y otra detrás sería aceptado por APT.
+
+        No basta con mirar la primera huella: `signed-by` apunta al fichero entero, así
+        que la segunda clave firmaría paquetes que nadie declaró. El guion cuenta las
+        claves primarias y, si no hay exactamente una, no da huella y se para antes del
+        `mv`: el fichero no llega a donde APT lo lee.
+        """
+        dos = ("pub:-:4096:1:AAA:1700000000:::-:\n"
+               "fpr:::::::::C72F55498B31A527181D91D9179C0A80CDFADDB1:\n"
+               "uid:-::::1700000000::X::NetXMS <x@y>:\n"
+               "pub:-:4096:1:BBB:1700000000:::-:\n"
+               "fpr:::::::::1111111111111111111111111111111111111111:\n")
+        guion = converge._repo_script(self.repo())
+        self.assertEqual(self._huella_que_lee_el_guion(self.repo(), dos), "")
+        self.assertLess(guion.index("--show-keys"), guion.index("mv -f"))
+
+    def test_una_clave_con_subclaves_sigue_dando_la_de_su_primaria(self):
+        """Las subclaves son parte de la misma clave: no cuentan como otra primaria."""
+        una = ("pub:-:4096:1:AAA:1700000000:::-:\n"
+               "fpr:::::::::C72F55498B31A527181D91D9179C0A80CDFADDB1:\n"
+               "uid:-::::1700000000::X::NetXMS <x@y>:\n"
+               "sub:-:4096:1:CCC:1700000000::::::\n"
+               "fpr:::::::::2222222222222222222222222222222222222222:\n")
+        self.assertEqual(self._huella_que_lee_el_guion(self.repo(), una), self.HUELLA)
+
+    def test_la_marca_del_indice_cae_antes_de_poner_la_clave_nueva(self):
+        """Si el `update` falla tras rotar la clave, la marca vieja no puede sobrevivir.
+
+        Dejarla puesta hace que una restauración en la declaración —de B a A— coincida
+        con la marca y el repositorio no se vuelva a tocar, aunque dentro siga B.
+        """
+        guion = converge._repo_script(self.repo())
+        self.assertLess(guion.index(f"rm -f {converge._marca_repo('netxms')}"),
+                        guion.index("mv -f"))
+
+    def nodo(self, repo):
+        return {"role": "netxms", "name": "netxms", "type": "control",
+                "configure": {"repositories": [repo]}}
+
+    def test_una_clave_que_nadie_comprobo_se_vuelve_a_bajar(self):
+        # La marca del índice guarda también la huella de la clave: un invitado que puso
+        # el repositorio antes de que el motor comprobara las claves tiene una marca que
+        # ya no casa, así que el guion se ejecuta otra vez y comprueba la que hay, en vez
+        # de quedarse para siempre con una clave que nadie miró.
+        repo = self.repo()
+        actual = {"hostname": "netxms",
+                  "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+                  "repos_ok": {"netxms": converge._sha256(converge._repo_line(repo))}}
+        ops = converge.linux_ops(self.nodo(repo), actual)
+        self.assertEqual(len(ops), 1)
+        self.assertIn("--show-keys", ops[0]["cmd"][2])
+
+    def test_una_clave_ya_comprobada_no_se_vuelve_a_tocar(self):
+        repo = self.repo()
+        actual = {"hostname": "netxms",
+                  "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+                  "repos_ok": {"netxms": converge._marca_de_lo_puesto(repo)}}
+        self.assertEqual(converge.linux_ops(self.nodo(repo), actual), [])
 
 
 class LaClaveDelRouter(unittest.TestCase):
@@ -3987,8 +4140,8 @@ class ElAgenteSeExpandeYNoSeRepite(unittest.TestCase):
 
         estado = {
             "hostname": "wsp1",
-            "repositories": {repo["name"]: converge._repo_line(repo) + "\n"},
-            "repos_ok": {repo["name"]: converge._sha256(converge._repo_line(repo))},
+            "repositories": {"netxms": converge._repo_line(repo) + "\n"},
+            "repos_ok": {"netxms": converge._marca_de_lo_puesto(repo)},
             "packages": {"netxms-agent": "7.0.5-1+trixie"},
             "files": {fichero["path"]: converge._sha256(fichero["content"])},
             "modes": {fichero["path"]: "644"},

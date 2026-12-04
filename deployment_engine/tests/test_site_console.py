@@ -130,14 +130,26 @@ class LaDeclaracionDeVerdad(unittest.TestCase):
         puertos = [tunel["local_ssh_port"], tunel["local_web_port"], tunel["local_nxcp_port"]]
         self.assertEqual(len(set(puertos)), 3)
 
-    def test_el_nxcp_es_el_4701(self):
-        """El 4701 es el puerto del protocolo NXCP: consola web y cliente de escritorio."""
-        self.assertEqual(entorno()["management"]["tunnel"]["local_nxcp_port"], 4701)
+    def test_el_nxcp_no_se_publica_en_el_de_otro_sitio(self):
+        """El puerto local del NXCP es del sitio y no puede ser el de la máquina ajena.
 
-    def test_el_guion_de_verdad_publica_el_4701(self):
-        """El env real, por el camino real, publica el 4701 en el invitado."""
+        Los tres puertos del túnel aterrizan en la misma máquina de casa, así que un
+        puerto repetido entre sitios es un choque que nadie ve hasta el segundo túnel.
+        El de dentro —4701, el del protocolo NXCP— es el mismo en todas partes; el de
+        fuera lo declara el sitio.
+        """
+        tunel = entorno()["management"]["tunnel"]
+        self.assertNotEqual(tunel["local_nxcp_port"], 4701,
+                            "el puerto local no puede ser el del invitado")
+        self.assertNotIn(tunel["local_nxcp_port"],
+                         [tunel["local_ssh_port"], tunel["local_web_port"]])
+
+    def test_el_guion_de_verdad_publica_el_4701_en_el_invitado(self):
+        """El env real, por el camino real, publica el 4701 del invitado en su puerto."""
+        tunel = entorno()["management"]["tunnel"]
         guion = site_console.script(entorno(), SECRETOS, CLAVE)
-        self.assertIn("-R 4701:localhost:4701", guion)
+        self.assertIn(f":{tunel['local_nxcp_port']}:localhost:4701", guion)
+        self.assertIn(f":{tunel['local_ssh_port']}:localhost:22", guion)
 
 
 class LaEntradaDelTunelSeReescribe(unittest.TestCase):

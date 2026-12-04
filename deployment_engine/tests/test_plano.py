@@ -760,15 +760,59 @@ class TestConvenciones(unittest.TestCase):
                            if any(a["x"] <= e["x"] <= a["x"] + a["ancho"]
                                   and a["y"] <= e["y"] <= a["y"] + a["alto"]
                                   for e in equipos)]
-            hojas = [a for a in con_equipos
+            # Y las ATRAVESADAS, tampoco: una caja con un aparato apoyado en su borde —la
+            # DMZ entre el cortafuegos exterior y el interior— es un tramo entre dos, no un
+            # departamento. Mide lo que mide el tramo, y pedirle el ancho de una red de
+            # clientes es pedirle que deje de estar entre los dos.
+            def cruces(a, equipos=equipos):
+                """Los aparatos que de verdad cruzan el borde de ESTA área.
+
+                El aparato tiene que caer dentro de su ancho: uno de otra área que esté
+                cerca del mismo borde no la atraviesa, y excluirla por él dejaba la prueba
+                con menos hojas de las que tiene el plano.
+                """
+                return [e for e in equipos
+                        if a["x"] <= e["x"] <= a["x"] + a["ancho"]
+                        and (abs(e["y"] - a["y"]) < 26
+                             or abs(e["y"] - (a["y"] + a["alto"])) < 26)]
+
+            redes = [a for a in con_equipos
                      if not a["hijas"] and not a["nube"] and not a["pasillo"]]
-            if len(hojas) < 2:
+            hojas = [a for a in redes if not cruces(a)]
+            if not redes:
                 continue
-            altos = {round(a["alto"], 1) for a in hojas}
-            anchos = {round(a["ancho"], 1) for a in hojas}
+            # Una red sólo sale de la comparación si un aparato la cruza de verdad: sin
+            # esta comprobación, una exclusión de más encogía la lista y la prueba se la
+            # saltaba sin decir nada.
+            for red in redes:
+                if red not in hojas:
+                    self.assertTrue(cruces(red),
+                                    f"{red['titulo']} se excluye sin un equipo que la cruce")
+            # El alto es común a TODAS las redes, cruzadas o no: `_medir` iguala el pie
+            # del plano, y eso se demuestra aunque sólo haya una red sin cruce.
+            altos = {round(a["alto"], 1) for a in redes}
             with self.subTest(laboratorio=lab):
                 self.assertEqual(len(altos), 1, f"redes de altos distintos: {sorted(altos)}")
+            if len(hojas) < 2:
+                continue
+            anchos = {round(a["ancho"], 1) for a in hojas}
+            with self.subTest(laboratorio=lab):
                 self.assertEqual(len(anchos), 1, f"redes de anchos distintos: {sorted(anchos)}")
+
+    def test_en_una_banda_el_lateral_es_el_ultimo_lado(self):
+        """Demuestra que el nombre de un equipo de una banda no se va al costado.
+
+        En una banda los cables entran por la horizontal, así que un nombre a la derecha
+        o a la izquierda se escribe encima de ellos: `_lado` sólo devuelve un vertical, y
+        cuando ninguno cabe el resto se prueban con los laterales al final. Fuera de una
+        banda se mantiene el orden de lectura.
+        """
+        en_banda = plano._orden_de_lados(True)
+        for vertical in ("abajo", "arriba"):
+            for lateral in ("derecha", "izquierda"):
+                self.assertLess(en_banda.index(vertical), en_banda.index(lateral))
+        self.assertEqual(plano._orden_de_lados(False),
+                         ("abajo", "derecha", "izquierda", "arriba"))
 
 
 class TestElPasilloNoEsUnaRed(unittest.TestCase):

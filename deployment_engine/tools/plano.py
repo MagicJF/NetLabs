@@ -1352,16 +1352,20 @@ def _plano_anidado(lab: dict) -> str:
             lineas = _que_dice(por_nodo[rol])
             # En qué orden se prueban los lados: primero el que pide el aire, y luego
             # los demás de arriba abajo, que es el orden en que se leen.
+            en_banda = bool(getattr(region, "espina", False)
+                            or (region.ancho > 2.2 * region.alto))
             pide = _lado(rol, punto_de, cables_planos,
                          caja=region if not region.sintetica else None,
-                         ancho_etiqueta=_ancho_etiqueta(lineas))
+                         ancho_etiqueta=_ancho_etiqueta(lineas),
+                         banda=en_banda)
             # Cada lado se prueba tal cual y luego apartándose a un lado y a otro: con
             # los vecinos tan cerca, lo que no cabe centrado cabe un poco desviado, y
             # eso es mejor que cambiar el nombre de costado. Los pasos van de uno en
             # uno para que la etiqueta quede lo más cerca posible de su equipo.
+            # En una banda los cables entran por la horizontal, así que el lateral es
+            # el último recurso: arriba y abajo se prueban antes, como pide `_lado`.
             candidatos: list[tuple[str, tuple[float, float]]] = []
-            for lado in [pide] + [l for l in ("abajo", "derecha", "izquierda", "arriba")
-                                  if l != pide]:
+            for lado in [pide] + [l for l in _orden_de_lados(en_banda) if l != pide]:
                 apartes = [(paso, 0.0) if lado in ("abajo", "arriba") else (0.0, paso)
                            for paso in (0, 6, -6, 12, -12, 18, -18, 24, -24)]
                 if lado in ("abajo", "arriba"):
@@ -1832,8 +1836,21 @@ def _que_dice(nodo: dict) -> list[str]:
     return [nodo["role"], *direcciones]
 
 
+def _orden_de_lados(banda: bool) -> tuple[str, ...]:
+    """En qué orden se prueban los lados cuando el que pide el aire no cabe.
+
+    En una banda los cables entran por la horizontal, así que un nombre a la derecha o
+    a la izquierda se escribe encima de ellos: el lateral sólo se prueba cuando ni
+    arriba ni abajo queda sitio. Fuera de una banda manda el orden de lectura.
+    """
+    if banda:
+        return ("abajo", "arriba", "derecha", "izquierda")
+    return ("abajo", "derecha", "izquierda", "arriba")
+
+
 def _lado(rol: str, punto_de, cables: list[tuple[str, str]],
-          caja: Region | None = None, ancho_etiqueta: float = 96.0) -> str:
+          caja: Region | None = None, ancho_etiqueta: float = 96.0,
+          banda: bool = False) -> str:
     """De qué lado cabe el nombre: el que más lejos queda de sus conexiones.
 
     `caja` es el área donde vive el equipo: un lado que deja el nombre fuera de su
@@ -1871,8 +1888,15 @@ def _lado(rol: str, punto_de, cables: list[tuple[str, str]],
     if not rumbos:
         return "abajo"
     mejor, aire = "abajo", -10.0
-    for candidato, (ux, uy) in (("abajo", (0, 1)), ("derecha", (1, 0)),
-                                ("izquierda", (-1, 0)), ("arriba", (0, -1))):
+    # En una banda —un tramo horizontal entre dos aparatos— los cables llegan al
+    # símbolo por la horizontal, y un nombre escrito al lado se cruza con ellos. Sólo
+    # quedan arriba y abajo; si ninguno cabe, el llamante prueba el resto de lados.
+    if banda:
+        rumbos_de_lado = (("arriba", (0, -1)), ("abajo", (0, 1)))
+    else:
+        rumbos_de_lado = (("abajo", (0, 1)), ("derecha", (1, 0)),
+                          ("izquierda", (-1, 0)), ("arriba", (0, -1)))
+    for candidato, (ux, uy) in rumbos_de_lado:
         hueco = min(1 - (ux * ex + uy * ey) for ex, ey in rumbos)
         if not dentro_del_lado(candidato):
             hueco -= 10.0   # sacar el nombre de su caja es peor que pisar un cable

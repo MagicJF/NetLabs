@@ -9,7 +9,7 @@
 engine: 1
 
 proxmox:
-  node: Proxmox                 # el nodo del clúster; la API lo confirma al leer
+  node: pve                     # el nodo del clúster; la API lo confirma al leer
   verify_tls: false             # certificado propio del nodo: se acepta y se dice
   storage: local                # plantillas e imágenes
   storage_guests: local-zfs     # discos de los invitados
@@ -43,14 +43,16 @@ management:
   # son dos saltos SSH a mano. De aquí NO cuelga nada de un laboratorio: los tres
   # puertos son del sitio, y ningún laboratorio añade uno suyo.
   tunnel:
-    local_ssh_port: 2210
-    local_web_port: 8443
-    local_nxcp_port: 4701
-    key: ~/.ssh/netlabs_tunnel   # la clave con la que el servicio vuelve a casa
-    # Si el sitio publica estos puertos en una máquina de su red (un proxy que pone
-    # el nombre), `bind: <dirección>` los hace escuchar ahí. Exige
-    # `GatewayPorts clientspecified` en el sshd que recibe el túnel; sin declararlo,
-    # escuchan sólo en el localhost de esa máquina, que es lo prudente.
+    # Estos tres puertos son de ESTE sitio y no pueden coincidir con los del otro
+    # hipervisor: los dos túneles aterrizan en la misma máquina de casa.
+    local_ssh_port: 2211
+    local_web_port: 8444
+    local_nxcp_port: 4702
+    key: ~/.ssh/netlabs_tunnel_pve   # la clave con la que el servicio vuelve a casa
+    # El túnel escucha de fábrica sólo en localhost. Aquí lo publica un Caddy de
+    # la LAN, que es quien pone el nombre, así que escucha en la dirección de
+    # esta máquina (sshd con GatewayPorts clientspecified).
+    bind: 192.168.1.155
   # El API del servicio de gestión, tal y como se ve **desde dentro de su invitado**:
   # ahí aterriza el túnel y por ahí entra el motor para registrar cada equipo del
   # laboratorio con su credencial (la quinta vía, docs/diseno.md §2.8). El usuario y la
@@ -67,13 +69,11 @@ salida:
   address_space: 172.30.0.0/16
   # La pata pública del nodo: por aquí sale la traducción. El motor sólo la mira.
   uplink: vmbr0
-  # El destino del sondeo de salida: una dirección que el sitio GARANTIZA que contesta a
-  # ICMP desde la pata de salida —la prueba es un ping desde el router de cada sede, y su
-  # silencio se lee como «la sede no sale»—. No se deriva de `dns.servers`: de un resolutor
-  # sólo se promete que contesta consultas DNS por esa pata (ADR 0024), y uno que sirva
-  # consultas y descarte ping pararía un laboratorio que sale bien. Tiene que ser pública
-  # —por la salida no se vuelve a casa (ADR 0018)— y no la red de gestión ni el hipervisor.
-  # El porqué completo está en el ADR 0040.
+  # El destino del sondeo de salida (ADR 0040): una dirección que el sitio GARANTIZA que
+  # contesta a ICMP desde la pata de salida. La prueba es un ping desde el router de cada
+  # sede, y su silencio se lee como «la sede no sale». No se deriva de `dns.servers`: de un
+  # resolutor sólo se promete que contesta DNS por esa pata. Medido desde el router de la
+  # casa: 1.1.1.1 y 9.9.9.9 responden.
   prueba: 1.1.1.1
 
 # El resolutor del sitio: a quién preguntan los routers de cada sede por lo que no saben.
@@ -146,17 +146,29 @@ observabilidad:
   # dónde se le sondea es del sitio, y vive aquí.
   #
   # `repositorio` es la misma forma que el área `repositories` de un Linux
-  # ({name, url, suite, components, key?}), y `key` es la clave con la que se firma el
-  # repositorio; el motor la deja en /etc/apt/keyrings/<name>.gpg. El agente no está en
-  # el repositorio de fábrica de la imagen, y por eso el paquete no se instala sin esto.
+  # ({name, url, suite, components, key?, huella?}), y `key` es la clave con la que se
+  # firma el repositorio; el motor la deja en /etc/apt/keyrings/<name>.gpg. El agente no
+  # está en el repositorio de fábrica de la imagen, y por eso el paquete no se instala sin
+  # esto. `huella` es el OpenPGP de esa clave y se comprueba en el invitado antes de
+  # usarla: si el espejo sirviera otra, el motor se para en vez de instalar lo que venga
+  # firmado con ella. Va con `key` o no va.
   agente:
     paquete: netxms-agent
     repositorio:
       name: netxms
-      url: https://packages.netxms.org/7.x/debian
+      # El repositorio de NetXMS vive detrás de Cloudflare, y el ISP de casa tiene
+      # bloqueados esos rangos por resolución judicial (jornadas de La Liga): el mismo
+      # repositorio, con su misma firma, se sirve por un nombre que no pasa por ahí.
+      # El espejo es un proxy en el VPS (`repo.matadepera.eu`), no una copia: lo que
+      # publica NetXMS es lo que se instala. Y como el que sirve es el espejo, la clave
+      # no se acepta por venir de él: se compara con la huella de NetXMS, que es la misma
+      # que publica su web y la que sirve `packages.netxms.org` —comprobada contra los
+      # dos—.
+      url: https://repo.matadepera.eu/7.x/debian
       suite: trixie
       components: main
-      key: https://packages.netxms.org/netxms-keyring.gpg
+      key: https://repo.matadepera.eu/netxms-keyring.gpg
+      huella: C72F55498B31A527181D91D9179C0A80CDFADDB1
   # Y la topología de capa 2 con la que se contrasta el dibujo del plano. Se declara aquí, y
   # no en un laboratorio, por el mismo motivo que lo de arriba: la capa 2 la descubre el
   # servicio de gestión por la tabla de reenvío del puente (FDB), no un laboratorio, y mirar

@@ -636,21 +636,45 @@ def validate_observabilidad(env: dict) -> None:
 
 
 def _validate_repo(donde: str, item) -> None:
-    """La forma de un repositorio de `apt`: {name, url, suite, components, key?}.
+    """La forma de un repositorio de `apt`: {name, url, suite, components, key?, huella?}.
 
     Se declara en el entorno (el repositorio del agente que pone el sitio) y en el área
     `repositories` de un Linux; la forma es la misma y se comprueba en un solo sitio.
+
+    `key` y `huella` van juntas o no van: la huella es la del OpenPGP de la clave, y el
+    motor la comprueba en el invitado antes de dejar la clave donde APT la lee. Sin ella,
+    quien sirva el fichero elige qué firma acepta el invitado —el espejo del sitio puede
+    estar sirviendo el repositorio oficial y, el día que no, entregar su propia clave y
+    sus propios paquetes—. Una clave sin huella no es una comodidad: es una puerta.
     """
-    if not isinstance(item, dict) or set(item) not in (
-        {"name", "url", "suite", "components"},
-        {"name", "url", "suite", "components", "key"},
-    ):
-        raise LabError(f"cada repositorio de {donde} es {{name, url, suite, components, key?}}")
+    if not isinstance(item, dict):
+        raise LabError(f"cada repositorio de {donde} tiene que ser un mapa")
+    sobran = set(item) - {"name", "url", "suite", "components", "key", "huella"}
+    if sobran:
+        # El YAML admite `7: x` y entonces la clave llega como entero: ordenarla junto a
+        # las de texto revienta con TypeError y el laboratorio no llega a tener su
+        # LabError. El diagnóstico se construye con texto, que es lo que se lee.
+        raise LabError(
+            f"cada repositorio de {donde} es {{name, url, suite, components, key?, huella?}}: "
+            f"sobran {', '.join(sorted(str(clave) for clave in sobran))}")
     for key in ("name", "url", "suite", "components"):
-        if not isinstance(item[key], str) or not item[key]:
+        if key not in item or not isinstance(item[key], str) or not item[key]:
             raise LabError(f"el campo {key!r} del repositorio de {donde} tiene que ser texto no vacío")
     if "key" in item and (not isinstance(item["key"], str) or not item["key"]):
         raise LabError(f"la 'key' del repositorio de {donde} tiene que ser una URL")
+    if ("key" in item) != ("huella" in item):
+        raise LabError(
+            f"el repositorio de {donde} declara 'key' sin 'huella', o 'huella' sin 'key': "
+            "una clave que no se comprueba la elige quien la sirve")
+    if "huella" in item:
+        # La huella de la clave OpenPGP, tal como la imprime gpg: 40 dígitos hexadecimales
+        # en mayúsculas. Se compara tal cual en el invitado, así que una minúscula es una
+        # huella que no casa y un `apply` que se para sin decir por qué.
+        if not isinstance(item["huella"], str) or not re.fullmatch(r"[0-9A-F]{40}", item["huella"]):
+            raise LabError(
+                f"la 'huella' del repositorio de {donde} tiene que ser la del OpenPGP de "
+                "su clave: 40 dígitos hexadecimales en mayúsculas, como los imprime "
+                "`gpg --show-keys --with-colons`")
 
 
 def _validate_agente_entorno(agente) -> None:
