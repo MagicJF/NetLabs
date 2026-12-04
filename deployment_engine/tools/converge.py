@@ -3347,6 +3347,11 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
     el segundo `apply` no escriba— y uno que ya está con otras credenciales sale como
     pendiente, porque el API de esta versión sólo las acepta al crear el equipo.
 
+    Un equipo con el mismo nombre que el del plan pero que no es ése —otra dirección— se
+    retira si su registro lleva la marca de este laboratorio; la dirección, con marca, no
+    decide: un resto de una pasada anterior apunta a una que ya no tiene nadie y aun así
+    es de aquí. Sin marca no se retira nada: se informa, y decide una persona.
+
     La identidad con la que la vista **sondea** un equipo va aparte y sí se corrige: se
     le dice en el alta y, si el equipo ya estaba registrado con otra —o sondéandose en
     claro—, con un `PATCH` de su grupo SNMP. Es la misma identidad que el entorno declara
@@ -3426,12 +3431,13 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
 
         # Los que llevan el mismo nombre y no son este equipo: o son restos de este
         # laboratorio —una máquina suya que ya no es la que dicen—, o son de otro
-        # laboratorio. Compartir nombre no basta para saberlo: sólo se retira lo que se
-        # puede demostrar de aquí, es decir, un objeto con la marca de este laboratorio
-        # que apunta a una dirección que hoy tiene un invitado suyo. Un objeto que apunta
-        # a una dirección que ya no tiene nadie puede ser el histórico de un laboratorio
-        # destruido, y eso no se borra (AGENTS.md §3.6): se dice y lo retira una persona
-        # si es un resto.
+        # laboratorio. Compartir nombre no basta para saberlo: se retira lo que se puede
+        # demostrar de aquí, y lo que lo demuestra es **la marca** que el motor escribe
+        # al dar de alta. Con ella, el registro es de este laboratorio aunque su
+        # dirección no la tenga hoy ningún invitado: es el resto de una pasada anterior
+        # —el equipo que fue antes de que el plano lo moviera de red— y se retira. Sin
+        # la marca no hay prueba y no se toca (AGENTS.md §3.6): se dice, y lo retira una
+        # persona si resulta ser un resto.
         for sobrante in candidatos:
             if sobrante is objeto:
                 continue
