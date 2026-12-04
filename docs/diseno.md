@@ -929,7 +929,7 @@ Tres vías, cada una en un fichero del motor:
   nodo, con la contraseña del fichero de secretos (§10).
 
 Lo configurable se declara por **áreas**, nombradas con el vocabulario de la API del equipo
-(`addresses`, `routes`, `dhcp_server`, `services`, `users`, `snmp`, `dns`). Un área declarada se
+(`addresses`, `routes`, `nat`, `dhcp_server`, `services`, `users`, `snmp`, `dns`, `firewall`). Un área declarada se
 converge entera; un área ausente se deja intacta. El **nombre del equipo no es un área**: sale del
 rol declarado y el motor lo escribe en todas partes (el hostname del invitado, la identidad del
 RouterOS), así que declararlo otra vez sería una segunda verdad esperando a contradecirse. Todas las

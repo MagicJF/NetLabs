@@ -1945,6 +1945,56 @@ class ElAgenteDeLaVista(unittest.TestCase):
         return next(n for n in lab["nodes"] if n["role"] == role)
 
 
+class ElVocabularioDelFiltro(unittest.TestCase):
+    """Lo que el filtro no sabe decir se dice al validar, no a mitad del apply."""
+
+    REDES = {"lan": {"name": "lan"}, "wan": {"name": "wan"}}
+
+    def valida(self, cuerpo, redes=None):
+        identity._validate_area("fwe1", "firewall", cuerpo, redes or self.REDES,
+                                nodo_nets={"lan"})
+
+    def test_una_regla_bien_escrita_pasa(self):
+        self.valida({"input": [
+            {"action": "accept", "connection_state": ["established", "related"],
+             "comment": "respuestas"},
+            {"action": "drop", "log": True},
+        ]})
+
+    def test_una_accion_que_no_existe_se_nombra(self):
+        with self.assertRaisesRegex(identity.LabError, "block"):
+            self.valida({"input": [{"action": "block"}]})
+
+    def test_un_puerto_sin_protocolo_no_es_un_puerto(self):
+        with self.assertRaisesRegex(identity.LabError, "protocol"):
+            self.valida({"forward": [{"action": "accept", "dst_port": 443}]})
+
+    def test_una_cadena_que_el_motor_no_escribe_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "mangle"):
+            self.valida({"mangle": [{"action": "drop"}]})
+
+    def test_una_cadena_sin_reglas_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "vacía"):
+            self.valida({"input": []})
+
+    def test_una_red_que_no_es_de_este_nodo_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "wan"):
+            self.valida({"forward": [{"action": "accept", "in_interface": "wan"}]})
+
+    def test_un_estado_de_conexion_inventado_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "flushed"):
+            self.valida({"input": [{"action": "drop", "connection_state": ["flushed"]}]})
+
+    def test_un_campo_de_mas_no_pasa_de_largo(self):
+        with self.assertRaisesRegex(identity.LabError, "address_list"):
+            self.valida({"input": [{"action": "drop", "address_list": "mala"}]})
+
+    def test_un_puerto_fuera_de_rango_se_dice(self):
+        with self.assertRaisesRegex(identity.LabError, "65536"):
+            self.valida({"forward": [{"action": "drop", "protocol": "tcp",
+                                      "dst_port": 65536}]})
+
+
 class ElOrdenLoDiceElCable(unittest.TestCase):
     """Lo que el cable sabe del orden de arranque, sin preguntarlo (ADR 0047)."""
 

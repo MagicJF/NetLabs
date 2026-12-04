@@ -345,6 +345,103 @@ class LaDiferencia(unittest.TestCase):
         self.assertEqual(ops[0]["path"], "/rest/ip/service/*2")
 
 
+class ElFiltroDelCortafuegos(unittest.TestCase):
+    """El filtro es una política ordenada, y rehacerlo es la única forma de que no quede a medias."""
+
+    def nodo(self):
+        nodo = router()
+        nodo["type"] = "firewall"
+        nodo["configure"] = {"firewall": {
+            "input": [
+                {"action": "accept", "connection_state": ["established", "related"],
+                 "comment": "respuestas de lo que salió"},
+                {"action": "accept", "protocol": "icmp", "comment": "diagnóstico"},
+                {"action": "drop", "log": True, "comment": "lo demás"},
+            ],
+            "forward": [
+                {"action": "accept", "in_interface": "lan1", "protocol": "tcp",
+                 "dst_port": 443, "comment": "la web desde dentro"},
+                {"action": "drop", "comment": "nada más atraviesa"},
+            ],
+        }}
+        return nodo
+
+    @staticmethod
+    def regla(cadena, accion, comentario, **extra):
+        regla = {".id": f"*{abs(hash((cadena, comentario))) % 900 + 10}",
+                 "chain": cadena, "action": accion,
+                 "comment": f"netlabs-{comentario}"}
+        regla.update(extra)
+        return regla
+
+    def test_un_equipo_sin_reglas_las_escribe_en_el_orden_declarado(self):
+        ops = converge.ros_ops(self.nodo(), {"identity": {"name": "rte1"}}, "clave")
+        reglas = [o["body"] for o in ops if o["path"] == "/rest/ip/firewall/filter"]
+        self.assertEqual([(r["chain"], r["action"]) for r in reglas],
+                         [("input", "accept"), ("input", "accept"), ("input", "drop"),
+                          ("forward", "accept"), ("forward", "drop")])
+        # Las redes se citan por su nombre en el laboratorio y se escriben por su pata.
+        self.assertEqual(reglas[3]["in-interface"], "ether1")
+        self.assertEqual(reglas[3]["dst-port"], "443")
+        self.assertEqual(reglas[2]["log"], "yes")
+
+    def test_la_segunda_pasada_no_escribe_nada(self):
+        actual = {"identity": {"name": "rte1"}, "firewall_filter": [
+            self.regla("input", "accept", "respuestas de lo que salió",
+                       **{"connection-state": "established,related"}),
+            self.regla("input", "accept", "diagnóstico", protocol="icmp"),
+            self.regla("input", "drop", "lo demás", log="true"),
+            self.regla("forward", "accept", "la web desde dentro", protocol="tcp",
+                       **{"in-interface": "ether1", "dst-port": "443"}),
+            self.regla("forward", "drop", "nada más atraviesa"),
+        ]}
+        self.assertEqual(converge.ros_ops(self.nodo(), actual, "clave"), [])
+
+    def test_una_regla_de_otro_no_se_toca_y_las_nuestras_van_delante(self):
+        ajeno = {".id": "*1", "chain": "input", "action": "accept", "comment": "puesta a mano"}
+        ops = converge.ros_ops(self.nodo(), {"identity": {"name": "rte1"},
+                                             "firewall_filter": [ajeno]}, "clave")
+        self.assertEqual([o["method"] for o in ops if o["path"].startswith("/rest/ip/firewall/filter")],
+                         ["PUT"] * 5)
+        # La cadena `input` tiene una regla ajena: las nuestras van delante de ella. La
+        # `forward` no tiene ninguna, así que se añaden al final.
+        entrada = [o for o in ops if o["path"] == "/rest/ip/firewall/filter"
+                   and o["body"]["chain"] == "input"]
+        self.assertTrue(all(o["body"]["place-before"] == "*1" for o in entrada))
+        salida = [o for o in ops if o["path"] == "/rest/ip/firewall/filter"
+                  and o["body"]["chain"] == "forward"]
+        self.assertTrue(all("place-before" not in o["body"] for o in salida))
+
+    def test_una_regla_propia_apagada_se_vuelve_a_poner(self):
+        actual = {"identity": {"name": "rte1"}, "firewall_filter": [
+            self.regla("input", "accept", "respuestas de lo que salió",
+                       **{"connection-state": "established,related", "disabled": "true"}),
+        ]}
+        ops = converge.ros_ops(self.nodo(), actual, "clave")
+        self.assertEqual([o["method"] for o in ops if o["path"].startswith("/rest/ip/firewall/filter")],
+                         ["DELETE"] + ["PUT"] * 5)
+
+    def test_filtrar_por_una_red_que_no_es_suya_se_dice(self):
+        nodo = self.nodo()
+        nodo["configure"]["firewall"]["forward"][0]["in_interface"] = "lan9"
+        with self.assertRaisesRegex(converge.LabError, "lan9"):
+            converge.ros_ops(nodo, {"identity": {"name": "rte1"}}, "clave")
+
+    def test_cambiar_el_orden_rehace_el_tramo_entero(self):
+        actual = {"identity": {"name": "rte1"}, "firewall_filter": [
+            self.regla("input", "drop", "lo demás", log="true"),
+            self.regla("input", "accept", "diagnóstico", protocol="icmp"),
+            self.regla("input", "accept", "respuestas de lo que salió",
+                       **{"connection-state": "established,related"}),
+        ]}
+        ops = [o for o in converge.ros_ops(self.nodo(), actual, "clave")
+               if o["path"].startswith("/rest/ip/firewall/filter")]
+        self.assertEqual(sum(1 for o in ops if o["method"] == "DELETE"), 3)
+        self.assertEqual([o["body"]["comment"] for o in ops if o["method"] == "PUT"][:3],
+                         ["netlabs-respuestas de lo que salió", "netlabs-diagnóstico",
+                          "netlabs-lo demás"])
+
+
 class LasReservasDeLosNodosFinales(unittest.TestCase):
     def nodo(self):
         return {

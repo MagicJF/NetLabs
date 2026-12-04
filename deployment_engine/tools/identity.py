@@ -60,6 +60,15 @@ SNMP_SECRET = "secrets.snmp_comunidad"
 # RouterOS 7.25 admite —medido contra un CHR desplegado, no deducido de la documentación:
 # en mayúsculas, y `AES` es AES-128 (no existe `AES256`).
 SNMP_V3_SECRET = "secrets.snmp_v3"
+# El vocabulario del filtro (ADR 0050). Es cerrado a propósito: una acción que el equipo
+# no conoce, o un protocolo inventado, se dice al validar y no revienta a mitad del apply
+# con las reglas a medio poner —que es justo el estado en el que un cortafuegos no filtra—.
+CADENAS_DE_FILTRO = ("input", "forward")
+ACCIONES_DE_FILTRO = ("accept", "drop", "reject")
+PROTOCOLOS_DE_FILTRO = ("tcp", "udp", "icmp", "icmpv6", "gre", "esp", "ah")
+ESTADOS_DE_CONEXION = ("established", "related", "new", "invalid", "untracked")
+CAMPOS_DE_FILTRO = {"action", "protocol", "dst_port", "src_address", "dst_address",
+                    "in_interface", "out_interface", "connection_state", "log", "comment"}
 SNMP_V3_AUTENTICACION = ("MD5", "SHA1", "SHA256", "SHA512")
 SNMP_V3_CIFRADO = ("DES", "AES")
 
@@ -69,7 +78,8 @@ SNMP_V3_CIFRADO = ("DES", "AES")
 # en todas partes (el hostname del invitado, la identidad del RouterOS), así que
 # declararlo otra vez sería una segunda verdad esperando a contradecirse.
 AREAS = {
-    "routeros": {"addresses", "routes", "nat", "dns", "dhcp_server", "services", "users", "snmp"},
+    "routeros": {"addresses", "routes", "nat", "dns", "dhcp_server", "services", "users", "snmp",
+                 "firewall"},
     "linux": {"repositories", "packages", "files", "commands", "services", "agente"},
 }
 
@@ -1714,7 +1724,7 @@ def _validate_node(node: dict, networks: dict, roles: set, salidas: set | None =
     configure = node.get("configure") or {}
     if not isinstance(configure, dict):
         raise LabError(f"'configure' del nodo {role!r} tiene que ser un mapa de áreas")
-    allowed = AREAS["routeros"] if kind in ("router", "switch") else AREAS["linux"]
+    allowed = AREAS["routeros"] if kind in ("router", "switch", "firewall") else AREAS["linux"]
     for area in configure:
         if area not in allowed:
             raise LabError(
@@ -1798,6 +1808,89 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                     f"la traducción {item.get('action')!r} de {role!r} no vale: el motor sólo "
                     "escribe `masquerade`"
                 )
+    elif area == "firewall":
+        # El filtro se declara por cadena, y en orden: es lo que se lee en `/ip/firewall
+        # /filter` y lo que decide. `input` es lo que va al propio equipo; `forward`, lo
+        # que lo atraviesa. Un cortafuegos de un solo papel —el de este laboratorio— no
+        # necesita nat, ni mangle, ni raw: si un laboratorio los pide, se dice que no.
+        if not isinstance(body, dict):
+            raise LabError(
+                f"el área 'firewall' de {role!r} es un mapa de cadenas: "
+                f"{', '.join(CADENAS_DE_FILTRO)}")
+        for cadena, reglas in body.items():
+            if cadena not in CADENAS_DE_FILTRO:
+                raise LabError(
+                    f"la cadena {cadena!r} de {role!r} no existe para este motor: "
+                    f"el filtro escribe {', '.join(CADENAS_DE_FILTRO)}")
+            if not isinstance(reglas, list) or not reglas:
+                raise LabError(
+                    f"la cadena {cadena!r} de {role!r} va vacía: una cadena declarada "
+                    "lleva al menos una regla (un `drop` final no se inventa)")
+            for numero, regla in enumerate(reglas, 1):
+                donde = f"la regla {numero} de {cadena!r} en {role!r}"
+                if not isinstance(regla, dict):
+                    raise LabError(f"{donde} tiene que ser un mapa")
+                sobran = set(regla) - CAMPOS_DE_FILTRO
+                if sobran:
+                    raise LabError(
+                        f"{donde} lleva {', '.join(sorted(sobran))}, que no se admite. "
+                        f"Se admite: {', '.join(sorted(CAMPOS_DE_FILTRO))}")
+                accion = regla.get("action")
+                if accion not in ACCIONES_DE_FILTRO:
+                    raise LabError(
+                        f"{donde} hace {accion!r}, y el filtro no sabe hacerlo: "
+                        f"{', '.join(ACCIONES_DE_FILTRO)}")
+                protocolo = regla.get("protocol")
+                if protocolo is not None and protocolo not in PROTOCOLOS_DE_FILTRO:
+                    raise LabError(
+                        f"{donde} usa el protocolo {protocolo!r}, que no se admite: "
+                        f"{', '.join(PROTOCOLOS_DE_FILTRO)}")
+                if "dst_port" in regla:
+                    if protocolo not in ("tcp", "udp"):
+                        raise LabError(
+                            f"{donde} filtra por puerto y no dice `protocol: tcp` o `udp`: "
+                            "un puerto sin protocolo no es un puerto")
+                    puertos = (regla["dst_port"] if isinstance(regla["dst_port"], list)
+                               else [regla["dst_port"]])
+                    for puerto in puertos:
+                        if not isinstance(puerto, int) or not 1 <= puerto <= 65535:
+                            raise LabError(
+                                f"{donde} lleva el puerto {puerto!r}, y un puerto es un "
+                                "entero entre 1 y 65535")
+                for campo in ("src_address", "dst_address"):
+                    if campo not in regla:
+                        continue
+                    direcciones = (regla[campo] if isinstance(regla[campo], list)
+                                   else [regla[campo]])
+                    for direccion in direcciones:
+                        try:
+                            ipaddress.ip_network(direccion, strict=False)
+                        except ValueError as exc:
+                            raise LabError(f"{donde} cita {direccion!r}: {exc}") from exc
+                for campo in ("in_interface", "out_interface"):
+                    if campo not in regla:
+                        continue
+                    red = regla[campo]
+                    if red not in networks:
+                        raise LabError(
+                            f"{donde} cita la red {red!r} en {campo}, y esa red no existe")
+                    if nodo_nets is not None and red not in nodo_nets:
+                        raise LabError(
+                            f"{donde} filtra por {red!r}, que es del laboratorio pero no una "
+                            "red de este nodo: por una pata que no tiene no pasa nada")
+                if "connection_state" in regla:
+                    estados = regla["connection_state"]
+                    if not isinstance(estados, list) or not estados:
+                        raise LabError(f"{donde} lleva `connection_state` sin estados")
+                    for estado in estados:
+                        if estado not in ESTADOS_DE_CONEXION:
+                            raise LabError(
+                                f"{donde} cita el estado {estado!r}, que no existe: "
+                                f"{', '.join(ESTADOS_DE_CONEXION)}")
+                if "log" in regla and not isinstance(regla["log"], bool):
+                    raise LabError(f"{donde} lleva `log` que no es verdadero o falso")
+                if "comment" in regla and not str(regla["comment"]).strip():
+                    raise LabError(f"{donde} lleva un comentario vacío")
     elif area == "dns":
         # El laboratorio sólo dice si sus sedes resuelven; con qué resolutor lo hacen es
         # del entorno (`dns.servers`, ADR 0024). Un laboratorio que eligiera su propio
