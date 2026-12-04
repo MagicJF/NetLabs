@@ -93,6 +93,7 @@ docs/                      # diseño y decisiones (ADR)
 .yamllint                  # las reglas con las que `./netlabs check` lee los YAML
 .gitignore                 # lo que no se versiona: informes, credenciales y caché
 greptile.json              # qué revisa Greptile; las reglas del repositorio, en su idioma
+LICENSE                    # con qué licencia se puede usar: MIT, y en la raíz porque ahí la lee GitHub
 .github/workflows/         # lo que se comprueba solo en cada PR: ./netlabs check
 systemd/                   # el aseo diario del repositorio (unidades de usuario)
 parches/<artefacto>/       # un artefacto ajeno que se sirve parcheado: fuente, receta y huellas
@@ -103,8 +104,9 @@ Reglas de la estructura:
 - **La raíz no guarda código.** Sólo el punto de entrada, la configuración del sitio y la
   documentación. Un fichero nuevo en la raíz se justifica o se va a `docs/`. La configuración de
   las herramientas que miran el repositorio desde fuera —revisores, CI— vive en carpetas con punto
-  (`.github/`), que no ensucian la raíz y no se mezclan con lo que se despliega. La excepción
-  es `greptile.json`, que se queda en la raíz porque es donde su herramienta lo lee.
+  (`.github/`), que no ensucian la raíz y no se mezclan con lo que se despliega. Las dos
+  excepciones son `greptile.json`, que se queda en la raíz porque es donde su herramienta lo lee,
+  y `LICENSE`, que se queda porque es donde GitHub la detecta.
 - **`deployment_engine/` no conoce ningún laboratorio.** No lee `labs/`: el laboratorio es un
   parámetro. Un valor concreto de un lab aquí es un bug.
 - **`labs/<lab>/` sólo declara `<lab>.yml`, `<lab>.md` y `<lab>-topologia.svg`.** El plano va
