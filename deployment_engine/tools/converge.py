@@ -1370,6 +1370,21 @@ def _firewall_ops(node: dict, declarado: dict, actuales: list) -> list[dict]:
         deseadas[cadena] = [(cuerpo, texto) for cuerpo, texto in
                             (_regla_de_filtro(node, cadena, r, n)
                              for n, r in enumerate(declarado.get(cadena) or [], 1))]
+        # La pata de gestión no la filtra el laboratorio: es la puerta por la que el
+        # motor y lo que observa el sitio entran al aparato, y vive fuera de las zonas
+        # —su propia red, su propio puente (ADR 0049)—. Sin esta regla delante, un
+        # `drop` al final de `input` deja el equipo donde sólo se llega por consola, y
+        # un `drop` en `forward` corta el camino a los invitados que no tienen pata de
+        # gestión propia (un servidor de la DMZ, al que el motor entra por SSH a través
+        # del cortafuegos). Va la primera para que ninguna regla de dentro pueda taparla,
+        # y lleva el prefijo del motor para que se rehaga con el resto del tramo.
+        gestion = management_interface_name(node)
+        if gestion:
+            deseadas[cadena].insert(0, ({
+                "chain": cadena, "action": "accept",
+                "in-interface": gestion,
+                "comment": f"{PREFIX}la gestión del sitio entra por su pata",
+            }, "la gestión del sitio entra por su pata"))
 
     ops: list[dict] = []
     for cadena in CADENAS_DE_FILTRO:

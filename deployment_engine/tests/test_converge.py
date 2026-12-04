@@ -367,6 +367,13 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         return nodo
 
     @staticmethod
+    def gestion(cadena):
+        """La regla de la pata de gestión: la escribe el motor, no el laboratorio (ADR 0053)."""
+        return {".id": f"*g{cadena}", "chain": cadena, "action": "accept",
+                "in-interface": "ether3",
+                "comment": "netlabs-la gestión del sitio entra por su pata"}
+
+    @staticmethod
     def regla(cadena, accion, comentario, **extra):
         regla = {".id": f"*{abs(hash((cadena, comentario))) % 900 + 10}",
                  "chain": cadena, "action": accion,
@@ -378,15 +385,21 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         ops = converge.ros_ops(self.nodo(), {"identity": {"name": "rte1"}}, "clave")
         reglas = [o["body"] for o in ops if o["path"] == "/rest/ip/firewall/filter"]
         self.assertEqual([(r["chain"], r["action"]) for r in reglas],
-                         [("input", "accept"), ("input", "accept"), ("input", "drop"),
-                          ("forward", "accept"), ("forward", "drop")])
+                         [("input", "accept"), ("input", "accept"), ("input", "accept"),
+                          ("input", "drop"),
+                          ("forward", "accept"), ("forward", "accept"), ("forward", "drop")])
+        # La primera de cada cadena es la de la pata de gestión: sin ella, el `drop`
+        # dejaría el equipo donde sólo se llega por consola.
+        self.assertEqual([r["in-interface"] for r in reglas[:1]], ["ether3"])
+        self.assertEqual(reglas[4]["in-interface"], "ether3")
         # Las redes se citan por su nombre en el laboratorio y se escriben por su pata.
-        self.assertEqual(reglas[3]["in-interface"], "ether1")
-        self.assertEqual(reglas[3]["dst-port"], "443")
-        self.assertEqual(reglas[2]["log"], "yes")
+        self.assertEqual(reglas[4]["in-interface"], "ether3")
+        self.assertEqual(reglas[5]["dst-port"], "443")
+        self.assertEqual(reglas[3]["log"], "yes")
 
     def test_la_segunda_pasada_no_escribe_nada(self):
         actual = {"identity": {"name": "rte1"}, "firewall_filter": [
+            self.gestion("input"),
             self.regla("input", "accept", "respuestas de lo que salió",
                        **{"connection-state": "established,related"}),
             self.regla("input", "accept", "diagnóstico", protocol="icmp"),
@@ -395,15 +408,18 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
                        **{"in-interface": "ether1", "dst-port": "443"}),
             self.regla("forward", "drop", "nada más atraviesa"),
         ]}
+        actual["firewall_filter"].insert(3, self.gestion("forward"))
         self.assertEqual(converge.ros_ops(self.nodo(), actual, "clave"), [])
 
     def las_declaradas(self):
         """Las reglas del nodo tal y como las devolvería RouterOS tras el primer apply."""
         return [
+            self.gestion("input"),
             self.regla("input", "accept", "respuestas de lo que salió",
                        **{"connection-state": "established,related"}),
             self.regla("input", "accept", "diagnóstico", protocol="icmp"),
             self.regla("input", "drop", "lo demás", log="true"),
+            self.gestion("forward"),
             self.regla("forward", "accept", "la web desde dentro", protocol="tcp",
                        **{"in-interface": "ether1", "dst-port": "443"}),
             self.regla("forward", "drop", "nada más atraviesa"),
@@ -412,6 +428,24 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
     def ops_de_filtro(self, actual, nodo=None):
         return [o for o in converge.ros_ops(nodo or self.nodo(), actual, "clave")
                 if o["path"].startswith("/rest/ip/firewall/filter")]
+
+    def test_la_gestion_del_sitio_va_delante_de_cualquier_drop(self):
+        """La pata de gestión no la filtra el laboratorio (ADR 0053).
+
+        Demuestra que el `drop` declarado no puede dejar el equipo sin la puerta por la
+        que entran el motor y lo que observa el sitio: la regla de gestión se escribe
+        antes que la primera regla del laboratorio, en las dos cadenas.
+        """
+        ops = self.ops_de_filtro({"identity": {"name": "rte1"}})
+        primeras = {}
+        for op in ops:
+            if op["method"] != "PUT":
+                continue
+            cadena = op["body"]["chain"]
+            primeras.setdefault(cadena, op["body"])
+        for cadena in ("input", "forward"):
+            self.assertEqual(primeras[cadena]["action"], "accept")
+            self.assertEqual(primeras[cadena]["in-interface"], "ether3")
 
     def test_una_regla_ajena_delante_obliga_a_rehacer_el_tramo(self):
         """Una regla ajena por delante puede saltarse el `drop`: la cadena no se da por buena.
@@ -425,9 +459,9 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
                   "firewall_filter": [ajeno] + self.las_declaradas()}
         ops = self.ops_de_filtro(actual)
         self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
-                         ["PUT"] * 3)
+                         ["PUT"] * 4)
         self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
-                         ["DELETE"] * 3)
+                         ["DELETE"] * 4)
         self.assertTrue(all(o["body"].get("place-before") == "*1"
                             for o in ops if o["method"] == "PUT"))
 
@@ -475,7 +509,7 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         ops = converge.ros_ops(self.nodo(), {"identity": {"name": "rte1"},
                                              "firewall_filter": [ajeno]}, "clave")
         self.assertEqual([o["method"] for o in ops if o["path"].startswith("/rest/ip/firewall/filter")],
-                         ["PUT"] * 5)
+                         ["PUT"] * 7)
         # La cadena `input` tiene una regla ajena: las nuestras van delante de ella. La
         # `forward` no tiene ninguna, así que se añaden al final.
         entrada = [o for o in ops if o["path"] == "/rest/ip/firewall/filter"
@@ -494,7 +528,7 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         # Las nuevas entran primero; la vieja se retira en la segunda oleada, para que un
         # fallo al rehacer no deje la cadena sin política.
         self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
-                         ["PUT"] * 5)
+                         ["PUT"] * 7)
         self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
                          ["DELETE"])
 
@@ -513,13 +547,14 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
         ]}
         ops = self.ops_de_filtro(actual)
         self.assertEqual(sum(1 for o in ops if o["method"] == "DELETE"), 3)
-        self.assertEqual([o["body"]["comment"] for o in ops if o["method"] == "PUT"][:3],
-                         ["netlabs-respuestas de lo que salió", "netlabs-diagnóstico",
+        self.assertEqual([o["body"]["comment"] for o in ops if o["method"] == "PUT"][:4],
+                         ["netlabs-la gestión del sitio entra por su pata",
+                          "netlabs-respuestas de lo que salió", "netlabs-diagnóstico",
                           "netlabs-lo demás"])
         # Primero se escriben las nuevas y sólo después se retiran las viejas: el tramo
         # nunca se queda sin política entre las dos versiones.
         self.assertEqual([o["method"] for o in ops if not o.get("tras_restricciones")],
-                         ["PUT"] * 5)
+                         ["PUT"] * 7)
         self.assertEqual([o["method"] for o in ops if o.get("tras_restricciones")],
                          ["DELETE"] * 3)
 
