@@ -18,11 +18,16 @@
 # tope global manda: si al empezar la tanda queda menos tiempo, la tanda no puede vivir
 # más que ese resto. Así una tanda pequeña no espera lo de una grande, y la última no se
 # pasa del reloj que quien llama fijó.
-- name: barrido · el tope y el sondeo de esta tanda
+- name: barrido · lo que le queda al reloj global
+  # En su propia tarea: `barrido_cap` lo consulta, y un hecho que se define en el mismo
+  # `set_fact` que lo usa no existe todavía cuando Ansible evalúa el valor.
   ansible.builtin.set_fact:
     barrido_restante: >-
       {{ (barrido_tope | int)
          - ((lookup('pipe', 'date +%s') | int) - (barrido_inicio | int)) }}
+
+- name: barrido · el tope y el sondeo de esta tanda
+  ansible.builtin.set_fact:
     barrido_cap: >-
       {{ item | netlabs_barrido_tope(barrido_paralelo | int,
                                      barrido_restante | int) }}
