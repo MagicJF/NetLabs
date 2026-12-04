@@ -133,3 +133,9 @@ dueños es un fallo, no una convención.
 
 `secrets.yml` en la raíz, en texto plano y **gitignored**. Sin vault, sin cifrado: se escriben a mano.
 Nunca se imprime su contenido ni se sube.
+
+## Licencia
+
+MIT (ver [`LICENSE`](LICENSE)). Se puede usar, copiar, modificar y redistribuir, también en
+productos comerciales, conservando el aviso de copyright. Lo que se despliega con el motor —los
+laboratorios, sus invitados, sus configuraciones— no sale de este repositorio.
