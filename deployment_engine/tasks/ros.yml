@@ -206,15 +206,16 @@
           {{ router.name }}: {{ ansible_failed_result | netlabs_resumen_de_fallos(secrets) }}.
           El motor no sigue a ciegas.
 
-# El encendido de SNMP, en su propio paso y sólo después de que el anterior haya
-# terminado entero. No basta con ponerlo el último de la lista: una llamada que falla
-# NO detiene el bucle —Ansible recorre todos los elementos y falla al final (medido)—,
-# así que el encendido llegaría igual con una comunidad abierta a `::/0`. Aquí, si una
-# restricción falla, el play se para antes de encender y el servicio queda apagado,
-# que es el fallo inocuo; encendido y abierto es el que no se admite.
-- name: "RouterOS · encender SNMP en {{ router.name }} con la comunidad ya acotada"
+# La segunda oleada: lo que no puede escribirse hasta que el primer bucle haya terminado
+# ENTERO. No basta con ponerlo al final de la lista: una llamada que falla NO detiene el
+# bucle —Ansible recorre todos los elementos y falla al final (medido)—, así que llegaría
+# igual. Aquí, si algo de la primera oleada falla, el play se para y esto no se ejecuta.
+# Son dos cosas: el encendido de SNMP, que no puede preceder a sus restricciones, y la
+# retirada del tramo viejo del filtro, que no puede preceder a las reglas nuevas —si las
+# nuevas no están enteras, la política anterior sigue en pie—.
+- name: "RouterOS · escribir en {{ router.name }} lo que espera a que lo demás esté puesto"
   block:
-    - name: "RouterOS · encender SNMP en {{ router.name }} con la comunidad ya acotada"
+    - name: "RouterOS · escribir en {{ router.name }} lo que espera a que lo demás esté puesto"
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ router.vmid | netlabs_tunnel_port }}{{ ros_op.path }}"
         method: "{{ ros_op.method }}"
@@ -241,11 +242,11 @@
         (ros_escritura_tardia.status | default(0)) not in [200, 201, 204] and
         not (ros_escritura_tardia.status | default(0) == -1 and ros_op.method == 'DELETE')
   rescue:
-    - name: "RouterOS · el encendido de SNMP en {{ router.name }} falló"
+    - name: "RouterOS · una escritura tardía en {{ router.name }} falló"
       ansible.builtin.fail:
         msg: >-
           {{ router.name }}: {{ ansible_failed_result
-             | netlabs_resumen_de_fallos(secrets, 'encender SNMP') }}.
+             | netlabs_resumen_de_fallos(secrets, 'la segunda oleada') }}.
           El motor no sigue a ciegas.
 
 # Y se lee de vuelta para no dar por bueno lo que no se puede comprobar: si una

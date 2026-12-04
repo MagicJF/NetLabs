@@ -1945,6 +1945,108 @@ class ElAgenteDeLaVista(unittest.TestCase):
         return next(n for n in lab["nodes"] if n["role"] == role)
 
 
+class ElVocabularioDelFiltro(unittest.TestCase):
+    """Lo que el filtro no sabe decir se dice al validar, no a mitad del apply."""
+
+    REDES = {"lan": {"name": "lan"}, "wan": {"name": "wan"}}
+
+    def valida(self, cuerpo, redes=None):
+        identity._validate_area("fwe1", "firewall", cuerpo, redes or self.REDES,
+                                nodo_nets={"lan"})
+
+    def test_una_regla_bien_escrita_pasa(self):
+        self.valida({"input": [
+            {"action": "accept", "connection_state": ["established", "related"],
+             "comment": "respuestas"},
+            {"action": "drop", "log": True},
+        ]})
+
+    def test_una_accion_que_no_existe_se_nombra(self):
+        with self.assertRaisesRegex(identity.LabError, "block"):
+            self.valida({"input": [{"action": "block"}]})
+
+    def test_un_puerto_sin_protocolo_no_es_un_puerto(self):
+        with self.assertRaisesRegex(identity.LabError, "protocol"):
+            self.valida({"forward": [{"action": "accept", "dst_port": 443}]})
+
+    def test_una_cadena_que_el_motor_no_escribe_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "mangle"):
+            self.valida({"mangle": [{"action": "drop"}]})
+
+    def test_una_cadena_sin_reglas_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "vacía"):
+            self.valida({"input": []})
+
+    def test_una_red_que_no_es_de_este_nodo_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "wan"):
+            self.valida({"forward": [{"action": "accept", "in_interface": "wan"}]})
+
+    def test_un_estado_de_conexion_inventado_se_rechaza(self):
+        with self.assertRaisesRegex(identity.LabError, "flushed"):
+            self.valida({"input": [{"action": "drop", "connection_state": ["flushed"]}]})
+
+    def test_un_campo_de_mas_no_pasa_de_largo(self):
+        with self.assertRaisesRegex(identity.LabError, "address_list"):
+            self.valida({"input": [{"action": "drop", "address_list": "mala"}]})
+
+    def test_un_puerto_fuera_de_rango_se_dice(self):
+        with self.assertRaisesRegex(identity.LabError, "65536"):
+            self.valida({"forward": [{"action": "drop", "protocol": "tcp",
+                                      "dst_port": 65536}]})
+
+    def test_una_lista_de_puertos_vacia_se_rechaza(self):
+        """Una lista vacía se escribiría como `dst-port=""` y abriría todos los puertos.
+
+        Demuestra que un `accept` con `dst_port: []` no se convierte en una regla que
+        acepta todo el protocolo: se rechaza al planificar, con la cadena y la regla.
+        """
+        with self.assertRaisesRegex(identity.LabError, "vacío"):
+            self.valida({"forward": [{"action": "accept", "protocol": "tcp",
+                                      "dst_port": []}]})
+
+    def test_un_puerto_booleano_no_es_un_puerto(self):
+        """`True` es `int` en Python, pero no es un puerto válido.
+
+        Demuestra que `dst_port: true` se rechaza con el mensaje del puerto en vez de
+        colarse por el rango por ser también un entero.
+        """
+        with self.assertRaisesRegex(identity.LabError, "puerto"):
+            self.valida({"forward": [{"action": "accept", "protocol": "tcp",
+                                      "dst_port": True}]})
+
+    def test_una_lista_de_direcciones_se_rechaza(self):
+        """`src-address` es una sola red IPv4; una lista sería una address-list.
+
+        Demuestra que dos subredes en `src_address` no llegan a escribirse en un campo
+        que RouterOS no acepta como lista: se rechaza al planificar.
+        """
+        with self.assertRaisesRegex(identity.LabError, "una sola red"):
+            self.valida({"input": [{"action": "drop",
+                                    "src_address": ["10.0.0.0/24", "10.1.0.0/24"]}]})
+
+    def test_una_direccion_ipv6_se_rechaza(self):
+        """El área escribe en la tabla IPv4: una IPv6 no tiene operación que la instale.
+
+        Demuestra que la validación dice el límite (`/ipv6/firewall/filter` no lo escribe
+        este motor) en vez de aceptar el plan y fallar a mitad del `apply`.
+        """
+        with self.assertRaisesRegex(identity.LabError, "IPv4"):
+            self.valida({"input": [{"action": "drop", "src_address": "2001:db8::/32"}]})
+
+    def test_una_sola_red_ipv4_pasa(self):
+        self.valida({"input": [{"action": "drop", "src_address": "10.0.0.0/24",
+                                "dst_address": "10.20.0.0/24"}]})
+
+    def test_una_interfaz_que_no_es_texto_se_rechaza_con_su_campo(self):
+        """Una lista en `in_interface` no revienta con `TypeError`: se dice la regla y el campo.
+
+        Demuestra que el error previsto llega al usuario en vez de perderse en una
+        excepción de Python al consultar el diccionario de redes con una lista.
+        """
+        with self.assertRaisesRegex(identity.LabError, "in_interface"):
+            self.valida({"forward": [{"action": "accept", "in_interface": ["lan"]}]})
+
+
 class ElVocabularioDeLaPublicacion(unittest.TestCase):
     REDES = {"lan": {"name": "lan"}, "wan": {"name": "wan"}}
 
