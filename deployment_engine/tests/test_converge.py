@@ -2581,6 +2581,19 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
         self.assertEqual(converge.netxms_icono_de({"type": "firewall"}, []),
                          converge.netxms_icono_de({"type": "router"}))
 
+    def test_la_llamada_a_la_biblioteca_cierra_el_heredoc(self):
+        """El testigo va por el descriptor y el heredoc se cierra: si no, no hay cabecera.
+
+        Ya pasó: sin la línea `EOF` el `curl` se comía el resto del guion y la lectura
+        volvía vacía —y el motor ponía el dibujo del router creyendo que no había—.
+        """
+        for guion in (converge.netxms_biblioteca_cmd("http://x")[2],
+                      converge.netxms_biblioteca_alta_cmd("http://x")[2]):
+            lineas = guion.splitlines()
+            self.assertEqual(lineas[0].lstrip("'"), "IFS= read -r t; exec 3<<EOF")
+            self.assertEqual(lineas[2], "EOF", lineas)
+            self.assertIn("$t", lineas[1])
+
     def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
         # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.
         self.assertTrue(converge.netxms_biblioteca_ops([])["escribir"])

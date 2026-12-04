@@ -3017,7 +3017,7 @@ def netxms_biblioteca_cmd(api: str) -> list:
     """Leer la biblioteca de imágenes de la vista. Sólo el testigo: es una lectura."""
     return _sh(
         "IFS= read -r t; exec 3<<EOF\n"
-        "Authorization: Bearer $t"
+        "Authorization: Bearer $t\n"
         "EOF\n"
         f"curl -sS {NETXMS_TOPE} --fail-with-body -X GET -H @/dev/fd/3 "
         f"{api}{NETXMS_RUTA_BIBLIOTECA}"
@@ -3034,9 +3034,9 @@ def netxms_biblioteca_alta_cmd(api: str) -> list:
     datos = base64.b64encode(NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()).decode("ascii")
     return _sh(
         "IFS= read -r t; exec 3<<EOF\n"
-        "Authorization: Bearer $t"
+        "Authorization: Bearer $t\n"
         "EOF\n"
-        f"printf '%s' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png\n"
+        f"printf '%ss' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png\n"
         f"curl -sS {NETXMS_TOPE} --fail-with-body -X POST -H @/dev/fd/3 "
         "-H 'Content-Type: image/png' --data-binary @/tmp/netlabs-cortafuegos.png "
         f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"
