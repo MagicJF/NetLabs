@@ -1,5 +1,7 @@
 # netlabs
 
+[![netlabs check](https://github.com/MagicJF/NetLabs/actions/workflows/verificar.yml/badge.svg)](https://github.com/MagicJF/NetLabs/actions/workflows/verificar.yml)
+
 Motor en Ansible que despliega laboratorios de red en un nodo Proxmox **sólo por su API**: crea los
 invitados, les pone identidad sin que nadie la declare, configura su interior y lo documenta.
 
