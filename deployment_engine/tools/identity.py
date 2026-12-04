@@ -3040,7 +3040,8 @@ def _build_node(node, vmid, lab_name, lab, env, mgmt_net, cables) -> dict:
         "disk": (node.get("resources") or {}).get("disk",
                                                    1 if TYPES[kind]["network_device"] else 2),
         "image": node.get("image") or (
-            env["proxmox"]["template_router"] if kind in ("router", "switch") else None
+            # Un cortafuegos es un router filtrando: el mismo aparato, la misma imagen.
+            env["proxmox"]["template_router"] if TYPES[kind]["network_device"] else None
         ),
         # El estado declarado de cada boca cruza hasta aquí: el plan despliega con este
         # nodo, y una boca que el laboratorio deja encendida sin cable tiene que seguir

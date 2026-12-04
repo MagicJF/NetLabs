@@ -647,6 +647,10 @@ class ElCortafuegosEsUnRouterDeUnaSolaResponsabilidad(unittest.TestCase):
         nodo.pop("model", None)
         plan = identity.plan(mundo(), lab, entorno())
         self.assertIn("fwi1", [n["name"] for n in plan["nodes"]])
+        # Y se despliega con la imagen de los aparatos de red: sin ella el invitado pedía
+        # importar una imagen que no existe y el laboratorio no levantaba.
+        self.assertEqual(next(n for n in plan["nodes"] if n["role"] == "fwi1")["image"],
+                         entorno()["proxmox"]["template_router"])
         # El aparato de un switch no sirve: no enruta, y un cortafuegos decide rutas.
         nodo["model"] = "CRS326-24G-2S+RM"
         with self.assertRaisesRegex(identity.LabError, "el aparato y el tipo del nodo"):
