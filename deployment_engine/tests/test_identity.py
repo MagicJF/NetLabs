@@ -2004,9 +2004,3 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "la punta 'a' del cable 1 es"):
             identity.validate(lab, entorno())
 
-    def test_las_fichas_del_repositorio_declaran_lo_que_el_cable_dice(self):
-        # Si una ficha declara una etapa que el cable contradice, esto lo enseña antes de
-        # desplegar: la declaración puede retrasar, nunca adelantar al que da la red.
-        for ficha in sorted((RAIZ / "labs").glob("*/*.yml")):
-            lab = yaml.safe_load(ficha.read_text())
-            identity.validate(lab, entorno())

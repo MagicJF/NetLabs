@@ -875,7 +875,8 @@ def _punta(link, lado: str):
     punta = link.get(lado)
     if not isinstance(punta, dict):
         return None
-    return punta.get("node")
+    nodo = punta.get("node")
+    return nodo if isinstance(nodo, str) else None
 
 
 def _etapa(valor, defecto: int) -> int:
@@ -924,7 +925,8 @@ def orden_de_arranque(lab: dict) -> dict:
 
 def _validate_orden(lab: dict) -> None:
     """Un nodo no arranca antes que el equipo de red que le da la dirección."""
-    by_role = {n["role"]: n for n in lab["nodes"]}
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
     for link in lab.get("links") or []:
         a, z = _punta(link, "a"), _punta(link, "z")
         for proveedor, deudor in ((a, z), (z, a)):
@@ -1313,7 +1315,8 @@ def _validate_links(lab: dict) -> None:
             "'links' tiene que ser una lista con al menos un cable: "
             "cada cable une dos puertos y se convierte en un puente"
         )
-    by_role = {n["role"]: n for n in lab["nodes"]}
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
     # Una salida no es un cable: no se une a nada de dentro (se usa más abajo).
     salidas = {n["name"] for n in lab["networks"] if n.get("exit")}
     used = set()
@@ -2572,7 +2575,8 @@ def cables(lab: dict) -> dict:
     el router. Van en `exits`, y ocupan su puerto como cualquier otra pata.
     """
     letra = lab["lab"][0]
-    by_role = {n["role"]: n for n in lab["nodes"]}
+    by_role = {n["role"]: n for n in lab["nodes"]
+               if isinstance(n, dict) and isinstance(n.get("role"), str)}
     cidrs = {n["name"]: str(ipaddress.ip_network(n["address"], strict=False)) for n in lab["networks"]}
     salidas = {n["name"]: n for n in lab["networks"] if n.get("exit")}
     per_port = {}
