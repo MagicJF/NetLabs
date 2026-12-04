@@ -68,3 +68,18 @@ estuviera en la biblioteca con ese nombre **no se sustituye** —el nombre es la
 `deployment_engine/tools/converge.py` (`netxms_biblioteca_*`, `netxms_icono_de`) y
 `deployment_engine/tasks/netxms.yml`, que lee la biblioteca antes de decidir el alta y el
 mapa. Las pruebas están en `deployment_engine/tests/test_converge.py`.
+
+## El dibujo, y de dónde sale
+
+El que se usa es el icono `firewall` de **Material Design Icons** (Apache 2.0), rasterizado a
+48×48 —el tamaño que usa la biblioteca de la vista— en rojo, que es el único color que en un
+mapa de azules y morados dice «aquí hay una barrera». La licencia es compatible con la del
+repositorio (MIT) y no obliga a nada más que a decir de dónde viene, que es esto. Se descartó
+dibujarlo a mano: tres intentos propios —muralla almenada, muro con arco, muro con llama—
+se leían como un castillo, una tumba y un adorno, no como un aparato de red.
+
+Y una consecuencia de cómo se pone: **el motor sólo añade la imagen si no hay ninguna con ese
+nombre**, que es lo que hace idempotente al `apply`. Cambiar el dibujo de una instalación que
+ya lo tiene no basta con cambiar el PNG: hay que borrar la imagen de la biblioteca
+(`DELETE /v1/image-library/<guid>`) y volver a desplegar, o el viejo se queda para siempre.
+
