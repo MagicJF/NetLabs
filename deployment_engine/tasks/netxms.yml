@@ -69,6 +69,69 @@
   # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
   no_log: "{{ calla | default(true) | bool }}"
 
+# --- el dibujo del cortafuegos, que la biblioteca de la vista no trae ------
+# La vista dibuja cada aparato con una imagen de su biblioteca y no trae ninguna de
+# cortafuegos: sin esto, un perímetro y un router salen iguales y el plano del mapa
+# no dice dónde está la frontera (ADR 0054). Se lee la biblioteca cada vez —es de la
+# instalación— y sólo se pone el dibujo si no hay ya una imagen con ese nombre.
+- name: netxms · leer la biblioteca de imágenes de la vista
+  block:
+    - name: netxms · leer la biblioteca de imágenes de la vista
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "netxms · leer la biblioteca de imágenes de la vista"
+        interior_salto: false
+        objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+        interior_escribe: false
+        interior_secreto: "{{ netxms_testigo }}"
+        interior_imprime: false
+        comando: "{{ netxms_api | netlabs_netxms_biblioteca_cmd }}"
+  rescue:
+    - name: netxms · la vista no dejó leer su biblioteca de imágenes
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+
+- name: netxms · la biblioteca que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_biblioteca: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+- name: netxms · lo que falta en la biblioteca de imágenes
+  ansible.builtin.set_fact:
+    netxms_biblioteca_plan: "{{ netxms_biblioteca | netlabs_netxms_biblioteca_ops }}"
+
+- name: netxms · poner en la biblioteca el dibujo del cortafuegos
+  include_tasks: interior_ssh.yml
+  when: netxms_biblioteca_plan.escribir
+  vars:
+    interior_descripcion: "netxms · {{ netxms_biblioteca_plan.effect }}"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: true
+    interior_secreto: "{{ netxms_testigo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_biblioteca_alta_cmd }}"
+
+# Tras ponerla, la biblioteca que se usa para dibujar es la que la vista devuelve: su
+# identificador lo pone ella, no el motor, y suponerlo sería inventarse un número.
+- name: netxms · releer la biblioteca de imágenes
+  include_tasks: interior_ssh.yml
+  when: netxms_biblioteca_plan.escribir
+  vars:
+    interior_descripcion: "netxms · releer la biblioteca de imágenes de la vista"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_biblioteca_cmd }}"
+
+- name: netxms · la biblioteca con el dibujo del cortafuegos dentro
+  ansible.builtin.set_fact:
+    netxms_biblioteca: "{{ interior.stdout | default('[]', true) | from_json }}"
+  when: netxms_biblioteca_plan.escribir
+
 # --- escribir la diferencia ------------------------------------------------
 - name: netxms · la diferencia entre lo declarado y lo que la vista ya tiene
   block:
@@ -79,7 +142,8 @@
                                           netxms_api, secrets, vivas | default([], true),
                                           propias | default([], true),
                                           env.observabilidad | default({}),
-                                          rehechos | default([], true)) }}
+                                          rehechos | default([], true),
+                                          netxms_biblioteca | default([], true)) }}
       # El plan lleva los cuerpos de alta, con la clave de cada equipo: se calla el valor.
       no_log: "{{ calla | default(true) | bool }}"
   rescue:

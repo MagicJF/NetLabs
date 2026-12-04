@@ -313,10 +313,14 @@ class FilterModule:
             "netlabs_netxms_agente_nodos": lambda nodes: converge.netxms_agente_nodos(nodes),
             "netlabs_netxms_sondeo_intervalo": lambda actuales: converge.netxms_sondeo_intervalo(actuales),
             "netlabs_netxms_ops": lambda nodes, encontrados, detalles, api, secrets=None,
-                vivas=None, propias=None, observabilidad=None, rehechos=None:
+                vivas=None, propias=None, observabilidad=None, rehechos=None, biblioteca=None:
                 converge.netxms_ops(
                     nodes, encontrados, detalles, api, secrets, vivas=vivas, propias=propias,
-                    observabilidad=observabilidad, rehechos=rehechos),
+                    observabilidad=observabilidad, rehechos=rehechos, biblioteca=biblioteca),
+            "netlabs_netxms_biblioteca_cmd": lambda api: converge.netxms_biblioteca_cmd(api),
+            "netlabs_netxms_biblioteca_alta_cmd": lambda api:
+                converge.netxms_biblioteca_alta_cmd(api),
+            "netlabs_netxms_biblioteca_ops": lambda biblioteca: converge.netxms_biblioteca_ops(biblioteca),
             "netlabs_netxms_objeto_cmd": lambda api, id_objeto:
                 converge.netxms_objeto_cmd(api, id_objeto),
             "netlabs_netxms_borrar_cmd": lambda api, id_objeto:

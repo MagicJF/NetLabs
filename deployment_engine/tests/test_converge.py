@@ -2562,14 +2562,34 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
 
     def test_cada_tipo_del_vocabulario_saca_su_imagen(self):
         # Router y switch ya salían distintos por sus capacidades; los cuatro tipos del
-        # vocabulario de topología tienen, además, una imagen propia y declarada. Router y
-        # firewall comparten dibujo a propósito —la biblioteca no trae uno de cortafuegos—.
+        # vocabulario de topología tienen, además, una imagen propia y declarada.
         router = converge.netxms_icono_de({"type": "router"})
         switch = converge.netxms_icono_de({"type": "switch"})
         servidor = converge.netxms_icono_de({"type": "server"})
         puesto = converge.netxms_icono_de({"type": "workstation"})
         self.assertEqual(len({router, switch, servidor, puesto}), 4)
-        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}), router)
+
+    def test_el_cortafuegos_lleva_su_dibujo_cuando_la_biblioteca_lo_tiene(self):
+        # La biblioteca de la vista no trae dibujo de cortafuegos: el motor lo pone y usa
+        # el identificador que la vista le devuelve, que es suyo y no se supone.
+        biblioteca = [{"guid": "11111111-2222-3333-4444-555555555555",
+                       "name": converge.NETXMS_ICONO_CORTAFUEGOS},
+                      {"guid": "99999999-8888-7777-6666-555555555555", "name": "Router"}]
+        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}, biblioteca),
+                         "11111111-2222-3333-4444-555555555555")
+        # Sin el dibujo en la biblioteca sigue saliendo el del router: mejor eso que nada.
+        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}, []),
+                         converge.netxms_icono_de({"type": "router"}))
+
+    def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
+        # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.
+        self.assertTrue(converge.netxms_biblioteca_ops([])["escribir"])
+        self.assertFalse(converge.netxms_biblioteca_ops(
+            [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}])["escribir"])
+        # Y el activo que se sube es un PNG de verdad, no un fichero vacío o truncado.
+        datos = converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()
+        self.assertTrue(datos.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertGreater(len(datos), 100)
 
     def test_un_tipo_desconocido_cae_en_la_imagen_por_defecto(self):
         # Un rol de un tipo que hoy no existe no puede dejar al equipo sin dibujar: cae en

@@ -21,6 +21,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import pathlib
 import re
 import shlex
 from urllib.parse import urlsplit
@@ -3002,14 +3003,73 @@ NETXMS_ICONO_POR_TIPO = {
 # cae en el nodo genérico, que es la imagen que la vista da a lo que no reconoce.
 NETXMS_ICONO_POR_DEFECTO = "904e7291-ee3f-41b7-8132-2bd29288ecc8"
 
+# La biblioteca de imágenes de la vista: es de la instalación, no del laboratorio, y por eso
+# se lee cada vez en vez de suponerla. Trae un dibujo por tipo de aparato de red —router,
+# switch, servidor, puesto— y **ninguno de cortafuegos**, que es el que un laboratorio de
+# zonas necesita para que sus dos cortafuegos se lean como lo que son (ADR 0054).
+NETXMS_RUTA_BIBLIOTECA = "/image-library"
+NETXMS_ICONO_CORTAFUEGOS = "Cortafuegos"
+NETXMS_ACTIVO_CORTAFUEGOS = (pathlib.Path(__file__).resolve().parent.parent
+                             / "instalacion" / "cortafuegos.png")
 
-def netxms_icono_de(nodo: dict) -> str:
-    """La imagen con la que la vista dibuja a este equipo, según su tipo.
 
-    El tipo es la parte del rol que dice qué es el equipo —sale del nombre y no de una
-    lista de equipos de un laboratorio—. Un tipo desconocido no rompe el alta: se dibuja
-    como el nodo genérico.
+def netxms_biblioteca_cmd(api: str) -> list:
+    """Leer la biblioteca de imágenes de la vista. Sólo el testigo: es una lectura."""
+    return _sh(
+        "IFS= read -r t; exec 3<<EOF\n"
+        "Authorization: Bearer ***"
+        "EOF\n"
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -X GET -H @/dev/fd/3 "
+        f"{api}{NETXMS_RUTA_BIBLIOTECA}"
+    )
+
+
+def netxms_biblioteca_alta_cmd(api: str) -> list:
+    """Poner el dibujo del cortafuegos en la biblioteca.
+
+    El API de esta versión no acepta el PNG en un JSON —medido: contesta 415— sino como
+    cuerpo binario con el nombre y la categoría en la ruta. El dibujo va en el repositorio
+    y viaja al invitado en el propio guion, para que no dependa de un fichero a mano.
     """
+    datos = base64.b64encode(NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()).decode("ascii")
+    return _sh(
+        "IFS= read -r t; exec 3<<EOF\n"
+        "Authorization: Bearer ***"
+        "EOF\n"
+        f"printf '%s' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png\n"
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -X POST -H @/dev/fd/3 "
+        "-H 'Content-Type: image/png' --data-binary @/tmp/netlabs-cortafuegos.png "
+        f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"
+        "&category=Network%20Objects'"
+    )
+
+
+def netxms_biblioteca_ops(biblioteca: list | None) -> dict:
+    """Lo que falta en la biblioteca para que el cortafuegos tenga su dibujo.
+
+    Si ya está —por nombre, que es lo que se lee al volver— no se toca: la segunda pasada
+    no escribe nada. La imagen que trae la vista no se sustituye nunca: el nombre es el
+    nuestro y sólo se pone si no hay ninguna con ese nombre.
+    """
+    hay = any(str(img.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS
+              for img in biblioteca or [])
+    return {
+        "escribir": not hay,
+        "effect": f"poner en la biblioteca de la vista el dibujo «{NETXMS_ICONO_CORTAFUEGOS}»",
+    }
+
+
+def netxms_icono_de(nodo: dict, biblioteca: list | None = None) -> str:
+    """La imagen con la que la vista dibuja este equipo.
+
+    Un cortafuegos lleva el dibujo propio si la biblioteca lo tiene (`biblioteca` es la
+    lectura de `GET /image-library`); si no está, cae en el del aparato de red, que es lo
+    que hacía antes de que existiera: es mejor un router dibujado que ningún dibujo.
+    """
+    if str(nodo.get("type")) == "firewall":
+        for imagen in biblioteca or []:
+            if str(imagen.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS:
+                return str(imagen.get("guid"))
     return NETXMS_ICONO_POR_TIPO.get(str(nodo.get("type")), NETXMS_ICONO_POR_DEFECTO)
 
 
@@ -3284,7 +3344,7 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
                api: str, secrets: dict | None = None,
                puerto: int = NETXMS_PUERTO_SSH, vivas: list | None = None,
                propias: list | None = None, observabilidad: dict | None = None,
-               rehechos: list | None = None) -> dict:
+               rehechos: list | None = None, biblioteca: list | None = None) -> dict:
     """Qué equipos del laboratorio faltan en la vista, y cuáles están a medias.
 
     `encontrados` es el censo que devuelve la búsqueda (resúmenes, sin credenciales);
@@ -3554,7 +3614,7 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
                 # La imagen con la que la vista dibuja el equipo: va en el alta para que
                 # un servidor y un puesto no salgan los dos con el mismo dibujo genérico
                 # (ver `netxms_icono_de`). Es una propiedad del objeto, no del mapa.
-                "mapImage": netxms_icono_de(node),
+                "mapImage": netxms_icono_de(node, biblioteca),
             }
             # Las credenciales SSH sólo se aceptan al crear; las de SNMP sí se pueden
             # corregir después, pero van en el mismo alta cuando se sabe con antelación:
@@ -3615,7 +3675,7 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
                         and marca_de(node) in str(actual.get("comments") or ""))
         if not suyo_de_aqui:
             continue
-        imagen = netxms_icono_de(node)
+        imagen = netxms_icono_de(node, biblioteca)
         if str(actual.get("mapImage") or "") == imagen:
             continue
         direccion = _direccion_de(node)
