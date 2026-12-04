@@ -2704,7 +2704,6 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
     red con equipos dentro: trazo discontinuo para la caja de fuera, para que se lea
     de un vistazo qué es un sitio y qué es una red.
     """
-    atravesada = bool(getattr(caja, "atravesada", False))
     textos = [
         f'<g data-area="{_esc(caja.titulo)}" data-x="{caja.x:.1f}" data-y="{caja.y:.1f}" '
         f'data-ancho="{caja.ancho:.1f}" data-alto="{caja.alto:.1f}" data-subred="{_esc(caja.subred)}" '
