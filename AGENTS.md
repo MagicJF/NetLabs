@@ -23,8 +23,10 @@ Y una frontera de carpetas que no se cruza: **cada carpeta de primer nivel tiene
 `<lab>.md` —que lleva dentro su plano como SVG en texto— y su `<lab>-topologia.svg`, el mismo
 plano suelto, para abrirlo y compartirlo; los informes de ejecución van a `logs/`, nunca dentro del motor ni de un laboratorio;
 `netlabs.yml` en la raíz es configuración del **sitio** (nodo, almacenes, gestión), no de un
-laboratorio concreto. La raíz no guarda código. `./netlabs check` comprueba esta estructura: un
-fichero fuera de su sitio es un fallo, no una convención.
+laboratorio concreto. La raíz no guarda código: lo que no es punto de entrada, configuración del
+sitio ni documentación, va a su carpeta. Las excepciones se justifican una a una —`greptile.json`,
+`LICENSE` y los ficheros de estilo— y `./netlabs check` las tiene escritas: un fichero fuera de su
+sitio es un fallo, no una convención.
 
 ## 2. Las cinco vías
 
@@ -163,26 +165,30 @@ primero y este quedaría invisible, con lo que las reglas dejarían de aplicarse
 ## 9. La puerta del merge
 
 Un PR no entra en `main` porque esté verde en local: entra cuando lo dicen los checks. La
-protección de `main` exige **un solo contexto**, y no se puede saltar desde la interfaz:
+protección de `main` exige **dos contextos**, y no se puede saltar desde la interfaz:
 
 - **`netlabs check`** — el mismo comando de §5, corriendo en CI (`.github/workflows/verificar.yml`).
+- **`Greptile Review`** — su nota, `Confidence Score: N/5`, sobre el último commit del PR.
 
-**`Greptile Review` ya no es obligatorio, y el motivo importa**: su cuenta dejó de pagarse
-(3-dic-2026) y sin cuenta el check no se pronuncia nunca; exigirlo dejaba todos los PRs cerrados
-sin decir por qué. `greptile.json` (`strictness: 3`) se queda en la raíz —es ahí donde Greptile lo
-busca, y movido a `.greptile/` deja de revisar— por si vuelve: el día que se pague otra vez, se
-devuelve a contextos obligatorios (`gh api -X PATCH .../protection/required_status_checks`) y el
-vigilante se entera con `GREPTILE_OBLIGATORIO = True` en `puerta.py`. Mientras no esté, la puerta
-es `netlabs check` en verde y ningún hilo abierto, y **no se le pide la revisión a nadie**:
-mencionar a un revisor que no contesta era ruido en cada PR, y esperar su nota bloqueaba la mezcla
-para siempre.
+**Greptile volvió a revisar sin pagar el 4-dic-2026**, por su programa Open Source: repositorio
+público, **al menos 50 estrellas** y una **licencia aprobada por OSI** en la raíz —de ahí
+`LICENSE` (MIT) y de ahí que §1 la nombre entre las excepciones—. La etiqueta `Open source` se ve
+en `app.greptile.com` → Organization / Repositories, y la solicitud la firma un owner/admin. **Si
+su check-suite se queda en `queued` con `runs=0` y el `updated_at` sin moverse, la app está
+instalada y recibiendo el push pero la cuenta o el repo no está corriendo revisiones**: se mira en
+el dashboard —repo conectado, plan, saldo— y no se desinstala nada. `greptile.json`
+(`strictness: 3`) se queda en la raíz porque es ahí donde su herramienta lo lee, y movido a
+`.greptile/` deja de revisar. Si algún día su check deja de pronunciarse, se quita de contextos
+obligatorios (`gh api -X PATCH .../protection/required_status_checks`), se pone
+`GREPTILE_OBLIGATORIO = False` en `puerta.py` y se deja escrito el motivo en el PR: exigir un
+check que no contesta cierra todos los PRs sin decir por qué.
 
 **CodeRabbit es consejero, no portero.** Se le deja revisar —`.coderabbit.yaml`, en español y en
 perfil `assertive`— y lo que diga se atiende, pero su check **no** es un contexto obligatorio:
-en este repositorio contesta `skipped` («manual review required for this OSS repository») sin que
-nadie pueda desbloquearlo desde el PR, y un aviso que a veces no llega no puede decidir si un
-cambio entra. Si revisa y deja hallazgos, valen como los de Greptile: sus conversaciones abiertas
-también bloquean.
+en este repositorio ya no contesta `skipped`, revisa, pero su plan OSS tiene **cuota de una
+revisión por hora** y la segunda del mismo commit llega como `neutral` («Review rate limited»).
+Un aviso que a veces no llega no puede decidir si un cambio entra. Si revisa y deja hallazgos,
+valen como los de Greptile: sus conversaciones abiertas también bloquean.
 
 Y además que **no quede ninguna conversación sin resolver**: los revisores que hayan comentado en
 el PR dejan hilos, y un comentario abierto bloquea el merge aunque los checks estén en verde.
