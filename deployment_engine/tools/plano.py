@@ -1604,18 +1604,28 @@ def _plano_anidado(lab: dict) -> str:
             borde = (izquierda if (izquierda - raiz.x) < (raiz.x + raiz.ancho - derecha)
                      else derecha)
             borde = min(max(borde, raiz.x + 8), raiz.x + raiz.ancho - 8)
-            # La entrada se hace de costado, a la altura del equipo de destino: bajar
-            # después del pasillo por la vertical de la punta atravesaba la columna de
-            # equipos que hay entre las dos áreas —el caso del cortafuegos que separa
-            # dos zonas apiladas—. Entrando de lado, el cable llega sin tachar nada.
+            # Hay dos entradas al destino: por su vertical, bajando del pasillo, y de
+            # costado, a su altura. La primera es la de siempre y no siempre vale —si el
+            # equipo está en una columna de áreas apiladas, la vertical atraviesa a los
+            # que tenga encima—; la segunda rodea más, pero llega de lado. Se prueba la
+            # de siempre y, si tacha algo, la de costado.
+            en_cuarto = [(pa[0], salida), (pa[0], arranque), (borde, arranque),
+                         (borde, y), (pz[0], y), (pz[0], entrada)]
+            de_lado = [(pa[0], salida), (pa[0], arranque), (borde, arranque),
+                       (borde, pz[1]), (pz[0], pz[1])]
+            pliego = estorban(rol_a, rol_z)
+            if _libre(en_cuarto, pliego):
+                puntos, donde_entra = en_cuarto, y
+            else:
+                puntos, donde_entra = de_lado, pz[1]
             return "".join([
-                _codo([(pa[0], salida), (pa[0], arranque), (borde, arranque),
-                       (borde, pz[1]), (pz[0], pz[1])]),
+                _codo(puntos),
                 # El punto de salida es el mismo para las tres bajadas de un router entre
                 # áreas, así que el rótulo va donde el cable ya va por su carril: con la
                 # coordenada de salida, tres puertos se escribían uno encima de otro.
                 _pide_rotulo(x_via, arranque, la, arriba=not abajo),
-                _pide_rotulo(pz[0] + (12 if borde > pz[0] else -12), pz[1], lz, arriba=abajo),
+                _pide_rotulo(pz[0] + (12 if borde > pz[0] else -12), donde_entra, lz,
+                             arriba=abajo),
             ])
         # `estorban` devuelve los símbolos y los nombres que un cable no puede tachar.
         # Se consulta aquí también: bajar entre dos áreas no basta con rodear las cajas
