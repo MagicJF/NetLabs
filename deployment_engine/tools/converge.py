@@ -1295,7 +1295,7 @@ def _regla_de_filtro(node: dict, cadena: str, regla: dict, numero: int) -> tuple
     for campo, clave in (("src_address", "src-address"), ("dst_address", "dst-address")):
         if campo in regla:
             valores = (regla[campo] if isinstance(regla[campo], list) else [regla[campo]])
-            cuerpo[clave] = ",".join(str(v) for v in valores)
+            cuerpo[clave] = ",".join(_sin_mascara_de_una(v) for v in valores)
     for campo, clave in (("in_interface", "in-interface"),
                          ("out_interface", "out-interface")):
         if campo in regla:
@@ -1310,6 +1310,18 @@ def _regla_de_filtro(node: dict, cadena: str, regla: dict, numero: int) -> tuple
     if regla.get("log"):
         cuerpo["log"] = "yes"
     return cuerpo, texto
+
+
+def _sin_mascara_de_una(direccion: str) -> str:
+    """La dirección como la escribe RouterOS: `10.90.0.10/32` es `10.90.0.10`.
+
+    El aparato no guarda la máscara de una sola dirección —la quita al leerla—, así que
+    comparar en crudo daba por distinta una regla que estaba escrita tal cual. Y como la
+    comparación de una cadena es posicional, una sola regla con `/32` rehacía la cadena
+    entera en cada pasada.
+    """
+    texto = str(direccion).strip()
+    return texto[:-3] if texto.endswith("/32") else texto
 
 
 def _firma_de_regla(regla: dict) -> tuple:
@@ -1327,6 +1339,12 @@ def _firma_de_regla(regla: dict) -> tuple:
             # El comentario se compara sin cambiar mayúsculas: `diagnóstico` y
             # `Diagnóstico` son dos comentarios distintos para quien mira el equipo.
             firma.append("" if valor is None else str(valor).strip())
+            continue
+        if campo in ("src-address", "dst-address"):
+            # Una dirección suelta se guarda sin su `/32`, y una lista se guarda como se
+            # escribió: se compara cada una por separado, ya sin la máscara de una sola.
+            firma.append(",".join(_sin_mascara_de_una(v).lower()
+                                  for v in str(valor or "").split(",")).strip())
             continue
         firma.append("" if valor is None else str(valor).strip().lower())
     # Las condiciones que el motor no escribe, si están, cambian lo que la regla hace.

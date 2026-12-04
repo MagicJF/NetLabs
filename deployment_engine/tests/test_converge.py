@@ -559,6 +559,37 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
                          ["DELETE"] * 3)
 
 
+
+class LaDireccionSueltaSeGuardaSinMascara(unittest.TestCase):
+    """RouterOS no guarda el `/32`: una regla con él se rehacía en cada pasada.
+
+    Medido en `fwe1`: las siete reglas de `forward` estaban escritas, en su orden y con
+    su comentario, y el motor las daba por ausentes porque comparaba `10.90.0.10/32` con
+    el `10.90.0.10` que el aparato devuelve. Como la comparación de una cadena es
+    posicional, una sola regla con `/32` mandaba rehacer las siete.
+    """
+
+    def test_la_firma_ignora_la_mascara_de_una_sola_direccion(self):
+        escrito = converge._firma_de_regla({"chain": "forward", "action": "accept",
+                                           "dst-address": "10.90.0.10/32"})
+        leido = converge._firma_de_regla({"chain": "forward", "action": "accept",
+                                          "dst-address": "10.90.0.10"})
+        self.assertEqual(escrito, leido)
+
+    def test_la_red_con_su_mascara_no_se_toca(self):
+        a = converge._firma_de_regla({"dst-address": "10.82.0.0/16"})
+        b = converge._firma_de_regla({"dst-address": "10.82.0.0/16"})
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, converge._firma_de_regla({"dst-address": "10.82.0.0"}))
+
+    def test_lo_que_se_escribe_va_sin_la_mascara_de_una(self):
+        cuerpo, _ = converge._regla_de_filtro({"name": "fwe1", "networks": {}},
+                                              "forward",
+                                              {"action": "accept",
+                                               "dst_address": "10.90.0.10/32"},
+                                              1)
+        self.assertEqual(cuerpo["dst-address"], "10.90.0.10")
+
 class LasReservasDeLosNodosFinales(unittest.TestCase):
     def nodo(self):
         return {
