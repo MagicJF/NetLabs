@@ -62,7 +62,7 @@
         timeout: 30
       # El cuerpo lleva `ros_clave`: sin `no_log` la salida detallada con `-v` la imprimiría
       # y el lanzador la guardaría en logs/. La credencial no sale en el informe.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       when: ros_login.status == 401
   rescue:
     - name: "RouterOS · la clave inicial no se pudo poner en {{ router.name }}"
@@ -139,7 +139,7 @@
       # Lo leído incluye `/rest/snmp/community`, cuyas entradas v3 traen las claves; y `/rest/user`.
       # Con `-v` la salida detallada imprimiría esos cuerpos y el lanzador los guardaría en logs/.
       # Se calla la tarea entera —el diagnóstico de qué se leyó no aporta nada que no diga `effect`—.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     # Sin `no_log`: sólo se nombran la ruta y el estado de cada lectura fallida, jamás el campo
     # de respuesta. Es el diagnóstico que la regla permite y que el `no_log` de arriba se llevaba.
@@ -169,7 +169,7 @@
                   | zip(ros_lecturas.results | map(attribute='json') | list)) }}
       # `ros_current` es lo leído, con las claves de `/rest/snmp/community` dentro: un `set_fact`
       # sin `no_log` imprime el hecho entero con `-v` y el lanzador lo guarda en logs/.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: "RouterOS · lo leído de {{ router.name }} no se pudo ordenar"
       ansible.builtin.fail:

@@ -10,6 +10,7 @@ import importlib.util
 import io
 import pathlib
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -71,6 +72,43 @@ class LaOrdenDeLimpia(unittest.TestCase):
         codigo, salida = self.correr("check", "basura")
         self.assertEqual(codigo, 2, salida)
         self.assertEqual(self.llamadas, [], "check no se ejecuta con un argumento que no anuncia")
+
+
+class LaVerbosidadQuePideElSitio(unittest.TestCase):
+    """El sitio que levanta la censura tiene que ver los cuerpos en el informe.
+
+    Ansible no imprime el resultado de una tarea que salió bien si no se le pide
+    verbosidad, así que `log_sin_censura` sin `-v` dejaba el informe igual de callado y la
+    opción no servía para lo que promete. La decisión se lee del `secrets.yml` del sitio: el
+    libro no puede subirse la verbosidad a sí mismo, porque se lee antes de ejecutarse.
+    """
+
+    def setUp(self):
+        self.netlabs = cargar_netlabs()
+
+    def _sitio(self, casa, texto):
+        sitio = pathlib.Path(casa) / "sitio"
+        sitio.mkdir()
+        (sitio / "secrets.yml").write_text(texto)
+        return sitio
+
+    def test_sin_la_opcion_el_informe_no_sube_de_verbosidad(self):
+        with tempfile.TemporaryDirectory() as casa:
+            sitio = self._sitio(casa, "linux_clave: x\n")
+            self.assertFalse(self.netlabs.pide_verbosidad("apply.yml", sitio))
+
+    def test_sin_secrets_no_se_supone_que_haya_que_ensenarlo_todo(self):
+        # Un sitio a medias —sin `secrets.yml`— no pide nada: el silencio es el defecto.
+        with tempfile.TemporaryDirectory() as casa:
+            self.assertFalse(self.netlabs.pide_verbosidad("apply.yml", pathlib.Path(casa)))
+
+    def test_con_la_opcion_los_libros_que_escriben_van_con_verbosidad(self):
+        with tempfile.TemporaryDirectory() as casa:
+            sitio = self._sitio(casa, "log_sin_censura: true\n")
+            self.assertTrue(self.netlabs.pide_verbosidad("apply.yml", sitio))
+            self.assertTrue(self.netlabs.pide_verbosidad("destroy.yml", sitio))
+            # `plan` sólo compara: no escribe credenciales y no gana ruido.
+            self.assertFalse(self.netlabs.pide_verbosidad("plan.yml", sitio))
 
 
 if __name__ == "__main__":

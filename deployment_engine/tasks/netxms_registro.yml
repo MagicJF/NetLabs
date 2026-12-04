@@ -110,7 +110,7 @@
         comando: "{{ netxms_conf_op.cmd }}"
       loop: "{{ netxms_registro_plan.ops }}"
       loop_control: {loop_var: netxms_conf_op, label: "{{ netxms_conf_op.effect }}"}
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
       when: netxms_registro_plan.ops | length > 0
   rescue:
     # El testigo de la sesión va en la entrada de esta tarea: sin rescate, un fallo suyo

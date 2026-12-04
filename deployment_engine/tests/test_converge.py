@@ -7,6 +7,7 @@
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -811,6 +812,64 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertEqual(len(ops), 1)
         self.assertIn("apt-get update", ops[0]["cmd"][2])
         self.assertIn(converge._marca_repo("netxms"), ops[0]["cmd"][2])
+
+    def test_el_indice_que_se_refresca_es_el_del_repositorio_nuevo(self):
+        """Un `apt-get update` completo por equipo duplicaba el trabajo más caro.
+
+        Medido desplegando dieciséis invitados: cuatro fuentes y decenas de megabytes de
+        metadatos, refrescados enteros cada vez. El índice que hace falta es el del
+        repositorio que se acaba de escribir; el completo sólo cuando no hay ninguno.
+        """
+        nodo = self.nodo(repositories=[{"name": "netxms", "url": "https://x/y",
+                                        "suite": "stable", "components": "main"}])
+        actual = {"hostname": "netxms", "repositories": {}, "repos_ok": {}}
+        guion = converge.linux_ops(nodo, actual)[0]["cmd"][2]
+        self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/netxms.list", guion)
+        self.assertIn("Dir::Etc::sourceparts=-", guion)
+        # El completo queda detrás de la condición de no tener índices, no suelto.
+        lineas = [l.strip() for l in guion.splitlines()]
+        # Sin ningún índice —o con sólo los comprimidos, que el glob `*_Packages` no
+        # ve—, el bootstrap refresca antes de instalar.
+        self.assertIn("ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1 || apt-get update -qq",
+                      lineas)
+        # Con índices, el refresco es el del repositorio recién escrito...
+        self.assertIn("apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/"
+                      "netxms.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0",
+                      lineas)
+        # ...y el completo, sólo en la rama `else` de esa misma condición: la prueba mira
+        # la condición entera de cada rama, no el final de la línea —un `false ||` la
+        # habría pasado igual—.
+        self.assertIn("if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then", lineas)
+        donde = lineas.index("else")
+        self.assertEqual(lineas[donde + 1], "apt-get update -qq")
+        self.assertEqual(lineas[donde + 2], "fi")
+        # Y el `install` del bootstrap tiene su reintento con los índices refrescados: un
+        # índice viejo no es un índice.
+        arranque = lineas.index("if ! apt-get install -y -qq --no-install-recommends "
+                                "curl ca-certificates gnupg; then")
+        self.assertEqual(lineas[arranque + 1], "apt-get update -qq")
+        self.assertEqual(lineas[arranque + 2],
+                         "apt-get install -y -qq --no-install-recommends "
+                         "curl ca-certificates gnupg")
+
+    def test_los_paquetes_se_reintentan_con_los_indices_refrescados(self):
+        """Un índice caducado no puede dejar `apply` fallando en cada pasada.
+
+        Demuestra que la instalación de los paquetes declarados tiene una segunda
+        oportunidad después de refrescar los índices —la dependencia de Debian que pide
+        una versión que el espejo retiró— y que el fallo del segundo intento se propaga
+        en vez de darse por bueno.
+        """
+        nodo = self.nodo(packages=["curl"])
+        # El guion viaja entrecomillado para `sh -c`: se deshace la comilla para leerlo.
+        guion = shlex.split(converge.linux_ops(nodo, {})[0]["cmd"][2])[0]
+        lineas = [l.strip() for l in guion.splitlines()]
+        primera = "apt-get install -y -qq --no-install-recommends curl"
+        self.assertEqual(lineas[0], "export DEBIAN_FRONTEND=noninteractive")
+        self.assertEqual(lineas[1], f"if ! {primera}; then")
+        self.assertEqual(lineas[2], "apt-get update -qq")
+        self.assertEqual(lineas[3], f"{primera} || exit $?")
+        self.assertEqual(lineas[4], "fi")
 
     def test_una_fuente_escrita_y_con_el_indice_al_dia_no_se_toca(self):
         nodo = self.nodo(repositories=[{"name": "netxms", "url": "https://x/y",
@@ -2656,14 +2715,63 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
 
     def test_cada_tipo_del_vocabulario_saca_su_imagen(self):
         # Router y switch ya salían distintos por sus capacidades; los cuatro tipos del
-        # vocabulario de topología tienen, además, una imagen propia y declarada. Router y
-        # firewall comparten dibujo a propósito —la biblioteca no trae uno de cortafuegos—.
+        # vocabulario de topología tienen, además, una imagen propia y declarada.
         router = converge.netxms_icono_de({"type": "router"})
         switch = converge.netxms_icono_de({"type": "switch"})
         servidor = converge.netxms_icono_de({"type": "server"})
         puesto = converge.netxms_icono_de({"type": "workstation"})
         self.assertEqual(len({router, switch, servidor, puesto}), 4)
-        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}), router)
+
+    def test_el_cortafuegos_lleva_su_dibujo_cuando_la_biblioteca_lo_tiene(self):
+        # La biblioteca de la vista no trae dibujo de cortafuegos: el motor lo pone y usa
+        # el identificador que la vista le devuelve, que es suyo y no se supone.
+        biblioteca = [{"guid": "11111111-2222-3333-4444-555555555555",
+                       "name": converge.NETXMS_ICONO_CORTAFUEGOS},
+                      {"guid": "99999999-8888-7777-6666-555555555555", "name": "Router"}]
+        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}, biblioteca),
+                         "11111111-2222-3333-4444-555555555555")
+        # Sin el dibujo en la biblioteca sigue saliendo el del router: mejor eso que nada.
+        self.assertEqual(converge.netxms_icono_de({"type": "firewall"}, []),
+                         converge.netxms_icono_de({"type": "router"}))
+
+    def test_la_llamada_a_la_biblioteca_cierra_el_heredoc(self):
+        """El testigo va por el descriptor y el heredoc se cierra: si no, no hay cabecera.
+
+        Ya pasó: sin la línea `EOF` el `curl` se comía el resto del guion y la lectura
+        volvía vacía —y el motor ponía el dibujo del router creyendo que no había—.
+        """
+        for guion in (converge.netxms_biblioteca_cmd("http://x")[2],
+                      converge.netxms_biblioteca_alta_cmd("http://x")[2]):
+            lineas = guion.splitlines()
+            self.assertEqual(lineas[0].lstrip("'"), "IFS= read -r t; exec 3<<EOF")
+            self.assertEqual(lineas[2], "EOF", lineas)
+            self.assertIn("$t", lineas[1])
+
+    def test_el_png_se_decodifica_sin_un_caracter_de_mas(self):
+        """`printf '%ss'` añadía una `s` al base64 y `base64 -d` se quejaba.
+
+        Demuestra que el guion decodifica el dibujo tal cual: se ejecuta la orden del
+        guion —sin su redirección— y los bytes que salen son los del PNG del repositorio.
+        Con el `%ss` sobrante, `base64 -d` devuelve error aunque deje el fichero escrito,
+        y el error engañoso aparece justo en la ejecución que se mira sin censura.
+        """
+        # El guion viaja entrecomillado para `sh -c`; la orden se lee ya deshecha.
+        guion = shlex.split(converge.netxms_biblioteca_alta_cmd("http://x")[2])[0]
+        self.assertNotIn("%ss", guion)
+        orden = next(l for l in guion.splitlines() if l.startswith("printf "))
+        salida = subprocess.run(["sh", "-c", orden.split(">")[0]],
+                                capture_output=True, check=True).stdout
+        self.assertEqual(salida, converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes())
+
+    def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
+        # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.
+        self.assertTrue(converge.netxms_biblioteca_ops([])["escribir"])
+        self.assertFalse(converge.netxms_biblioteca_ops(
+            [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}])["escribir"])
+        # Y el activo que se sube es un PNG de verdad, no un fichero vacío o truncado.
+        datos = converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()
+        self.assertTrue(datos.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertGreater(len(datos), 100)
 
     def test_un_tipo_desconocido_cae_en_la_imagen_por_defecto(self):
         # Un rol de un tipo que hoy no existe no puede dejar al equipo sin dibujar: cae en

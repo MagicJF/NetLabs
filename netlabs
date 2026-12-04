@@ -74,12 +74,38 @@ def _relativa(ruta: pathlib.Path) -> str:
         return str(ruta)
 
 
+def pide_verbosidad(playbook: str, sitio: pathlib.Path | None = None) -> bool:
+    """Si el informe de este libro tiene que llevar los cuerpos de las tareas.
+
+    `log_sin_censura` levanta el `no_log` de las tareas que llevan una credencial, pero
+    Ansible no imprime el resultado de una tarea que salió bien sin verbosidad: quitar el
+    `no_log` y no ver nada se parecía a no haberlo puesto. El libro no puede subirse la
+    verbosidad a sí mismo —se lee antes de ejecutarse—, así que la pide quien lo lanza, y
+    sólo cuando el sitio la ha pedido: sin la opción, la verbosidad es la de siempre y el
+    informe sale con su censura.
+    """
+    if playbook not in ("apply.yml", "destroy.yml"):
+        return False
+    ruta = (sitio or SITIO) / "secrets.yml"
+    if not ruta.is_file():
+        return False
+    import yaml
+
+    datos = yaml.safe_load(ruta.read_text()) or {}
+    return bool(datos.get("log_sin_censura"))
+
+
 def ansible(playbook: str, extra: dict, log: pathlib.Path, eco: bool = True) -> int:
     binario = shutil.which("ansible-playbook")
     if not binario:
         print("no encuentro ansible-playbook en el PATH: el motor lo necesita para ejecutar.")
         return 127
-    orden = [binario, "-i", "localhost,", "-c", "local", str(MOTOR / "playbooks" / playbook)]
+    orden = [binario, "-i", "localhost,", "-c", "local"]
+    # La verbosidad se pide aquí y no en el libro: es lo que hace que el cuerpo de una
+    # tarea que salió bien llegue al informe cuando el sitio ha levantado la censura.
+    if pide_verbosidad(playbook):
+        orden.append("-v")
+    orden.append(str(MOTOR / "playbooks" / playbook))
     # El sitio viaja como variable y los libros lo leen por ahí: así el mismo motor
     # apunta a otro hipervisor sin que nadie edite el repositorio.
     extra = {"netlabs_sitio_dir": str(SITIO), **extra}
