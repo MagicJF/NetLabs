@@ -1980,15 +1980,26 @@ def _repo_script(repo: dict) -> str:
         # se comprueba, y sólo entonces se mueve a donde APT la lee: un fichero que no
         # pasa la comprobación no llega a usarse ni una vez.
         lineas.append(f"curl -fsSL {shlex.quote(repo['key'])} -o {nueva}")
+        # No basta con leer la primera huella del fichero: un fichero puede traer la
+        # clave declarada y otra primera detrás, y APT aceptaría también las firmas de
+        # esa segunda, que nadie declaró. Se cuentan las claves primarias y sólo se
+        # devuelve huella si hay exactamente una; con dos, la comparación falla y el
+        # fichero no llega a moverse.
         lineas.append(
             f"huella=$(gpg --batch --with-colons --show-keys {nueva} 2>/dev/null "
-            "| awk -F: '/^fpr:/ {print $10; exit}')"
+            "| awk -F: '/^pub:/ {claves++} /^fpr:/ && !huella {huella=$10} "
+            "END {if (claves == 1) print huella}')"
         )
         lineas.append(
             f'if [ "$huella" != {huella} ]; then rm -f {nueva}; '
             f'echo "la clave del repositorio {repo["name"]} no es la declarada: gpg lee '
             f'${{huella:-nada}}"; exit 1; fi'
         )
+        # La marca del índice se retira ANTES de poner la clave nueva: si el `update`
+        # falla, la marca vieja —la de la clave anterior— no puede quedar validando una
+        # clave que ya no es la declarada. Sin ella, la siguiente ejecución vuelve a
+        # ejecutar el guion y comprueba e instala la que toque.
+        lineas.append(f"rm -f {shlex.quote(_marca_repo(repo['name']))}")
         lineas.append(f"mv -f {nueva} {destino}")
     lineas.append(
         f"printf '%s\\n' {shlex.quote(_repo_line(repo))} > "

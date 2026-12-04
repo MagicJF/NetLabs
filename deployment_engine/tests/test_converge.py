@@ -6,6 +6,8 @@
 
 import json
 import pathlib
+import re
+import subprocess
 import sys
 import unittest
 
@@ -1091,6 +1093,58 @@ class LaClaveDelRepositorioNoLaEligeElEspejo(unittest.TestCase):
         self.assertNotIn("--show-keys", guion)
         self.assertNotIn("command -v gpg", guion)
         self.assertIn("deb https://x trixie main", guion)
+
+    def _huella_que_lee_el_guion(self, repo, salida_de_gpg):
+        """Ejercita el `awk` del guion sobre una salida de `gpg --with-colons`.
+
+        El guion corre en el invitado, así que lo que se prueba aquí es su pieza
+        aritmética: dada la salida que dejaría `--show-keys`, qué huella acepta.
+        """
+        guion = converge._repo_script(repo)
+        programa = re.search(r"\| awk -F: '(?P<programa>[^']*)'\)", guion)
+        self.assertIsNotNone(programa, "el guion ya no lee la huella con awk")
+        assert programa is not None
+        salida = subprocess.run(["awk", "-F:", programa.group("programa")],
+                                input=salida_de_gpg, capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(salida.returncode, 0, salida.stderr)
+        return salida.stdout.strip()
+
+    def test_una_segunda_clave_primaria_en_el_fichero_no_se_cuela_por_la_primera(self):
+        """Un fichero con la clave declarada y otra detrás sería aceptado por APT.
+
+        No basta con mirar la primera huella: `signed-by` apunta al fichero entero, así
+        que la segunda clave firmaría paquetes que nadie declaró. El guion cuenta las
+        claves primarias y, si no hay exactamente una, no da huella y se para antes del
+        `mv`: el fichero no llega a donde APT lo lee.
+        """
+        dos = ("pub:-:4096:1:AAA:1700000000:::-:\n"
+               "fpr:::::::::C72F55498B31A527181D91D9179C0A80CDFADDB1:\n"
+               "uid:-::::1700000000::X::NetXMS <x@y>:\n"
+               "pub:-:4096:1:BBB:1700000000:::-:\n"
+               "fpr:::::::::1111111111111111111111111111111111111111:\n")
+        guion = converge._repo_script(self.repo())
+        self.assertEqual(self._huella_que_lee_el_guion(self.repo(), dos), "")
+        self.assertLess(guion.index("--show-keys"), guion.index("mv -f"))
+
+    def test_una_clave_con_subclaves_sigue_dando_la_de_su_primaria(self):
+        """Las subclaves son parte de la misma clave: no cuentan como otra primaria."""
+        una = ("pub:-:4096:1:AAA:1700000000:::-:\n"
+               "fpr:::::::::C72F55498B31A527181D91D9179C0A80CDFADDB1:\n"
+               "uid:-::::1700000000::X::NetXMS <x@y>:\n"
+               "sub:-:4096:1:CCC:1700000000::::::\n"
+               "fpr:::::::::2222222222222222222222222222222222222222:\n")
+        self.assertEqual(self._huella_que_lee_el_guion(self.repo(), una), self.HUELLA)
+
+    def test_la_marca_del_indice_cae_antes_de_poner_la_clave_nueva(self):
+        """Si el `update` falla tras rotar la clave, la marca vieja no puede sobrevivir.
+
+        Dejarla puesta hace que una restauración en la declaración —de B a A— coincida
+        con la marca y el repositorio no se vuelva a tocar, aunque dentro siga B.
+        """
+        guion = converge._repo_script(self.repo())
+        self.assertLess(guion.index(f"rm -f {converge._marca_repo('netxms')}"),
+                        guion.index("mv -f"))
 
     def nodo(self, repo):
         return {"role": "netxms", "name": "netxms", "type": "control",
