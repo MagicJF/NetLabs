@@ -2283,6 +2283,12 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
                          f"({', '.join(libres)})")
             elif node.get("bocas") == "cableadas":
                 nota += "; se emulan sólo las cableadas, no el aparato entero"
+            # La boca de gestión no está en `libres` —lleva la dirección del motor, no un
+            # cable de laboratorio— y sin decirla aquí la cuenta no cuadra: quien sume
+            # «4 cableadas + 5 libres» sobre 10 bocas creerá que falta una.
+            gestion = boca_de_gestion(node)
+            if gestion:
+                nota += f"; la última de cobre ({gestion}) es la de gestión"
             effects.append(nota)
     _reservar_direcciones(nodes)
 

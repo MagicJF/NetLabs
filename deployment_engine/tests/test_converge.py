@@ -250,32 +250,47 @@ class ElRemedioDeLasBocas(unittest.TestCase):
         self.assertIn("ether7", dicho["motivo"])
 
 
-class LaPataDeGestionSeRenombra(unittest.TestCase):
-    """La pata de gestión se llama `mgmt`: se renombra sin perder la dirección (ADR 0032).
+class LaPataDeGestionConservaSuNombre(unittest.TestCase):
+    """La pata de gestión se llama como el panel y se marca en el `comment` (ADR 0049).
 
-    Se reconoce por su `default-name` —el nombre de fábrica del CHR, que sobrevive a la
-    renombrada—, no por su nombre actual: así la segunda pasada no vuelve a escribir nada.
+    Se reconoce por su `default-name` —el nombre de fábrica del CHR, que sobrevive a
+    cualquier renombrada—, no por su nombre actual: así la segunda pasada no vuelve a
+    escribir nada. La marca va en el `comment`, no en el nombre: un nombre, no dos.
     """
 
-    def test_la_pata_de_gestion_se_renombra_a_mgmt(self):
+    def test_una_pata_renombrada_vuelve_a_su_nombre_de_panel_y_se_marca(self):
         # `router()` con dos redes crea net0, net1 y net2; la de gestión es net2, o sea
-        # ether3. La lectura la trae por su `default-name` aunque ya se llame de otra forma.
+        # ether3. Un apply viejo la dejó en `mgmt`: se devuelve a su nombre y se marca.
         actual = {"identity": {"name": "rte1"}, "addresses": [],
                   "interfaces": [{".id": "*1", "name": "lo"},
                                  {".id": "*2", "name": "ether1", "default-name": "ether1"},
                                  {".id": "*3", "name": "ether2", "default-name": "ether2"},
-                                 {".id": "*4", "name": "ether3", "default-name": "ether3"}]}
+                                 {".id": "*4", "name": "mgmt", "default-name": "ether3"}]}
         ops = converge.ros_ops(nodo_router(), actual, "clave")
-        self.assertEqual([(o["method"], o["path"], o["body"]["name"]) for o in ops],
-                         [("PATCH", "/rest/interface/*4", "mgmt")])
-        self.assertIn("mgmt", ops[0]["effect"])
+        # Dos llamadas sobre la misma tarjeta: la marca y —en la pasada de las bocas, que
+        # ordena todas las renombradas juntas— la vuelta a su nombre de panel.
+        self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
+                         [("PATCH", "/rest/interface/*4",
+                           {"comment": converge.MARCA_DE_GESTION}),
+                          ("PATCH", "/rest/interface/*4", {"name": "ether3"})])
+        self.assertIn("gestión", ops[0]["effect"])
+        self.assertIn("ether3", ops[1]["effect"])
 
-    def test_ya_renombrada_no_reescribe_nada(self):
+    def test_con_su_nombre_solo_se_escribe_la_marca(self):
         actual = {"identity": {"name": "rte1"}, "addresses": [],
-                  "interfaces": [{".id": "*4", "name": "mgmt", "default-name": "ether3"}]}
+                  "interfaces": [{".id": "*4", "name": "ether3", "default-name": "ether3"}]}
+        ops = converge.ros_ops(nodo_router(), actual, "clave")
+        self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
+                         [("PATCH", "/rest/interface/*4",
+                           {"comment": converge.MARCA_DE_GESTION})])
+
+    def test_ya_marcada_y_con_su_nombre_no_reescribe_nada(self):
+        actual = {"identity": {"name": "rte1"}, "addresses": [],
+                  "interfaces": [{".id": "*4", "name": "ether3", "default-name": "ether3",
+                                  "comment": converge.MARCA_DE_GESTION}]}
         self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
 
-    def test_se_renombra_aunque_el_equipo_no_declare_areas(self):
+    def test_se_marca_aunque_el_equipo_no_declare_areas(self):
         # Un switch nace con `configure: {}` y también tiene pata de gestión (la última).
         nodo = {"role": "swc1", "name": "swc1", "type": "switch",
                 "networks": [{"name": "lan"}],
@@ -288,14 +303,13 @@ class LaPataDeGestionSeRenombra(unittest.TestCase):
                                     "interface": "ether1"}],
                   "interfaces": [{".id": "*9", "name": "ether2", "default-name": "ether2"}]}
         ops = converge.ros_ops(nodo, actual, "clave", {}, None)
-        self.assertEqual([(o["method"], o["path"]) for o in ops],
-                         [("PATCH", "/rest/interface/*9")])
-        self.assertEqual(ops[0]["body"]["name"], "mgmt")
+        self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
+                         [("PATCH", "/rest/interface/*9",
+                           {"comment": converge.MARCA_DE_GESTION})])
 
     def test_una_lectura_sin_default_name_no_adivina(self):
-        # Sin la marca que sobrevive a la renombrada no se renombra nada a ciegas. La
-        # interfaz que hoy se llama como la de fábrica (`ether3`) NO basta: el nombre
-        # pudo cambiar, así que sin `default-name` no hay llamada.
+        # Sin la marca que sobrevive a la renombrada no se marca nada a ciegas: el nombre
+        # actual de una boca no demuestra que sea la de gestión.
         actual = {"identity": {"name": "rte1"}, "addresses": [],
                   "interfaces": [{".id": "*4", "name": "ether3"}]}
         self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
@@ -1202,7 +1216,7 @@ class ElSwitchConmuta(unittest.TestCase):
         nodo["interfaces"] = [
             {"index": 0, "network": "lan", "name": "sfp-sfpplus1", "default_name": "ether1"},
             {"index": 1, "network": "lan", "name": "ether2", "default_name": "ether2"},
-            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+            {"index": 2, "network": None, "name": "ether3", "default_name": "ether3",
              "management": True},
         ]
         actual = {
@@ -1210,7 +1224,7 @@ class ElSwitchConmuta(unittest.TestCase):
             "interfaces": [
                 {".id": "*1", "default-name": "ether1", "name": "ether1"},
                 {".id": "*2", "default-name": "ether2", "name": "ether2"},
-                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+                {".id": "*3", "default-name": "ether3", "name": "ether3"},
             ],
             "bridges": [{"name": "netlabs-lan"}],
             "bridge_ports": [
@@ -1223,7 +1237,8 @@ class ElSwitchConmuta(unittest.TestCase):
         # (La boca libre que queda apagada es otra área y se prueba en test_modelos.)
         renombradas = [(o["method"], o["path"]) for o in ops if "name" in (o["body"] or {})]
         self.assertEqual(renombradas, [("PATCH", "/rest/interface/*1")])
-        self.assertEqual(ops[0]["body"]["name"], "sfp-sfpplus1")
+        boca = next(o for o in ops if o["path"] == "/rest/interface/*1")
+        self.assertEqual(boca["body"], {"name": "sfp-sfpplus1"})
 
 
 class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
@@ -1282,9 +1297,8 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
             {".id": "*a", "interface": "ether1", "address": "10.44.1.1/24"}])
         ops = converge.ros_ops(nodo, actual, "clave")
         self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
-        self.assertEqual(self.renombradas(ops),
-                         [("/rest/interface/*2", "mgmt"),
-                          ("/rest/interface/*1", "sfp-sfpplus1")])
+        # La de gestión no cambia de nombre (ya es `ether2`): sólo se marca.
+        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "sfp-sfpplus1")])
 
     def test_renombrar_una_boca_no_duplica_la_traduccion_que_ya_lleva(self):
         """La traducción que ya sale por `ether1` no se da de alta otra vez en `sfp1`."""
@@ -1326,7 +1340,13 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         actual["interfaces"][0]["name"] = "ether2"
         actual["interfaces"][1]["name"] = "mgmt"
         ops = converge.ros_ops(nodo, actual, "clave")
-        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether1")])
+        # Primero la de gestión vuelve a su nombre de panel (`ether2`), que es el que la
+        # boca quiere para sí: renombrarla después chocaría con esa tarjeta.
+        # Primero la boca que libera `ether2`, y sólo después la gestión lo toma: al
+        # revés, RouterOS rechaza la renombrada por nombre repetido.
+        self.assertEqual(self.renombradas(ops),
+                         [("/rest/interface/*1", "ether1"),
+                          ("/rest/interface/*2", "ether2")])
         self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
 
     def test_dos_bocas_que_vuelven_a_sus_nombres_de_fabrica_no_se_pisan(self):
@@ -1344,7 +1364,7 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
         nodo["interfaces"] = [
             {"index": 0, "network": "lan1", "name": "ether1", "default_name": "ether1"},
             {"index": 1, "network": "lan2", "name": "ether2", "default_name": "ether2"},
-            {"index": 2, "network": None, "name": "mgmt", "default_name": "ether3",
+            {"index": 2, "network": None, "name": "ether3", "default_name": "ether3",
              "management": True},
         ]
         actual = {
@@ -1352,7 +1372,7 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
             "interfaces": [
                 {".id": "*1", "default-name": "ether1", "name": "ether2"},
                 {".id": "*2", "default-name": "ether2", "name": "ether3"},
-                {".id": "*3", "default-name": "ether3", "name": "mgmt"},
+                {".id": "*3", "default-name": "ether3", "name": "ether3"},
             ],
             "addresses": [
                 {".id": "*a", "interface": "ether2", "address": "10.44.1.1/24"},
@@ -1365,15 +1385,14 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
                           ("/rest/interface/*2", "ether2")])
         self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")], [])
 
-    def test_volver_a_la_boca_de_fabrica_no_se_lleva_la_gestion(self):
-        """La pata de gestión no vuelve a su nombre de fábrica en la lectura del plan.
+    def test_devolver_la_gestion_al_panel_no_se_lleva_su_direccion(self):
+        """La pata de gestión vuelve a su nombre de panel sin perder su dirección.
 
-        Con `bocas: cableadas` la gestión nace con el nombre que una boca de laboratorio
-        quiere para sí (`ether2`). Adelantar en la lectura que `mgmt` pasa a `ether2` la
-        convertía en una pata de laboratorio con una dirección sobrante, y el plan
-        programaba borrar su dirección de gestión: el siguiente `apply` cortaba el propio
-        acceso al router. Se demuestra que sólo se renombra la boca y que no se toca
-        ninguna dirección.
+        Con `bocas: cableadas` la tarjeta de gestión nace con un nombre de fábrica que
+        una boca de laboratorio quiere para sí (`ether2`). Devolverla primero a su panel
+        (`ether3`) libera ese nombre; lo que no puede pasar es que su dirección de
+        gestión se lea como sobrante de la boca y el plan la borre: el siguiente `apply`
+        cortaría el acceso al router.
         """
         nodo = {
             "role": "rte1", "name": "rte1", "type": "router",
@@ -1382,7 +1401,7 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
             "interfaces": [
                 {"index": 0, "network": "lan1", "bridge": "b_rte1p1_wsp1p1",
                  "name": "ether2", "default_name": "ether1"},
-                {"index": 1, "network": None, "bridge": "vmbr30", "name": "ether2",
+                {"index": 1, "network": None, "bridge": "vmbr30", "name": "ether3",
                  "default_name": "ether2", "management": True},
             ],
             "configure": {"addresses": [{"network": "lan1", "address": "10.44.1.1/24"}]},
@@ -1391,17 +1410,20 @@ class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
             "identity": {"name": "rte1"},
             "interfaces": [
                 {".id": "*1", "default-name": "ether1", "name": "ether1"},
-                {".id": "*2", "default-name": "ether2", "name": "mgmt"},
+                {".id": "*2", "default-name": "ether2", "name": "ether2"},
             ],
-            "addresses": [{".id": "*m", "interface": "mgmt",
-                           "address": "10.30.0.111/24"}],
+            "addresses": [{".id": "*m", "interface": "ether2",
+                           "address": "10.30.0.111/16"}],
         }
         ops = converge.ros_ops(nodo, actual, "clave")
-        self.assertEqual(self.renombradas(ops), [("/rest/interface/*1", "ether2")])
+        self.assertEqual(self.renombradas(ops),
+                         [("/rest/interface/*2", "ether3"),
+                          ("/rest/interface/*1", "ether2")])
         self.assertEqual([o for o in ops if o["method"] == "DELETE"], [],
                          "el plan borra la dirección de gestión")
-        self.assertEqual([o["path"] for o in ops if o["path"].startswith("/rest/ip")],
-                         ["/rest/ip/address"])
+        # La dirección de gestión no se toca; la del laboratorio se da de alta una vez.
+        self.assertEqual([o["body"] for o in ops if o["path"] == "/rest/ip/address"],
+                         [{"address": "10.44.1.1/24", "interface": "ether2"}])
 
 
 class LasRutasEstaticasDelRouter(unittest.TestCase):

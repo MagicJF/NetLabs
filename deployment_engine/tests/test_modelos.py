@@ -482,8 +482,8 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
                     for n, i in enumerate(built["interfaces"])]
         ops = converge.ros_ops(built, {"identity": {"name": built["name"]},
                                        "interfaces": actuales}, "clave")
-        renombres = [o for o in ops if o["method"] == "PATCH"]
-        self.assertEqual([o["body"]["name"] for o in renombres], ["mgmt", "ether2"])
+        renombres = [o for o in ops if o["method"] == "PATCH" and "name" in o["body"]]
+        self.assertEqual([o["body"]["name"] for o in renombres], ["ether5", "ether2"])
         # Aplicadas en ese orden, ninguna pisa un nombre que ya esté puesto.
         nombres = {a[".id"]: a["name"] for a in actuales}
         for op in renombres:
@@ -502,7 +502,7 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
                 "interfaces": [
                     {"index": 0, "name": "ether2", "default_name": "ether1"},
                     {"index": 1, "name": "ether3", "default_name": "ether2"},
-                    {"index": 2, "name": "ether3", "default_name": "ether3",
+                    {"index": 2, "name": "ether4", "default_name": "ether3",
                      "management": True},
                 ]}
         actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
@@ -510,9 +510,10 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
                     for n, i in enumerate(nodo["interfaces"])]
         ops = (converge._pata_gestion_ops(nodo, actuales)
                + converge._renombrado_de_bocas(nodo, actuales))
-        self.assertEqual([o["body"]["name"] for o in ops], ["mgmt", "ether3", "ether2"])
+        con_nombre = [o for o in ops if "name" in o["body"]]
+        self.assertEqual([o["body"]["name"] for o in con_nombre], ["ether4", "ether3", "ether2"])
         nombres = {a[".id"]: a["name"] for a in actuales}
-        for op in ops:
+        for op in con_nombre:
             self.assertNotIn(op["body"]["name"], nombres.values())
             nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
 

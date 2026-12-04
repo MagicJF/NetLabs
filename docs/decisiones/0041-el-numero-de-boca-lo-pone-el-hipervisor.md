@@ -56,6 +56,10 @@ Con el orden bueno —el de creación, que es el `.id` de RouterOS, no la lista 
 | un switch | 27 | rotado 6: empieza en `ether7` y `ether1…ether6` van al final |
 | un switch | 26 | rotado 21 **y con `ether20` ausente** |
 
+`mgmt` aparece en estas fotos porque se tomaron antes de la [0049](0049-la-gestion-conserva-el-nombre-de-su-panel.md):
+desde ella la pata de gestión conserva el nombre de su panel. La numeración —lo que esta decisión
+fija— no cambia.
+
 Mismo modelo, mismas tarjetas, mismo hipervisor: unos arrancan en orden y otros no. **Es una
 carrera al arrancar, no una ley que se pueda invertir.** Y se pierde una tarjeta de vez en
 cuando, con lo que un puerto con cable desaparece del aparato.

@@ -191,21 +191,23 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
 
 ## Lo aprendido ejecutándolo
 
-- **La pata de gestión se llama `mgmt`.** Un equipo de red nace con una pata por red declarada más
-  la de gestión, **siempre la última**; el motor la renombra a `mgmt` para que se explique sola
-  (antes era un `ether{N}` que había que contar). La renombrada es declarativa e idempotente, y **no
-  corta el acceso**: la dirección de gestión cuelga de la interfaz, no de su nombre, y RouterOS la
-  reapunta sola. Medido contra un switch desplegado: tras el `PATCH` de la renombrada, la dirección
-  sigue en su sitio y el equipo sigue contestando (ADR 0032).
+- **La pata de gestión conserva el nombre de su panel y se marca.** Un equipo de red nace con una
+  pata por red declarada más la de gestión, **siempre la última de cobre**; el motor **no la
+  renombra**: se llama como el panel la rotula (`ether8`) y lleva `gestión` en su `comment`, que es
+  lo que la vista enseña en la columna Alias. Un nombre, no dos, y sigue dicho de dónde es cada
+  cable (ADR 0049). Antes se renombraba a `mgmt` (ADR 0032, sustituida); devolverla a su nombre
+  tampoco corta el acceso: la dirección cuelga de la interfaz, no de su nombre.
 - **El recuadro de cada boca enseña el `ifIndex` del equipo, no el número de la boca.** El cliente
   de la vista dibuja el número que el servidor pone como *puerto físico* de la interfaz, y para un
   RouterOS ese número **es el `ifIndex`** —lo fija el driver `MIKROTIK` del servidor, no el motor—.
   Y el `ifIndex` viene **corrido uno**: RouterOS expone una interfaz interna `lo` (la del VRF
   `main`) que ocupa el índice 1, así que `ether1`…`ether5` caen en 2…6 y el recuadro enseña `N+1`.
-  Por eso el quinto recuadro no cuadra con el dedo; lo que sí lo explica es que se llame `mgmt`.
+  Por eso el quinto recuadro no cuadra con el dedo: el nombre de la boca es el del panel y el
+  recuadro enseña el `ifIndex`, que va uno por delante.
 - **La `lo` no se puede quitar, y `port_numbering_scheme` no arregla la numeración.** La `lo` no la
   crea el motor y RouterOS no la deja apagar (responde 400: no es un recurso escribible), así que su
   posición en el orden no es cosa que el motor decida. El campo `port_numbering_scheme` por nodo
   sólo **reparte los recuadros** (arriba-abajo o izquierda-derecha), no cambia el número dibujado.
-  No hay palanca limpia; lo que queda es que el nombre de la pata explique la boca (ADR 0032).
+  No hay palanca limpia; lo que queda es que el nombre de cada boca —el de su panel— diga lo que
+  el recuadro no dice (ADR 0049).
 - **Medido**: primer `apply` escribe la renombrada de la pata de gestión; el segundo, `changed=0`.

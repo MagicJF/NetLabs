@@ -1,7 +1,7 @@
 # 0032 — La pata de gestión se llama `mgmt`, y el recuadro del puerto enseña el ifIndex
 
 **Fecha:** 29 de noviembre de 2026
-**Estado:** aceptada
+**Estado:** sustituida por la [0049](0049-la-gestion-conserva-el-nombre-de-su-panel.md)
 **Ámbito:** el nombre de la pata de gestión de un equipo de red en RouterOS (la que lleva la
 dirección derivada del vmid y por la que entra el motor), y —de paso— por qué el recuadro de cada
 boca en la vista (NetXMS) enseña el `ifIndex` del equipo y no el número de la boca física, y por qué

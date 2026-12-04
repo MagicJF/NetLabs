@@ -689,8 +689,8 @@ cableadas` sólo valen las bocas que se emulan: la que no tiene tarjeta en el in
 estado que escribir, y pedirlo es un error con su motivo en vez de una reserva que nunca existirá.
 Al nacer, RouterOS nombra las tarjetas `ether1..etherN` por orden de creación; el
 motor mapea cada cable a su tarjeta y **renombra** cada una al nombre real de su boca por el
-`default-name` de fábrica (el mismo truco que la pata de gestión, ADR 0032), así que el nombre del
-plano, el del mapa y el del router son el mismo. El informe dice en voz alta cuántas bocas tiene el
+`default-name` de fábrica (la misma marca con la que se reconoce la pata de gestión, ADR 0049),
+así que el nombre del plano, el del mapa y el del router son el mismo. El informe dice en voz alta cuántas bocas tiene el
 aparato y cuántas van sin cable, para que un aparato más grande de lo que el laboratorio necesita no
 se cuele en silencio.
 
