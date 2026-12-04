@@ -1614,8 +1614,15 @@ def _plano_anidado(lab: dict) -> str:
         # diría que ese cable pasa por dentro de una red que no es la suya. Se detecta y
         # se rodea por un pasillo lateral.
         x_via = pa[0] + desvio
+        # Un pasillo no se rodea: se cruza. Un pasillo es el hueco sin equipos que sólo
+        # existe para nombrar un cable —un /30 de tránsito, el borde entre dos zonas—,
+        # así que un cable que baja por él va por donde tiene que ir. Rodeándolo, el
+        # enlace de un cortafuegos a su switch en la zona de al lado daba la vuelta al
+        # plano entero: nacía en el aparato, se iba al borde del lienzo, bajaba 90
+        # unidades y volvía andando por el pasillo hasta ponerse encima del destino.
         mediadoras = [r for r in regiones
-                      if not dentro(r, pa) and not dentro(r, pz)
+                      if not r.pasillo
+                      and not dentro(r, pa) and not dentro(r, pz)
                       and r.x - 2 <= x_via <= r.x + r.ancho + 2
                       and min(salida, y) < r.y + r.alto and max(salida, y) > r.y]
         if mediadoras:
