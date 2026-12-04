@@ -2047,6 +2047,23 @@ class LaClaveDelRepositorioVaConSuHuella(unittest.TestCase):
                 with self.assertRaisesRegex(identity.LabError, "40 dígitos hexadecimales"):
                     identity._validate_repo("'prueba'", self.repo(huella=mala))
 
+    def test_una_clave_desconocida_numerica_se_nombra_en_el_error(self):
+        """El YAML admite claves numéricas: el error las dice en vez de reventar.
+
+        `sorted` sobre una clave entera y otra de texto lanza TypeError, y entonces el
+        laboratorio no llega a tener su LabError: el mensaje que debía explicar qué sobra
+        se convierte en un rastro de pila.
+        """
+        item: dict = dict(self.repo())
+        item[7] = "x"
+        with self.assertRaisesRegex(identity.LabError, "sobran 7"):
+            identity._validate_repo("'prueba'", item)
+        item = dict(self.repo())
+        item[7] = "x"
+        item["otra"] = "y"
+        with self.assertRaisesRegex(identity.LabError, "sobran 7, otra"):
+            identity._validate_repo("'prueba'", item)
+
     def test_el_plan_del_sitio_lleva_la_huella_al_nodo(self):
         # Lo que se declara en `netlabs.yml` llega al invitado tal cual: si el plan
         # perdiera la huella, el guion no tendría con qué comparar la clave bajada.

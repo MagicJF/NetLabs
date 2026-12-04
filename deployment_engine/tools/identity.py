@@ -651,9 +651,12 @@ def _validate_repo(donde: str, item) -> None:
         raise LabError(f"cada repositorio de {donde} tiene que ser un mapa")
     sobran = set(item) - {"name", "url", "suite", "components", "key", "huella"}
     if sobran:
+        # El YAML admite `7: x` y entonces la clave llega como entero: ordenarla junto a
+        # las de texto revienta con TypeError y el laboratorio no llega a tener su
+        # LabError. El diagnóstico se construye con texto, que es lo que se lee.
         raise LabError(
             f"cada repositorio de {donde} es {{name, url, suite, components, key?, huella?}}: "
-            f"sobran {', '.join(sorted(sobran))}")
+            f"sobran {', '.join(sorted(str(clave) for clave in sobran))}")
     for key in ("name", "url", "suite", "components"):
         if key not in item or not isinstance(item[key], str) or not item[key]:
             raise LabError(f"el campo {key!r} del repositorio de {donde} tiene que ser texto no vacío")
