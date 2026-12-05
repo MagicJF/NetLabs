@@ -193,9 +193,9 @@ Every test runs a real command inside a real guest. Two transports are used:
   through a private tunnel to the management plane, so the source of the packets is
   `rtp1` — the box that faces the internet — and not a machine of ours.
 
-The full harness is in [Appendix C](#appendix-c--the-harness-in-full). Nothing in it knows
-what the answer "should" be: each test returns **OK** if the packet came back and **NO** if
-it did not.
+The commands are written out in [§10](#10-reproducing-it), one line per test, so they can be
+read and retyped. Nothing in them knows what the answer "should" be: each one returns
+**OK** if the packet came back and **NO** if it did not.
 
 ---
 
@@ -474,19 +474,58 @@ decision, not an oversight — and it is the reason a laboratory can be read lik
 
 ## 10. Reproducing it
 
+Everything below is measured from a normal shell: the same eleven commands inside each
+guest, and the same four questions to the provider router. No helper script is needed,
+and that is on purpose — a measurement you cannot read and retype is a measurement you
+have to trust.
+
+**How the shell gets inside.** Each site declares its tunnel in `netlabs.yml`
+(`management.tunnel`: jump address, SSH port, key). From the control node, that is one
+`ProxyCommand` away from any guest:
+
 ```bash
-# the two worlds, at the same time
-./netlabs apply i_acme_zonas_y_cortafuegos
-./netlabs apply j_acme_zonas_sin_cortafuegos
+SALTO=root@192.168.1.155      # management.tunnel.bind, or 127.0.0.1 by default
+PUERTO=2211                   # management.tunnel.local_ssh_port
+LLAVE=~/.ssh/netlabs_tunnel_pve
 
-# what each of them lets through, measured from inside
-python3 docs/informes/pruebas_alcanzabilidad.py i
-python3 docs/informes/pruebas_alcanzabilidad.py j
-
-# the same from the world's side, through the provider door's REST API
-python3 docs/informes/pruebas_mundo.py i
-python3 docs/informes/pruebas_mundo.py j
+entra() { ssh -i "$LLAVE" \
+  -o "ProxyCommand=ssh -i $LLAVE -p $PUERTO -o StrictHostKeyChecking=accept-new -W %h:%p $SALTO" \
+  -o StrictHostKeyChecking=accept-new "root@$1" "$2"; }
 ```
+
+**The eleven tests.** Same order as §5, one line each; `OK` is what actually came back.
+
+| # | lab `i` and lab `j` | command run inside the source guest |
+|---|---|---|
+| 1 | the office sees the published site | `curl -sk -o /dev/null -w '%{http_code}' https://WEB/` |
+| 2 | the office reaches the world | `ping -c 3 -W 2 1.1.1.1` |
+| 3 | a workstation reaches the other department's server | `ping -c 3 -W 2 SERVER_OTHER` |
+| 4 | the web server reaches a workstation | `ping -c 3 -W 2 WSP1` |
+| 5 | the web server opens SSH on an internal server | `timeout 5 bash -c '</dev/tcp/SERVER/22' && echo open` |
+| 6 | the web server reaches an internal server | `ping -c 3 -W 2 SERVER` |
+| 7 | the office administers the web server over SSH | `timeout 5 bash -c '</dev/tcp/WEB/22' && echo open` |
+| 8 | an internal server reaches the web server | `ping -c 3 -W 2 WEB` |
+| 9 | an internal server uses the published site | `curl -sk -o /dev/null -w '%{http_code}' https://WEB/` |
+| 10 | the other department reaches a workstation | `ping -c 3 -W 2 WSP1` |
+| 11 | engineering reaches the sales server | `ping -c 3 -W 2 SERVER` |
+
+A `NO` is `100% packet loss` or a `curl` that prints `000`; an `ERROR` —`Permission
+denied`, a missing address, a tunnel that did not open— is not a `NO` and is never
+counted as one. The addresses are in the lab file itself (`address` or `reserve`); the
+management address of `rtp1` comes from `./netlabs plan <lab>`.
+
+**The four questions from the world.** Through the provider router's own REST API,
+which is where the provider door lands:
+
+```bash
+curl -sk -u "admin:$ROUTEROS_KEY" -H 'Content-Type: application/json' \
+  -X POST "http://RTP1/rest/tool/ping" \
+  -d '{"address":"10.82.55.10","count":"3","interval":"0.3s"}'
+```
+
+RouterOS answers one row per packet, so a router that answers the third packet says
+`received: 1` in that row and `0` in the two before it: count the rows, do not read the
+first one. Repeat for the other three targets of §5.2.
 
 ---
 
@@ -576,9 +615,3 @@ python3 docs/informes/pruebas_mundo.py j
 | Sales server | `10.82.55.10` | `10.92.55.10` |
 | Engineering server | `10.82.66.10` | `10.92.66.10` |
 | Workstations | `10.82.55.50`, `10.82.66.50` | `10.92.55.50`, `10.92.66.50` |
-
----
-
-## Appendix C — the harness, in full
-
-<!-- HARNESS -->
