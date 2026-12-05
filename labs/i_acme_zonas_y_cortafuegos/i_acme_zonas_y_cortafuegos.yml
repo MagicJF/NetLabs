@@ -166,7 +166,12 @@ nodes:
         input:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
-          - {action: accept, in_interface: internet_ficticia, comment: el lado de ACME administra su puerta}
+          - {action: accept, in_interface: salida_wan, comment: el lado de ACME administra su puerta}
+          # Esta regla estaba escrita al revés —el `accept` y el `drop` miraban la misma
+          # pata, así que el `drop` no se alcanzaba nunca y la puerta aceptaba todo lo que
+          # venía del mundo—: medido con las pruebas del informe, que desde `rtp1` no
+          # llegaban a la sede pero sí podían hablar con la puerta. El lado que administra
+          # es `salida_wan` (ACME); el mundo, `internet_ficticia`.
           - {action: drop, in_interface: internet_ficticia, log: true, comment: el mundo no habla con la puerta}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
@@ -298,6 +303,16 @@ nodes:
           - {action: drop, log: true, comment: lo demás no llega al cortafuegos interior}
         forward:
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
+          # Los departamentos se hablan entre sí, y el camino pasa por aquí: `rta1` y
+          # `rta2` mandan lo que no es suyo a la puerta de la sede, que es este aparato.
+          # Sin esta regla, la política que protege la sede del mundo también la parte en
+          # dos: medido con los dos laboratorios desplegados —un puesto de ventas no
+          # llegaba al servidor de ingeniería, 100% de pérdida—. Lo que se abre es una
+          # sede consigo misma, no un camino nuevo hacia fuera: origen y destino son los
+          # dos de 10.82.0.0/16.
+          - {action: accept, in_interface: nucleo, out_interface: nucleo,
+             src_address: 10.82.0.0/16, dst_address: 10.82.0.0/16,
+             comment: los departamentos se hablan}
           # La sede ve la web y la administra: sólo a esa dirección y sólo por esos dos
           # puertos. Nada más de la DMZ se enseña, y la DMZ no tiene regla para iniciar
           # hacia la sede: la web no llega a los puestos aunque la comprometan.
