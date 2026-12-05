@@ -18,6 +18,12 @@
     sitio_dir: "{{ netlabs_sitio_dir | default(raiz) }}"
     env: "{{ lookup('file', sitio_dir ~ '/netlabs.yml') | from_yaml }}"
     secrets: "{{ lookup('file', sitio_dir ~ '/secrets.yml') | from_yaml }}"
+    # `log_sin_censura: true` en `secrets.yml` levanta el `no_log` de las escrituras: los
+    # cuerpos salen enteros —con su credencial— en el informe de esa ejecución. Vive en el
+    # fichero que no se versiona justo porque lo que imprime son las claves del
+    # laboratorio; quien pega un log en un PR, o lo enseña en una captura, paga la
+    # diferencia. Por defecto calla.
+    calla: "{{ not ((secrets.log_sin_censura | default(false)) | bool) }}"
     plan: {pool: "{{ env.management.pool }}"}
     marca: "netlabs site=management"
     publica: "{{ lookup('file', (env.management.tunnel.key | expanduser) ~ '.pub') }}"

@@ -22,7 +22,7 @@
              + ((interior.stdout | default('{}', true) | from_json).objects | default([], true)) }}
       # La ficha trae la credencial del equipo: se calla el valor; si el parseo falla, el
       # rescate de abajo dice el motivo sin ella.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: netxms · no se pudieron leer las fichas de la vista
       ansible.builtin.fail:

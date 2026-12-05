@@ -45,7 +45,7 @@
       {{ secrets.credenciales[env.management.guest].clave
          if secrets.credenciales[env.management.guest] is mapping
          else secrets.credenciales[env.management.guest] }}
-  no_log: true
+  no_log: "{{ calla | default(true) | bool }}"
 
 # --- entrar ----------------------------------------------------------------
 # El cuerpo del login —usuario y clave— entra por la entrada estándar, nunca por la
@@ -67,12 +67,12 @@
       ansible.builtin.set_fact:
         netxms_respuesta: "{{ interior.stdout | default('{}', true) | from_json }}"
       # La respuesta trae el testigo de la sesión: se calla el valor.
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
 
     - name: netxms · el testigo de la sesión
       ansible.builtin.set_fact:
         netxms_testigo: "{{ netxms_respuesta.token | default('', true) }}"
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     # Un `from_json` roto no puede quedarse en «the output has been hidden»: se dice que
     # la respuesta no era la esperada, saneada, sin el testigo ni la clave.

@@ -61,7 +61,7 @@
   ansible.builtin.set_fact:
     netxms_agente_fichas: "{{ netxms_fichas_detalle }}"
   # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
-  no_log: true
+  no_log: "{{ calla | default(true) | bool }}"
 
 # El tope de la espera no se supone: se **deriva** del intervalo real de sondeo de la
 # vista. Vive en la configuración del servicio (`Objects.ConfigurationPollingInterval`) y

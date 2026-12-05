@@ -181,6 +181,23 @@ existía.
 *Evita:* el diario por llamada en formato máquina que nadie lee, que ensucia el repositorio y
 que hay que mantener sincronizado con el código; y el efecto contrario, no saber qué pasó.
 
+**Lo que se calla, y cómo se levanta.** Las tareas que llevan una credencial en el cuerpo —las
+escrituras a RouterOS, las órdenes al interior con clave— van con `no_log`, y en el informe sólo
+dejan `(censored due to no_log)`. No se pierde información de qué se hace: `plan` ya enumera
+operación por operación lo que se va a escribir. Lo que se calla es el campo que resuelve a una
+clave, y se calla porque el informe se pega en un PR o se enseña en una captura más veces de las
+que uno cree.
+
+Quien necesite ver los cuerpos enteros puede poner `log_sin_censura: true` en el `secrets.yml`
+del sitio —el fichero que no se versiona—. La opción levanta el `no_log` de todas las tareas que
+usan este interruptor en esa ejecución, no sólo el de un aparato, y el lanzador sube la
+verbosidad de Ansible para que el cuerpo de una tarea que salió bien también llegue al informe:
+sin ella, quitar el `no_log` sólo enseñaría lo que falla. En un `destroy` el informe puede
+llevar además las contraseñas de los equipos que quedan en otros laboratorios —se descubre el
+sitio entero para saber qué sobra—, así que no se comparte como si sólo tuviera los datos del
+laboratorio elegido. Es una decisión del sitio, no una variable de entorno que se cuela en un
+`cron`, y se lee donde se leen las claves que va a imprimir.
+
 ### 2.10. La documentación se comprueba, no se promete
 
 La página de cada laboratorio tiene dos regiones: una **generada** desde la declaración
@@ -1192,8 +1209,8 @@ cambió, qué falló, cuánto tardó.
   aceptable**: el informe ya nombra la tarea y el recurso, y para el detalle fino están la
   verbosidad de Ansible y el registro de tareas del propio hipervisor. Un diario por llamada se
   pagó con mantenimiento y no se leyó nunca.
-- **Las credenciales nunca aparecen** en el informe: las tareas que las tocan se marcan para
-  que su salida no se imprima.
+- **Las credenciales no aparecen** en el informe mientras `log_sin_censura` esté desactivado:
+  las tareas que las tocan se marcan para que su salida no se imprima.
 
 ---
 

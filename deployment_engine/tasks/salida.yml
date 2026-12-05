@@ -26,7 +26,7 @@
     - name: "salida · resolver la clave de {{ salida.role }}"
       ansible.builtin.set_fact:
         salida_clave: "{{ salida_router | netlabs_ros_clave(secrets) }}"
-      no_log: true
+      no_log: "{{ calla | default(true) | bool }}"
   rescue:
     - name: "salida · la clave de {{ salida.role }} no se pudo resolver"
       ansible.builtin.fail:
