@@ -388,6 +388,31 @@ def _interfaz(interfaces: dict, rol: str, nombre: str) -> int:
     return int((interfaces.get(rol) or {}).get(nombre) or 0)
 
 
+def _interfaz_de(interfaces: dict, nodo: dict, punta) -> int:
+    """El número de la interfaz de esa punta del cable, o 0 si la vista no la conoce.
+
+    En un aparato RouterOS la boca se llama como la llama el aparato (`ether1`, o el
+    nombre real del panel tras la renombrada). En un invitado Linux no: el sistema llama
+    `eth0` a su primera tarjeta, y el plano la rotula `p1`, así que buscar `ether1` daba
+    siempre 0 y el cable se quedaba sin atar —la vista lo marca y no puede sondearlo—.
+    Medido en `j`: los cinco cables a nodos finales, sin atar, con el aparato contestando.
+
+    Se prueban los nombres en orden y se devuelve el primero que la vista conozca; el 0
+    sigue siendo un 0 cuando no hay ninguno (un equipo recién dado de alta).
+    """
+    import identity  # noqa: PLC0415  (los módulos viven en tools/)
+
+    nombres = [identity.nombre_de_routeros(nodo, punta)]
+    if not identity.tiene_modelo(nodo) and str(punta).isdigit():
+        # tarjeta 1 → eth0, tarjeta 2 → eth1: el núcleo las numera desde cero
+        nombres.append(f"eth{int(punta) - 1}")
+    for nombre in nombres:
+        oid = _interfaz(interfaces, nodo["role"], nombre)
+        if oid:
+            return oid
+    return 0
+
+
 def _puerto(puerto) -> str:
     """Cómo se rotula una punta del cable: el nombre de su boca, y nada más.
 
@@ -542,10 +567,8 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
         nombre_cable = str(nombres.get(una, {}).get(punta_a) or "")
         enlaces.append({
             "element1": elemento_de[una], "element2": elemento_de[otra],
-            "interface1": _interfaz(interfaces, una,
-                                    identity.nombre_de_routeros(nodo_de[una], punta_a)),
-            "interface2": _interfaz(interfaces, otra,
-                                    identity.nombre_de_routeros(nodo_de[otra], punta_z)),
+            "interface1": _interfaz_de(interfaces, nodo_de[una], punta_a),
+            "interface2": _interfaz_de(interfaces, nodo_de[otra], punta_z),
             "type": 0, "flags": 0,
             "name": "",
             "connectorName1": _puerto(boca_a),

@@ -193,9 +193,9 @@ Every test runs a real command inside a real guest. Two transports are used:
   through a private tunnel to the management plane, so the source of the packets is
   `rtp1` — the box that faces the internet — and not a machine of ours.
 
-The full harness is in [Appendix C](#appendix-c--the-harness-in-full). Nothing in it knows
-what the answer "should" be: each test returns **OK** if the packet came back and **NO** if
-it did not.
+The commands are written out in [§10](#10-reproducing-it), one line per test, so they can be
+read and retyped. Nothing in them knows what the answer "should" be: each one returns
+**OK** if the packet came back and **NO** if it did not.
 
 ---
 
@@ -474,19 +474,109 @@ decision, not an oversight — and it is the reason a laboratory can be read lik
 
 ## 10. Reproducing it
 
+Everything below is measured from a normal shell: the same eleven commands inside each
+guest, and the same four questions to the provider router. No helper script is needed,
+and that is on purpose — a measurement you cannot read and retype is a measurement you
+have to trust.
+
+**How the shell gets inside.** Each site declares its tunnel in `netlabs.yml`
+(`management.tunnel`: jump address, SSH port, key). From the control node, that is one
+`ProxyCommand` away from any guest:
+
 ```bash
-# the two worlds, at the same time
-./netlabs apply i_acme_zonas_y_cortafuegos
-./netlabs apply j_acme_zonas_sin_cortafuegos
+SALTO=root@192.168.1.155      # management.tunnel.bind, or 127.0.0.1 by default
+PUERTO=2211                   # management.tunnel.local_ssh_port
+LLAVE=~/.ssh/netlabs_tunnel_pve
 
-# what each of them lets through, measured from inside
-python3 docs/informes/pruebas_alcanzabilidad.py i
-python3 docs/informes/pruebas_alcanzabilidad.py j
-
-# the same from the world's side, through the provider door's REST API
-python3 docs/informes/pruebas_mundo.py i
-python3 docs/informes/pruebas_mundo.py j
+entra() { ssh -i "$LLAVE" \
+  -o "ProxyCommand=ssh -i $LLAVE -p $PUERTO -o StrictHostKeyChecking=accept-new -W %h:%p $SALTO" \
+  -o StrictHostKeyChecking=accept-new "root@$1" "$2"; }
 ```
+
+**The eleven tests.** Same order as §5, one line each; `OK` is what actually came back.
+
+| # | lab `i` and lab `j` | command run inside the source guest |
+|---|---|---|
+| 1 | the office sees the published site | `curl -sk --max-time 8 -o /dev/null -w '%{http_code} %{size_download}B' https://WEB/` |
+| 2 | the office reaches the world | `ping -c 3 -W 2 1.1.1.1` |
+| 3 | a workstation reaches the other department's server | `ping -c 3 -W 2 SERVER_OTHER` |
+| 4 | the web server reaches a workstation | `ping -c 3 -W 2 WSP1` |
+| 5 | the web server opens SSH on an internal server | `timeout 5 bash -c '</dev/tcp/SERVER/22' 2>/dev/null && echo open || echo closed` |
+| 6 | the web server reaches an internal server | `ping -c 3 -W 2 SERVER` |
+| 7 | the office administers the web server over SSH | `timeout 5 bash -c '</dev/tcp/WEB/22' 2>/dev/null && echo open || echo closed` |
+| 8 | an internal server reaches the web server | `ping -c 3 -W 2 WEB` |
+| 9 | an internal server uses the published site | `curl -sk --max-time 8 -o /dev/null -w '%{http_code} %{size_download}B' https://WEB/` |
+| 10 | the other department reaches a workstation | `ping -c 3 -W 2 WSP1` |
+| 11 | engineering reaches the sales server | `ping -c 3 -W 2 SERVER` |
+
+The three answers, and they are not the same answer:
+
+- **OK** — `ping` prints a loss below `100%`; `curl` prints `200` (and the body size);
+  the TCP probe prints `open`.
+- **NO** — `100% packet loss`; `curl` prints `000` (the addresses are IPs, so there is no
+  name to fail on: `000` is a connection that did not happen); the TCP probe prints
+  `closed`, which is what a rejected or filtered port does.
+- **ERROR** — the command never ran inside the guest: `Permission denied`, a tunnel that
+  did not open, a missing address. **An ERROR is not a NO**: it says nothing about the
+  policy, and counting it as a refusal is how a report ends up believing itself.
+
+The addresses are in the lab file itself (`address` or `reserve`); the management address
+of `rtp1` comes from `./netlabs plan <lab>`.
+
+**The four questions from the world.** The packets have to leave from `rtp1` —the box
+that faces the internet— and its management address is private, so the control node does
+not reach it directly: the same tunnel that gets you into a guest forwards the router's
+HTTP port to a local one. Two rules, both learned the hard way: **never** borrow a port
+of the engine's own range (`20000–29999`: the engine talks to its guests through it), and
+**never** trust a port just because something answers on it — an ssh that failed to bind
+leaves a stranger listening, and the next line sends it the router's password.
+
+```bash
+RTP1=$(./netlabs plan i_acme_zonas_y_cortafuegos | grep '^ *"rtp1 ' \
+       | sed 's/.*oob(\([^)]*\)).*/\1/')
+LOCAL=31900
+
+ssh -i "$LLAVE" -p "$PUERTO" -N -o ExitOnForwardFailure=yes \
+    -L 127.0.0.1:$LOCAL:"$RTP1":80 "$SALTO" &
+TUNEL=$!
+
+umask 077
+TMP=$(mktemp)
+trap 'kill "$TUNEL" 2>/dev/null; rm -f "$TMP"' EXIT   # el túnel y la clave, al salir
+
+# el puerto tiene que ser del ssh que acabamos de lanzar (o no se manda nada)
+for _ in $(seq 30); do
+  ss -ltnpH "sport = :$LOCAL" | grep -q "pid=$TUNEL" && break
+  sleep 0.3
+done
+ss -ltnpH "sport = :$LOCAL" | grep -q "pid=$TUNEL" \
+  || { echo "el puerto $LOCAL no es del túnel: no se consulta"; exit 1; }
+```
+
+The credential never goes on a command line —it would show in `ps`— and `curl` reads it
+from a file only its owner can see. Its quotes and backslashes are escaped on the way in,
+or a password with a `"` closes the string early and the request goes out unauthenticated:
+
+```bash
+python3 - "$TMP" <<'PY'   # entrecomillado: bash no toca las barras
+import sys, yaml
+
+clave = yaml.safe_load(open("secrets.yml"))["routeros_clave"]
+clave = clave.replace("\\", "\\\\").replace('"', '\\"')
+with open(sys.argv[1], "w") as f:
+    f.write('user = "admin:%s"\n' % clave)
+PY
+
+curl -sk -K "$TMP" -H 'Content-Type: application/json' -X POST \
+  "http://127.0.0.1:$LOCAL/rest/tool/ping" \
+  -d '{"address":"10.82.55.10","count":"3","interval":"0.3s"}'
+```
+
+RouterOS answers **one row per packet**, and each row carries a *cumulative* `received`:
+three packets that all came back read `1`, `2`, `3`, and a router that only answers the
+third reads `0`, `0`, `1`. So the count is the **highest `received` of the rows** —`3` and
+`1` above— not the number of rows and not the first row. Repeat for the other three
+targets of §5.2, and treat an empty answer or a `curl` error as an ERROR, never as a NO.
 
 ---
 
@@ -576,9 +666,3 @@ python3 docs/informes/pruebas_mundo.py j
 | Sales server | `10.82.55.10` | `10.92.55.10` |
 | Engineering server | `10.82.66.10` | `10.92.66.10` |
 | Workstations | `10.82.55.50`, `10.82.66.50` | `10.92.55.50`, `10.92.66.50` |
-
----
-
-## Appendix C — the harness, in full
-
-<!-- HARNESS -->
