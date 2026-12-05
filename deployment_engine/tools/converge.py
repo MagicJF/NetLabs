@@ -4588,7 +4588,8 @@ def netxms_mapa_banderas(objeto: dict | None) -> dict | None:
 def netxms_mapa_ops(lab: dict, nodes: list[dict], censo: list | None, actual: dict | None,
                     api: str, id_mapa, fichas: list | None = None,
                     interfaces: list | None = None, svg: str | None = None,
-                    comentarios: str = "", objeto: dict | None = None) -> dict:
+                    comentarios: str = "", objeto: dict | None = None,
+                    forzar: bool = False) -> dict:
     """Lo que hay que escribir para que el mapa de la vista sea el plano del laboratorio.
 
     Sólo se escribe si el mapa que hay no es ya el que el plano pide: la segunda pasada no
@@ -4623,7 +4624,8 @@ def netxms_mapa_ops(lab: dict, nodes: list[dict], censo: list | None, actual: di
     cuenta = {"equipos": len(objetos), "interfaces": cuantas, "cables": len(deseado["links"]),
               "areas": cajas, "rotulos": rotulos,
               "ajenos": mapa.iconos_ajenos(actual, deseado, vivos)}
-    escribir = mapa.que_escribir(actual, deseado, netxms_huella_guardada(comentarios), vivos)
+    escribir = mapa.que_escribir(actual, deseado, netxms_huella_guardada(comentarios),
+                                 vivos, forzar=forzar)
     banderas = netxms_mapa_banderas(objeto)
     if not escribir["dibujo"] and not escribir["huella"] and banderas is None:
         return {"ops": [], "pendientes": faltan, "motivo": escribir["motivo"], **cuenta}

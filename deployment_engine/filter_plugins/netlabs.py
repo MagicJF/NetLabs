@@ -376,7 +376,8 @@ class FilterModule:
                 converge.netxms_topologia_contraste(lab, nodes, encontrados, fichas,
                                                     interfaces, detalles),
             "netlabs_netxms_mapa_ops": lambda lab, nodes, encontrados, actual, api, id_mapa,
-                fichas=None, interfaces=None, comentarios="", objeto=None: converge.netxms_mapa_ops(
+                fichas=None, interfaces=None, comentarios="", objeto=None,
+                forzar=False: converge.netxms_mapa_ops(
                     lab, nodes, encontrados, actual, api, id_mapa, fichas, interfaces,
-                    comentarios=comentarios, objeto=objeto),
+                    comentarios=comentarios, objeto=objeto, forzar=forzar),
         }

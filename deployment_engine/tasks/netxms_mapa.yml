@@ -213,7 +213,8 @@
          interior.stdout | default('{}', true) | from_json, netxms_api, netxms_mapa_id,
          netxms_fichas | default([], true), netxms_interfaces | default([], true),
          netxms_mapa.comentario | default('', true),
-         netxms_mapa_objeto | default({}, true)) }}
+         netxms_mapa_objeto | default({}, true),
+         netxms_mapa_forzar | default(false, true)) }}
 
 - name: netxms · colocar el mapa del laboratorio como el plano
   block:
