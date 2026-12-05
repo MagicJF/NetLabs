@@ -3077,8 +3077,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         Medido en `j`: con sólo el nodo del plan no se resolvía ni una boca de RouterOS —la
         boca se llamaba `etherether1`— y sólo salían las cinco de los invitados Linux.
         """
-        lab = {"nodes": [
-            {"role": "rta1", "name": "rta1", "type": "router", "model": "hEX"},
+        lab = {"por_defecto": {"router": {"model": "hEX"}}, "nodes": [
+            {"role": "rta1", "name": "rta1", "type": "router"},
             {"role": "wsp1", "name": "wsp1", "type": "workstation"},
         ], "links": [
             {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},

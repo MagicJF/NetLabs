@@ -28,7 +28,8 @@ from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
                       LabError, PROTOCOLOS_DE_FILTRO, ROS_SECRET, SNMP_V3_AUTENTICACION,
-                      SNMP_V3_CIFRADO, TYPES, estado_de_bocas, lab_from_comment)
+                      SNMP_V3_CIFRADO, TYPES, estado_de_bocas, lab_from_comment,
+                      normalizar)
 
 import mapa
 import plano
@@ -4314,10 +4315,11 @@ def netxms_bocas_de(lab: dict, nodes: list | None, censo: list | None,
     esperado no es asunto del motor.
     """
     por_equipo = netxms_interfaces_de(nodes, censo, fichas, interfaces)
-    # El puerto se traduce con lo que declara el **laboratorio** —el modelo es lo que dice
-    # cómo se llama la boca— y la dirección con lo que trae el **plan**: el nodo del plan no
-    # lleva el modelo y el del YAML no lleva la dirección derivada. Se juntan por su rol.
-    del_lab = {str(n.get("role") or ""): n for n in (lab or {}).get("nodes") or []}
+    # El aparato se resuelve con el laboratorio **normalizado** —`por_defecto` es quien pone
+    # el modelo, y sin modelo la boca se llama `etherether1` en vez de `ether1`— y la
+    # dirección con lo que trae el **plan**, que es quien la deriva. Se juntan por su rol.
+    del_lab = {str(n.get("role") or ""): n
+               for n in (normalizar(lab or {}) or {}).get("nodes") or []}
     nodo_de = {}
     for n in nodes or []:
         rol = str(n.get("role") or "")
