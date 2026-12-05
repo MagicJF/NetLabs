@@ -29,8 +29,13 @@ def entorno():
     """El sitio tal y como lo declara el repositorio: túnel, puerto y clave."""
     env = yaml.safe_load((RAIZ / "netlabs.yml").read_text())
     tunel = env["management"]["tunnel"]
+    # Sin `bind` el túnel escucha sólo en el `localhost` del nodo de control, que es lo de
+    # fábrica (`site_console.publicar`); un sitio que publique el puerto a su red lo declara
+    # y ahí hay que ir a esa dirección. Suponer la clave y reventar con `KeyError` es negarse
+    # a leer un sitio perfectamente válido.
+    enlace = str(tunel.get("bind") or "").strip() or "127.0.0.1"
     return {
-        "salto": f"root@{tunel['bind']}",
+        "salto": f"root@{enlace}",
         "puerto": str(tunel["local_ssh_port"]),
         "llave": os.path.expanduser(tunel["key"]),
     }
