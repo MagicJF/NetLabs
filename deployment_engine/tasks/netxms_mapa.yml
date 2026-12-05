@@ -208,10 +208,49 @@
 # El laboratorio ya dice qué bocas llevan cable —los enlaces del plano—, así que se le dice a
 # la vista en vez de dejar que lo adivine. Sólo se escribe la diferencia, y el script lo
 # declara (`interior_cambia_salida`): un segundo `apply` no escribe.
+#
+# Una boca que la vista todavía no ha descubierto no se pierde: se vuelve a leer con tope,
+# porque el equipo se da de alta antes de que su poll de configuración le traiga las
+# interfaces, y una boca que aparece entre dos lecturas se quedaba sin su estado esperado
+# hasta el `apply` siguiente. Si el tope se agota, la boca se nombra en voz alta; en la
+# segunda pasada —la que va después de esperar al agente— quedarse sin ella es un fallo,
+# porque ya no hay otra lectura que la pueda traer.
 - name: netxms · las bocas que el laboratorio declara cableadas
   ansible.builtin.set_fact:
     netxms_bocas: >-
       {{ lab | netlabs_netxms_bocas(equipos, netxms_censo, netxms_fichas, netxms_interfaces) }}
+    netxms_bocas_pendientes: >-
+      {{ lab | netlabs_netxms_bocas_pendientes(equipos, netxms_censo, netxms_fichas,
+         netxms_interfaces) }}
+
+- name: netxms · volver a mirar mientras falte una boca cableada
+  include_tasks: netxms_bocas_espera.yml
+  loop: "{{ range(netxms_bocas_intentos | default(20) | int) | list }}"
+  loop_control: {label: "vuelta {{ item + 1 }}"}
+  when: netxms_bocas_pendientes | length > 0
+
+- name: netxms · las bocas cableadas que la vista todavía no ha descubierto
+  ansible.builtin.fail:
+    msg: >-
+      La vista no ha descubierto estas bocas cableadas del plano y sin ellas no se les puede
+      dejar su estado esperado en «arriba»: {{ netxms_bocas_pendientes | join(', ') }}.
+      Se volvió a leer {{ netxms_bocas_intentos | default(20) | int }} veces con un tope y
+      siguen sin aparecer; el equipo que las lleva no está publicado en la vista como el
+      laboratorio lo declara. Un `apply` en verde con esas bocas sin tocar diría que el
+      laboratorio está convergido cuando no lo está.
+  when:
+    - netxms_bocas_estricto | default(false) | bool
+    - netxms_bocas_pendientes | length > 0
+
+- name: netxms · las bocas que esta pasada no puede esperar todavía
+  ansible.builtin.debug:
+    msg: >-
+      la vista aún no ha descubierto {{ netxms_bocas_pendientes | join(', ') }}; se quedan
+      sin su estado esperado en esta pasada. El mapa se vuelve a dibujar después de esperar
+      al agente, que es cuando el poll de configuración ya las trae.
+  when:
+    - not (netxms_bocas_estricto | default(false) | bool)
+    - netxms_bocas_pendientes | length > 0
 
 - name: netxms · las bocas cableadas se esperan arriba
   include_tasks: interior_ssh.yml

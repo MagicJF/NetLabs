@@ -443,6 +443,10 @@
       include_tasks: ../tasks/netxms_mapa.yml
       vars:
         equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
+        # Aquí ya se esperó al agente, que es lo que deja a la vista descubrir las interfaces
+        # de los nodos finales: una boca cableada que siga sin aparecer no la va a traer otra
+        # lectura, así que se dice y se para en vez de terminar en verde sin tocarla.
+        netxms_bocas_estricto: true
       when: plan.steps | selectattr('op', 'equalto', 'netxms_mapa') | list | length > 0
 
 

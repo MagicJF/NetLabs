@@ -360,6 +360,10 @@ class FilterModule:
             # lo aprende al descubrirlas, y en un despliegue las descubre a medio arrancar.
             "netlabs_netxms_bocas": lambda lab, nodes, censo, fichas=None, interfaces=None:
                 converge.netxms_bocas_de(lab, nodes, censo, fichas, interfaces),
+            # Las puntas cableadas que la vista aún no ha descubierto: se nombran para
+            # esperarlas con tope en vez de perderlas sin decir nada.
+            "netlabs_netxms_bocas_pendientes": lambda lab, nodes, censo, fichas=None, interfaces=None:
+                converge.netxms_bocas_pendientes_de(lab, nodes, censo, fichas, interfaces),
             "netlabs_netxms_boca_espera_cmd": lambda api, ids: converge.netxms_boca_espera_cmd(api, ids),
             # El marcador limpio: las alarmas de los equipos del laboratorio, resueltas.
             "netlabs_netxms_alarmas_cmd": lambda api: converge.netxms_alarmas_cmd(api),
