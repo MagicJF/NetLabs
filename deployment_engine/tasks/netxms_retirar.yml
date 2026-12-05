@@ -210,75 +210,16 @@
 # --- la comprobación que cuenta: releer -----------------------------------
 # Lo que se acaba de borrar no estaba en la foto de antes: se lee otra vez, y de esa
 # lectura sale lo que el destroy deja declarado para su comprobación final.
-- name: netxms · releer el censo de equipos tras la retirada
-  include_tasks: interior_ssh.yml
-  vars:
-    interior_descripcion: "netxms · releer el censo de equipos"
-    interior_salto: false
-    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_censo_cuerpo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_censo_cmd }}"
-
-- name: netxms · los números de los equipos que quedan en la vista
-  ansible.builtin.set_fact:
-    netxms_censo_ids_tras: >-
-      {{ interior.stdout | default('[]', true) | from_json
-         | map(attribute='id') | list }}
-
-- name: netxms · releer las fichas de los equipos tras la retirada
-  include_tasks: netxms_fichas.yml
-  vars:
-    netxms_fichas_ids: "{{ netxms_censo_ids_tras }}"
-    netxms_fichas_que: "netxms · releer las fichas de los equipos"
-
-- name: netxms · las fichas que devolvió la vista tras la retirada
-  ansible.builtin.set_fact:
-    netxms_fichas_tras: "{{ netxms_fichas_detalle }}"
-  # La ficha trae `sshPassword`: esta relectura abarca TODOS los equipos que quedan —también
-  # los de otros laboratorios—, y con la salida detallada de Ansible esas claves acabarían en
-  # logs/. Se calla SIEMPRE, aunque el sitio pida `log_sin_censura`: lo que hay aquí no son
-  # las claves de este laboratorio, que quien despliega conoce, sino las de los demás, y un
-  # `destroy` no es motivo para enseñarlas. La marca del censura por sitio es para lo propio.
-  no_log: true
-
-- name: netxms · releer el censo de subredes tras la retirada, con su marca
-  include_tasks: netxms_subredes_censo.yml
-
-- name: netxms · las subredes que la vista sigue teniendo tras la retirada
-  ansible.builtin.set_fact:
-    netxms_subredes_tras: "{{ netxms_subredes_leidas | default([], true) }}"
-
-- name: netxms · releer los mapas de la raíz tras la retirada
-  include_tasks: interior_ssh.yml
-  when: netxms_raiz_mapa | int != 0
-  vars:
-    interior_descripcion: "netxms · releer los mapas de la vista"
-    interior_salto: false
-    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
-    interior_escribe: false
-    interior_secreto: "{{ netxms_testigo }}"
-    interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_hijos_cmd(netxms_raiz_mapa) }}"
-
-- name: netxms · el mapa que la vista sigue teniendo tras la retirada
-  ansible.builtin.set_fact:
-    netxms_mapa_queda: >-
-      {{ interior.stdout | default('[]', true) | from_json
-         | netlabs_netxms_mapa_del_lab(lab.lab) if netxms_raiz_mapa | int != 0
-         else {'id': 0, 'nombre': lab.lab, 'ajeno': false} }}
-
-- name: netxms · lo que la vista sigue guardando de este laboratorio
-  ansible.builtin.set_fact:
-    # La cuenta que decide: equipos por marca, subredes por marca O por espacio de
-    # direcciones, y el mapa. Es ancha a propósito —antes sólo miraba equipos y mapa, y
-    # declaró limpio un destroy que dejó dos subredes vivas—.
-    netxms_vestigios: >-
-      {{ netxms_fichas_tras | netlabs_netxms_vestigios(
-            netxms_subredes_tras, netxms_mapa_queda, lab.lab,
-            lab.nodes | map(attribute='role') | list,
-            lab.address_spaces | default([])) }}
+# Y no basta con leer UNA vez: el API de la vista contesta el borrado antes de olvidarlo.
+# Medido: tras retirar 24 equipos, 7 subredes y el mapa de un laboratorio, la relectura
+# inmediata seguía devolviendo los 30 objetos —y minutos después, los mismos números
+# contestaban 404—. Se sondea la condición con un tope (AGENTS §3.5): cada pasada relee
+# y, si aún queda algo, espera un intervalo corto y vuelve; agotado el tope, la
+# comprobación de abajo se para nombrando lo que la vista no ha soltado.
+- name: netxms · la vista termina de olvidar lo retirado
+  include_tasks: netxms_vestigios.yml
+  loop: "{{ range(0, (netxms_relectura_pasadas | default(8)) | int) | list }}"
+  loop_control: {label: "pasada {{ item | int + 1 }}"}
 
 - name: netxms · no puede quedar NINGÚN objeto del laboratorio en la vista
   ansible.builtin.assert:
