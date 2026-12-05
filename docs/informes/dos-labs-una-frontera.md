@@ -526,38 +526,56 @@ of `rtp1` comes from `./netlabs plan <lab>`.
 **The four questions from the world.** The packets have to leave from `rtp1` —the box
 that faces the internet— and its management address is private, so the control node does
 not reach it directly: the same tunnel that gets you into a guest forwards the router's
-HTTP port to a local one. (Pick a port outside `20000–29999`: that is the engine's own
-range, and borrowing one makes it talk to the wrong device without an error.)
+HTTP port to a local one. Two rules, both learned the hard way: **never** borrow a port
+of the engine's own range (`20000–29999`: the engine talks to its guests through it), and
+**never** trust a port just because something answers on it — an ssh that failed to bind
+leaves a stranger listening, and the next line sends it the router's password.
 
 ```bash
-# el plan imprime una línea por equipo: el suyo es la que empieza por "rtp1
-RTP1=$(./netlabs plan i_acme_zonas_y_cortafuegos | grep '^ *"rtp1 ' | sed 's/.*oob(\([^)]*\)).*/\1/')
+RTP1=$(./netlabs plan i_acme_zonas_y_cortafuegos | grep '^ *"rtp1 ' \
+       | sed 's/.*oob(\([^)]*\)).*/\1/')
+LOCAL=31900
 
-ssh -i "$LLAVE" -p "$PUERTO" -N -L 127.0.0.1:31900:"$RTP1":80 "$SALTO" &
-TUNEL=$!; trap 'kill $TUNEL' EXIT
+ssh -i "$LLAVE" -p "$PUERTO" -N -o ExitOnForwardFailure=yes \
+    -L 127.0.0.1:$LOCAL:"$RTP1":80 "$SALTO" &
+TUNEL=$!
+
+umask 077
+TMP=$(mktemp)
+trap 'kill "$TUNEL" 2>/dev/null; rm -f "$TMP"' EXIT   # el túnel y la clave, al salir
+
+# el puerto tiene que ser del ssh que acabamos de lanzar (o no se manda nada)
+for _ in $(seq 30); do
+  ss -ltnpH "sport = :$LOCAL" | grep -q "pid=$TUNEL" && break
+  sleep 0.3
+done
+ss -ltnpH "sport = :$LOCAL" | grep -q "pid=$TUNEL" \
+  || { echo "el puerto $LOCAL no es del túnel: no se consulta"; exit 1; }
 ```
 
-The credential never goes on a command line —it would show in `ps`— so it is read into a
-file only `curl` and its owner can see:
+The credential never goes on a command line —it would show in `ps`— and `curl` reads it
+from a file only its owner can see. Its quotes and backslashes are escaped on the way in,
+or a password with a `"` closes the string early and the request goes out unauthenticated:
 
 ```bash
-umask 077
-TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
-python3 - "$TMP" <<PY
+python3 - "$TMP" <<'PY'   # entrecomillado: bash no toca las barras
 import sys, yaml
+
+clave = yaml.safe_load(open("secrets.yml"))["routeros_clave"]
+clave = clave.replace("\\", "\\\\").replace('"', '\\"')
 with open(sys.argv[1], "w") as f:
-    f.write('user = "admin:%s"\n' % yaml.safe_load(open("secrets.yml"))["routeros_clave"])
+    f.write('user = "admin:%s"\n' % clave)
 PY
 
 curl -sk -K "$TMP" -H 'Content-Type: application/json' -X POST \
-  "http://127.0.0.1:31900/rest/tool/ping" \
+  "http://127.0.0.1:$LOCAL/rest/tool/ping" \
   -d '{"address":"10.82.55.10","count":"3","interval":"0.3s"}'
 ```
 
 RouterOS answers **one row per packet**, and each row carries a *cumulative* `received`:
 three packets that all came back read `1`, `2`, `3`, and a router that only answers the
-third reads `0`, `0`, `1`. So the count is the **highest `received` of the rows** — `3` and
-`1` above — not the number of rows and not the first row. Repeat for the other three
+third reads `0`, `0`, `1`. So the count is the **highest `received` of the rows** —`3` and
+`1` above— not the number of rows and not the first row. Repeat for the other three
 targets of §5.2, and treat an empty answer or a `curl` error as an ERROR, never as a NO.
 
 ---
