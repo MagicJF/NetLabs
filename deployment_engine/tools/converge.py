@@ -2576,6 +2576,8 @@ NETXMS_PUERTO_SSH = 22
 NETXMS_CONECTA_TOPE = 10
 NETXMS_CONSULTA_TOPE = 60
 NETXMS_TOPE = f"--connect-timeout {NETXMS_CONECTA_TOPE} --max-time {NETXMS_CONSULTA_TOPE}"
+
+PLANTILLA_ESPERA = 'IFS= read -r t\ncambio=0\nfor id in __IDS__; do\n  exec 3<<EOF\nAuthorization: Bearer $t\nEOF\n  ahora=$(curl -sS __TOPE__ --fail-with-body -H @/dev/fd/3 \\\n    "__API__/objects/$id" | tr -d \' \\n\' \\\n    | grep -o \'"expectedState":[0-9]*\' | cut -d: -f2)\n  if [ "$ahora" != "0" ]; then\n    exec 3<<EOF\nAuthorization: Bearer $t\nEOF\n    curl -sS __TOPE__ --fail-with-body -X PATCH -H @/dev/fd/3 \\\n      -H \'Content-Type: application/json\' -d \'{"expectedState":0}\' \\\n      "__API__/objects/$id" >/dev/null\n    cambio=1\n  fi\ndone\necho "bocas: $cambio"\nif [ "$cambio" = "1" ]; then echo CAMBIO:1; fi\n'
 # Las rutas del API que el motor usa, en un solo sitio: son la parte del motor que
 # sabe cómo se llama esto por dentro. Cambiar de versión del servicio se toca aquí.
 NETXMS_RUTA_LOGIN = "/login"
@@ -4297,6 +4299,57 @@ def netxms_alarmas_cmd(api: str) -> list:
     todo y se separa aquí, por el `source` que cada alarma sí trae.
     """
     return netxms_cmd(api, NETXMS_RUTA_ALARMAS, metodo="GET")
+
+
+def netxms_bocas_de(lab: dict, nodes: list | None, censo: list | None,
+                    fichas: list | None, interfaces: list | None) -> list[int]:
+    """Las interfaces de la vista que son punta de un cable que el laboratorio declara.
+
+    Es la lista de las bocas que el motor **sabe** cableadas: las que un enlace del plano
+    usa. Se sacan del cruce que ya se hacía para atar los cables del mapa
+    (`netxms_interfaces_de`), no de otra lectura, y el puerto del plano se traduce al
+    nombre de la interfaz con la misma regla que el mapa.
+
+    Sólo éstas: una boca que ningún cable toca no la ha declarado nadie, y su estado
+    esperado no es asunto del motor.
+    """
+    por_equipo = netxms_interfaces_de(nodes, censo, fichas, interfaces)
+    nodo_de = {str(n.get("role") or ""): n for n in nodes or []}
+    salida = set()
+    for enlace in (lab or {}).get("links") or []:
+        for punta in ("a", "z"):
+            extremo = enlace.get(punta) or {}
+            nodo = nodo_de.get(str(extremo.get("node") or ""))
+            if not nodo:
+                continue
+            numero = mapa.interfaz_de(por_equipo, nodo, extremo.get("port"))
+            if numero:
+                salida.add(int(numero))
+    return sorted(salida)
+
+
+def netxms_boca_espera_cmd(api: str, ids: list | None) -> list:
+    """Dejar las bocas cableadas con su estado esperado en **arriba**.
+
+    La vista aprende el estado esperado de una interfaz **cuando la descubre**, y en un
+    despliegue la descubre mientras el invitado de enfrente todavía está arrancando: la
+    boca entra como «esperada abajo» y, cuando el cable sube de verdad, el cambio se
+    cuenta como inesperado y el equipo entero se pinta en crítico. Medido en `j`: el
+    puerto del servidor de una zona con el enlace en `link-ok`, admin y oper en UP, y el
+    equipo en rojo.
+
+    El laboratorio ya dice qué bocas llevan cable —los enlaces del plano—, así que el
+    motor no tiene por qué dejar que la vista lo adivine: se lo dice. Sólo se escribe la
+    diferencia (una boca que ya está en «arriba» no se toca) y el script marca `CAMBIO:1`
+    cuando de verdad escribió, que es lo que hace que el segundo `apply` no escriba.
+    """
+    numeros = " ".join(str(int(i)) for i in ids or [])
+    if not numeros:
+        return _sh(":")
+    guion = (PLANTILLA_ESPERA.replace("__IDS__", numeros)
+             .replace("__TOPE__", NETXMS_TOPE)
+             .replace("__API__", api))
+    return _sh(guion)
 
 
 def netxms_alarma_resolver_cmd(api: str, id_alarma) -> list:

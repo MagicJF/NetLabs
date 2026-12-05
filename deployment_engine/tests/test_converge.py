@@ -3030,6 +3030,64 @@ class ElMapaAtaCadaCableASuInterfaz(unittest.TestCase):
         self.assertIn("/objects/search", converge.netxms_interfaces_cmd("http://x/v1")[2])
 
 
+class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
+    """El estado esperado de una boca es lo que la vista aprendió al descubrirla.
+
+    En un despliegue la descubre a medio arrancar, así que la boca del invitado de enfrente
+    entra como «esperada abajo»; cuando el cable sube de verdad, la vista lo cuenta como
+    cambio inesperado y pinta el equipo entero en crítico. El laboratorio ya dice qué bocas
+    lleva cableadas, así que el motor se lo dice a la vista en vez de dejarlo al azar del
+    momento en que cada invitado arranque.
+    """
+
+    NODOS = [
+        {"role": "rta1", "name": "rta1", "type": "router", "model": "hEX",
+         "mgmt_address": "10.30.0.101"},
+        {"role": "wsp1", "name": "wsp1", "type": "workstation", "mgmt_address": "10.30.0.102"},
+    ]
+    CENSO = [
+        {"id": 420, "name": "rta1", "ipAddress": {"address": "10.30.0.101"}},
+        {"id": 421, "name": "wsp1", "ipAddress": {"address": "10.30.0.102"}},
+    ]
+    FICHAS = [
+        {"id": 420, "class": "Node", "children": [436, 437, 438]},
+        {"id": 421, "class": "Node", "children": [501, 502]},
+    ]
+    INTERFACES = [
+        {"id": 436, "class": "Interface", "name": "ether1"},
+        {"id": 437, "class": "Interface", "name": "ether2"},
+        {"id": 438, "class": "Interface", "name": "ether8"},
+        {"id": 501, "class": "Interface", "name": "lo"},
+        {"id": 502, "class": "Interface", "name": "eth0"},
+    ]
+
+    def test_solo_las_bocas_que_un_cable_declara(self):
+        lab = {"links": [
+            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        ]}
+        bocas = converge.netxms_bocas_de(lab, self.NODOS, self.CENSO, self.FICHAS,
+                                         self.INTERFACES)
+        # La `ether2` del router y la `eth0` del invitado Linux —cableada como `p1`—,
+        # y ni la `ether1`, ni la `ether8` de gestión, ni la `lo`: ningún cable las toca.
+        self.assertEqual(bocas, [437, 502])
+
+    def test_sin_enlaces_no_hay_bocas_que_esperar(self):
+        self.assertEqual(converge.netxms_bocas_de({"links": []}, self.NODOS, self.CENSO,
+                                                  self.FICHAS, self.INTERFACES), [])
+
+    def test_el_guion_escribe_solo_la_diferencia_y_lo_declara(self):
+        guion = converge.netxms_boca_espera_cmd("http://127.0.0.1:8000/v1", [437, 502])[2]
+        self.assertIn("for id in 437 502", guion)
+        self.assertIn('"expectedState":0', guion)
+        # `[ "$ahora" = "0" ] && continue` no: se salta la que ya está bien sin escribirla.
+        self.assertIn('[ "$ahora" != "0" ]', guion)
+        # Y lo que de verdad escribió se dice, que es lo que hace que el segundo apply calle.
+        self.assertIn("CAMBIO:1", guion)
+
+    def test_sin_bocas_no_se_entra_siquiera(self):
+        self.assertEqual(converge.netxms_boca_espera_cmd("http://x/v1", [])[2], ":")
+
+
 class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
     """La capa 2 que la vista descubre por el puente, contra los cables que declara el plano.
 

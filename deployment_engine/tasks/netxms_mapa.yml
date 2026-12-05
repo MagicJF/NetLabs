@@ -24,9 +24,13 @@
 #              comentario) y se lanza `apply`. Y no sabe de nada fuera de este laboratorio:
 #              el de direcciones, que sí enseña los demás, lo dibuja la vista por su cuenta
 #              —aquí sólo se le dice de dónde parte—.
+#              Y deja dicho a la vista el estado esperado de cada boca cableada
+#              (ADR 0057): lo aprende al descubrirla y un despliegue la descubre a medio
+#              arrancar, con lo que el equipo se pinta en crítico sin nada roto.
 # VER:         docs/diseno.md §2.9 (el mapa a medida), §3.6;
-#              docs/decisiones/0004-el-mapa-de-la-vista-lo-coloca-el-plano.md y
-#              docs/decisiones/0005-el-mapa-dice-lo-que-dice-el-yaml.md
+#              docs/decisiones/0004-el-mapa-de-la-vista-lo-coloca-el-plano.md,
+#              docs/decisiones/0005-el-mapa-dice-lo-que-dice-el-yaml.md y
+#              docs/decisiones/0057-el-estado-esperado-lo-dice-el-laboratorio.md
 
 # --- dar con el mapa del laboratorio ---------------------------------------
 # La raíz de mapas no se supone: se lee de la vista, que es quien la numera.
@@ -193,6 +197,34 @@
 - name: netxms · las interfaces que devolvió la vista
   ansible.builtin.set_fact:
     netxms_interfaces: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+# --- las bocas cableadas, con su estado esperado en arriba ------------------
+# La vista aprende el estado esperado de una interfaz cuando la descubre, y en un despliegue
+# la descubre mientras el invitado de enfrente aún está arrancando: la boca entra como
+# «esperada abajo» y, cuando el cable sube de verdad, el cambio se cuenta como inesperado y
+# el equipo entero se pone en crítico. Medido en `j`: la boca del servidor de una zona con el
+# enlace en `link-ok`, admin y oper en UP, y el switch en rojo sin nada roto.
+#
+# El laboratorio ya dice qué bocas llevan cable —los enlaces del plano—, así que se le dice a
+# la vista en vez de dejar que lo adivine. Sólo se escribe la diferencia, y el script lo
+# declara (`interior_cambia_salida`): un segundo `apply` no escribe.
+- name: netxms · las bocas que el laboratorio declara cableadas
+  ansible.builtin.set_fact:
+    netxms_bocas: >-
+      {{ lab | netlabs_netxms_bocas(equipos, netxms_censo, netxms_fichas, netxms_interfaces) }}
+
+- name: netxms · las bocas cableadas se esperan arriba
+  include_tasks: interior_ssh.yml
+  when: netxms_bocas | length > 0
+  vars:
+    interior_descripcion: "netxms · las {{ netxms_bocas | length }} bocas cableadas, esperadas arriba"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: true
+    interior_cambia_salida: true
+    interior_secreto: "{{ netxms_testigo }}"
+    interior_imprime: true
+    comando: "{{ netxms_api | netlabs_netxms_boca_espera_cmd(netxms_bocas) }}"
 
 # --- escribir el mapa que pide el plano ------------------------------------
 - name: netxms · leer lo que el mapa tiene dibujado

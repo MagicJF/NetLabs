@@ -499,6 +499,15 @@ Y un equipo de red que la vista no conozca —porque lleva otras credenciales, o
 registro no llegó— tampoco se dibuja: sale en `pendientes`. Un mapa al que le falta un router
 sin decirlo es un mapa que miente.
 
+**Cada boca cableada, esperada arriba.** El color de un equipo también depende de algo que no
+está en el mapa: el **estado esperado** de cada una de sus bocas. La vista lo aprende cuando
+descubre la interfaz, y en un despliegue la descubre mientras el invitado de enfrente todavía
+está arrancando —así que la boca entra como «esperada abajo» y, cuando el cable sube de verdad,
+el cambio se cuenta como inesperado y el equipo se pinta en crítico sin nada roto—. El
+laboratorio ya dice qué bocas llevan cable: son las puntas de sus enlaces. Por eso el motor se
+lo dice a la vista —`expectedState` en «arriba» para las bocas que un cable usa, y ninguna otra—
+y lo hace escribiendo sólo la diferencia (ADR 0057).
+
 **Un solo mapa, el del laboratorio.** El motor no da de alta los mapas de capa 2 ni de
 direcciones que dibuja el servidor con lo que sus equipos le cuentan: añaden ruido y no enseñan
 el plano. El mapa que se mantiene es el que el motor coloca a medida, y es el único que hay que

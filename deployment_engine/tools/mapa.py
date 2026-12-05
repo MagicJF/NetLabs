@@ -388,7 +388,7 @@ def _interfaz(interfaces: dict, rol: str, nombre: str) -> int:
     return int((interfaces.get(rol) or {}).get(nombre) or 0)
 
 
-def _interfaz_de(interfaces: dict, nodo: dict, punta) -> int:
+def interfaz_de(interfaces: dict, nodo: dict, punta) -> int:
     """El número de la interfaz de esa punta del cable, o 0 si la vista no la conoce.
 
     En un aparato RouterOS la boca se llama como la llama el aparato (`ether1`, o el
@@ -567,8 +567,8 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
         nombre_cable = str(nombres.get(una, {}).get(punta_a) or "")
         enlaces.append({
             "element1": elemento_de[una], "element2": elemento_de[otra],
-            "interface1": _interfaz_de(interfaces, nodo_de[una], punta_a),
-            "interface2": _interfaz_de(interfaces, nodo_de[otra], punta_z),
+            "interface1": interfaz_de(interfaces, nodo_de[una], punta_a),
+            "interface2": interfaz_de(interfaces, nodo_de[otra], punta_z),
             "type": 0, "flags": 0,
             "name": "",
             "connectorName1": _puerto(boca_a),
