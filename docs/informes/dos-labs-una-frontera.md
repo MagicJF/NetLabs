@@ -3,6 +3,12 @@
 *What changes — measured, not argued — when a company network is given an edge, a DMZ and
 a written policy. A companion to [`las-zonas-y-el-cortafuegos.md`](las-zonas-y-el-cortafuegos.md).*
 
+> This report is written in English **at the repository owner's request**, so it can be
+> defended before an audience that does not read Spanish. Everything it quotes —paths,
+> device names, literal command output— is kept exactly as the engine prints it. The rest
+> of the repository's prose (code comments, ADRs, lab notes) stays in Spanish, as
+> `AGENTS.md` requires; see PR #100 for the decision.
+
 ---
 
 ## Abstract
