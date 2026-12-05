@@ -1216,10 +1216,6 @@ def _plano_anidado(lab: dict) -> str:
         for numero, (boca, _) in enumerate(identity.patas_declaradas(nodo), start=1):
             etiqueta_de[(nodo["role"], boca)] = identity.etiqueta_de_pata(nodo, boca)
             ordinal_de[(nodo["role"], boca)] = numero
-    # Sólo un laboratorio con aparatos de catálogo tiene bocas con nombres anchos, y sólo
-    # entonces hay que colocar los rótulos aparte para que no se monten: un laboratorio sin
-    # `model` se dibuja exactamente como siempre, con sus rótulos pegados a su cable.
-    hay_aparatos = any(identity.tiene_modelo(nodo) for nodo in lab["nodes"])
 
     def _rotulo(rol: str, puerto) -> str:
         # La boca se dibuja abreviada si es una jaula (`sfp-sfpplus1` -> `sfp+1`): el
@@ -1746,14 +1742,20 @@ def _plano_anidado(lab: dict) -> str:
     # vecinos, o uno y el nombre del equipo de al lado, se montaban; cada uno se aparta a
     # lo largo de su propio carril, con pasos cortos, hasta encontrar un hueco limpio.
     ya_escrito = list(rotulos)
-    if hay_aparatos:
-        for rol in nombres:
-            # Renglón a renglón: el nombre va en cuerpo grande y las direcciones en
-            # pequeño, y el rótulo de una boca se montaba con la dirección del equipo de
-            # al lado —la caja del nombre, sola, no cubría esos renglones.
-            (cx, cy) = punto_de(rol)
-            ya_escrito += _cajas_de_la_etiqueta(cx, cy, _que_dice(por_nodo[rol]),
-                                                lados[rol], tipos[rol], deslices[rol])
+    for rol in nombres:
+        # Renglón a renglón: el nombre va en cuerpo grande y las direcciones en
+        # pequeño, y el rótulo de una boca se montaba con la dirección del equipo de
+        # al lado —la caja del nombre, sola, no cubría esos renglones. Vale también
+        # para un equipo sin modelo: su nombre ocupa igual, y un rótulo escrito encima
+        # deja el plano sin decir qué equipo es cuál.
+        (cx, cy) = punto_de(rol)
+        ya_escrito += _cajas_de_la_etiqueta(cx, cy, _que_dice(por_nodo[rol]),
+                                            lados[rol], tipos[rol], deslices[rol])
+    # El símbolo también ocupa, y se dibuja DESPUÉS de los rótulos de boca: uno que cae
+    # dentro de su equipo queda tapado por su fondo blanco y esa punta se queda sin
+    # identificar. Se cuenta el de todos —también el de la propia punta, que es donde el
+    # primer sitio natural suele caer— para que el rótulo salga a leer su número.
+    ya_escrito += list(simbolos.values())
     for rotulo in rotulos_de_boca:
         x, y, numero, arriba = rotulo
         texto = numero if isinstance(numero, str) else f"p{numero}"
@@ -1761,10 +1763,14 @@ def _plano_anidado(lab: dict) -> str:
         # Primero se prueba a lo largo del carril, del sitio natural hacia ambos lados;
         # y luego al otro lado del cable. Un cable hermano que baja en paralelo deja el
         # hueco de la derecha demasiado estrecho, y el rótulo se metía en él: escrito a
-        # la izquierda se lee sin apartarlo de su boca.
-        huecos = [(0.0, paso) for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44)]
-        huecos += [(-ancho - 9, paso)
-                   for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44)]
+        # la izquierda se lee sin apartarlo de su boca. Los dos costados se prueban en
+        # cada paso —no sólo a la altura natural— porque un cable VERTICAL deja su
+        # carril libre de arriba abajo: apartarse sólo en `y` no lo saca de la línea, y
+        # el rótulo seguía partido por su propio cable.
+        pasos = (0, -11, 11, -22, 22, -33, 33, -44, 44, -55, 55, -66, 66, -77, 77)
+        huecos = [(0.0, paso) for paso in pasos]
+        huecos += [(-ancho - 9, paso) for paso in pasos]
+        huecos += [(ancho + 9, paso) for paso in pasos]
         for dx, paso in huecos:
             caja = _caja_del_rotulo(x + dx, y + paso, numero, arriba)
             if any(_se_tocan(caja, otra) for otra in ya_escrito):

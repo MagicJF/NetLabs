@@ -664,6 +664,12 @@ def cajas_de_los_rotulos(svg, cuerpo=12.5):
     tacha deja el equipo sin identificar; las direcciones van en cuerpo menor y taparlas
     estrecha el dato, no el nombre. Con `cuerpo` se leen también esas direcciones, que es
     lo que hace falta cuando el plano las escribe como rótulo de un cable.
+
+    Las coordenadas se dejan como vienen: todo lo que se compara aquí —nombres, bocas,
+    símbolos y trazos— vive dentro del mismo `<g transform>`, así que están en el mismo
+    marco y sumarle la traslación a unas y no a otras las apartaba justo lo suficiente
+    para que ninguna comparación se tocase. Una comprobación que no puede fallar no
+    comprueba nada.
     """
     salida = []
     for m in re.finditer(r'<text x="([\d.-]+)" y="([\d.-]+)"([^>]*)>([^<]*)</text>', svg):
@@ -979,27 +985,67 @@ class TestLosCablesNoTachanElPlano(unittest.TestCase):
                                 f"{solape:.1f} px dibujados como una sola línea")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class ElCableVaPorLaRecta(unittest.TestCase):
     """Un cable sin nada en medio se dibuja de punta a punta, no en escuadra (ADR 0056)."""
-
-    def cables(self, nombre="i_acme_zonas_y_cortafuegos"):
-        lab = laboratorio(nombre)
-        svg = plano.plano(lab, "topologia")
-        return {a: c for a, c in re.findall(
-            r'<g class="cable" data-a="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)}
 
     def test_el_cable_entre_dos_areas_es_una_recta(self):
         """El cortafuegos y su switch se ven de un vistazo: una sola línea, sin codos.
 
         Rodeando, ese enlace daba la vuelta al plano —medido antes: 2,4 veces la
-        distancia recta—, y el ojo leía un camino que el cable no hace.
+        distancia recta—, y el ojo leía un camino que el cable no hace. No basta con
+        que haya un `<line`: se mide la geometría, un solo tramo y sin codo, y se
+        comprueba que la recta no tacha ni un símbolo ajeno ni un nombre, que es
+        justo lo que la escuadra estaba evitando.
         """
-        cables = [c for a, c in self.cables().items() if a in ("fwi2", "fwe1")]
-        self.assertTrue(any("<line" in c for c in cables),
-                        "ningún cable de los cortafuegos sale recto")
+        lab = laboratorio("i_acme_zonas_y_cortafuegos")
+        svg = plano.plano(lab, "topologia")
+        simbolos = cajas_de_los_simbolos(svg, lab)
+        nombres = cajas_de_los_rotulos(svg)
+        cortafuegos = [((a, z), tramos) for (a, z), tramos in tramos_de_los_cables(svg)
+                       if "fwe1" in (a, z) or "fwi2" in (a, z)]
+        self.assertGreaterEqual(len(cortafuegos), 4, "faltan cables de los cortafuegos")
+        for (a, z), tramos in cortafuegos:
+            with self.subTest(cable=f"{a}-{z}"):
+                self.assertEqual(1, len(tramos), f"el cable {a}-{z} sale con codos")
+                self.assertTrue(_tramos_en_recta(tramos),
+                                f"el cable {a}-{z} no va en línea recta")
+                for tramo in tramos:
+                    for rol, caja in simbolos.items():
+                        if rol in (a, z):
+                            continue
+                        self.assertIsNone(recorte(tramo, caja),
+                                          f"la recta {a}-{z} tacha el símbolo de {rol}")
+                    for x0, y0, x1, y1, texto in nombres:
+                        self.assertIsNone(recorte(tramo, (x0, y0, x1, y1)),
+                                          f"la recta {a}-{z} tacha el nombre {texto!r}")
+
+    def test_ningun_cable_recto_tacha_nada(self):
+        """La recta se elige sólo cuando el camino está libre; si no, se mide un fallo.
+
+        Una recta que atraviesa un símbolo o un nombre no es un atajo: es un cable que
+        pasa por dentro de un equipo y un nombre que deja de leerse. Se compara cada
+        tramo recto con las cajas de los símbolos ajenos y de los nombres de todo el
+        plano, no con su propia punta: el cable nace en ella y tocarla no tacha nada.
+        """
+        for lab in todos_los_laboratorios():
+            declaracion = laboratorio(lab)
+            svg = plano.plano(declaracion, "topologia")
+            simbolos = cajas_de_los_simbolos(svg, declaracion)
+            nombres = cajas_de_los_rotulos(svg)
+            for (a, z), tramos in tramos_de_los_cables(svg):
+                if not _tramos_en_recta(tramos):
+                    continue
+                for tramo in tramos:
+                    for rol, caja in simbolos.items():
+                        if rol in (a, z):
+                            continue
+                        with self.subTest(laboratorio=lab, cable=f"{a}-{z}", equipo=rol):
+                            self.assertIsNone(recorte(tramo, caja),
+                                              f"la recta {a}-{z} tacha el símbolo de {rol}")
+                    for x0, y0, x1, y1, texto in nombres:
+                        with self.subTest(laboratorio=lab, cable=f"{a}-{z}", nombre=texto):
+                            self.assertIsNone(recorte(tramo, (x0, y0, x1, y1)),
+                                              f"la recta {a}-{z} tacha el nombre {texto!r}")
 
     def test_la_escuadra_sigue_para_esquivar(self):
         """La recta no se impone: si hay algo en medio, el cable sigue rodeando.
@@ -1232,6 +1278,25 @@ class TestLosRotulosDeBocaNoLosTachaUnCable(unittest.TestCase):
                         self.assertIsNone(
                             recorte(tramo, (x0, y0, x1, y1)),
                             f"un cable tacha el rótulo {texto!r}")
+
+    def test_ningun_rotulo_de_boca_queda_dentro_de_un_simbolo(self):
+        """El número de una boca no se esconde bajo el dibujo de un equipo.
+
+        Los símbolos se pintan DESPUÉS de los rótulos y con fondo blanco: uno que cae
+        dentro de una caja queda tapado y esa punta se queda sin identificar. Vale para
+        el símbolo del propio equipo —el sitio natural del rótulo suele caer dentro— y
+        para el del vecino, que es al que llega el cable del otro lado.
+        """
+        for lab in todos_los_laboratorios():
+            declaracion = laboratorio(lab)
+            svg = plano.plano(declaracion, "topologia")
+            simbolos = cajas_de_los_simbolos(svg, declaracion)
+            for caja in cajas_de_los_rotulos(svg, cuerpo=9):
+                texto = caja[4]
+                for rol, simbolo in simbolos.items():
+                    with self.subTest(laboratorio=lab, rotulo=texto, equipo=rol):
+                        self.assertFalse(se_pisan(caja[:4], simbolo),
+                                         f"el símbolo de {rol} tapa la boca {texto!r}")
 
 
 class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
@@ -1654,3 +1719,9 @@ class CadaCableRotulaSusDosBocas(unittest.TestCase):
         salidas = [red for red in lab["networks"] if red.get("exit")]
         self.assertEqual(len(rotulos), 2 * len(lab["links"]) + len(salidas),
                          "el plano rotula bocas que no son las de un cable dibujado")
+
+
+if __name__ == "__main__":
+    # Al final del fichero: en mitad, `unittest.main()` arrancaba la ejecución directa
+    # antes de definir las clases de debajo y las dejaba sin correr sin que nada lo dijera.
+    unittest.main()
