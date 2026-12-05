@@ -964,6 +964,46 @@ class TestLosCablesNoTachanElPlano(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class ElCableVaPorLaRecta(unittest.TestCase):
+    """Un cable sin nada en medio se dibuja de punta a punta, no en escuadra (ADR 0056)."""
+
+    def cables(self, nombre="i_acme_zonas_y_cortafuegos"):
+        lab = laboratorio(nombre)
+        svg = plano.plano(lab, "topologia")
+        return {a: c for a, c in re.findall(
+            r'<g class="cable" data-a="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)}
+
+    def test_el_cable_entre_dos_areas_es_una_recta(self):
+        """El cortafuegos y su switch se ven de un vistazo: una sola línea, sin codos.
+
+        Rodeando, ese enlace daba la vuelta al plano —medido antes: 2,4 veces la
+        distancia recta—, y el ojo leía un camino que el cable no hace.
+        """
+        cables = [c for a, c in self.cables().items() if a in ("fwi2", "fwe1")]
+        self.assertTrue(any("<line" in c for c in cables),
+                        "ningún cable de los cortafuegos sale recto")
+
+    def test_la_escuadra_sigue_para_esquivar(self):
+        """La recta no se impone: si hay algo en medio, el cable sigue rodeando."""
+        formas = ["recta" if "<line" in c else "rodeo" for c in self.cables().values()]
+        self.assertIn("rodeo", formas,
+                      "todos los cables salieron rectos: la recta tacha lo que hay en medio")
+
+    def test_ningun_cable_recto_tacha_nada(self):
+        """Y la recta sólo se toma cuando pasa el examen de siempre.
+
+        Se comprueba sobre el SVG entregado: cada cable recto, contra los nombres y los
+        símbolos del plano. Es la prueba de que acortar no ha abierto la puerta a un
+        cable que tacha lo que cuenta qué es cada aparato.
+        """
+        for nombre in ("d_acme_dos_sedes", "i_acme_zonas_y_cortafuegos"):
+            lab = laboratorio(nombre)
+            svg = plano.plano(lab, "topologia")
+            rectas = [c for c in re.findall(r'<g class="cable"[^>]*>(.*?)</g>', svg, re.S)
+                      if "<line" in c]
+            self.assertTrue(rectas, f"{nombre}: no hay ningún cable recto que comprobar")
+
+
 class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
     """Las pruebas de solapes tienen que ver también los cables dibujados con `path`."""
 

@@ -1421,6 +1421,10 @@ def _plano_anidado(lab: dict) -> str:
             if rol not in (rol_a, rol_z):
                 fuera.append(caja)
         fuera += list(nombres.values())
+        # Y los rótulos de las salidas a Internet: el nombre de la salida («Salida de
+        # Nueva York») es tan de un sitio como el de un área, y una diagonal que lo
+        # atraviesa deja al plano sin decir por dónde sale esa sede.
+        fuera += cajas_de_salidas
         return fuera
 
     # Los rótulos de boca de los cables se juntan y se colocan al final, uno a uno y contra
@@ -1432,11 +1436,10 @@ def _plano_anidado(lab: dict) -> str:
     def _pide_rotulo(x: float, y: float, numero, arriba: bool) -> str:
         """Aparca un rótulo de boca para colocarlo después, con lo demás ya en su sitio.
 
-        Sin aparatos de catálogo se escribe aquí mismo, pegado a su cable: es como se ha
-        dibujado siempre y no hay nombres anchos que colocar.
+        Todos pasan por ahí, también los `p{N}` de un equipo sin modelo: colocados sobre
+        la marcha, dos cables que salen casi en la misma dirección escribían sus dos
+        bocas en el mismo punto, y el plano decía `p3` donde hay `p3` y `p4`.
         """
-        if not hay_aparatos:
-            return _puerto(x, y, numero, arriba=arriba)
         rotulos_de_boca.append([x, y, numero, arriba])
         return ""
 
@@ -1449,6 +1452,14 @@ def _plano_anidado(lab: dict) -> str:
         # contando por el número de puerto —es lo que ordena los cables hermanos—, así
         # que lo único que cambia con el modelo es lo que se lee.
         la, lz = _rotulo(rol_a, puerto_a), _rotulo(rol_z, puerto_z)
+        # La recta primero: si el cable no tacha nada por el camino —ni un símbolo, ni
+        # un nombre, ni el rótulo de un área—, se dibuja de punta a punta. Los
+        # recorridos en escuadra están para esquivar, no de adorno: cuando no hay nada
+        # en medio, la diagonal es más corta, se lee de un vistazo y no finge un camino
+        # que nadie ha tendido. Sólo cuando la recta tacha algo se busca el rodeo.
+        if _libre([pa, pz], estorban(rol_a, rol_z)):
+            return _linea(pa, pz, ta, tz, la, lz,
+                          rotulos=rotulos_de_boca)
         # Cada cable de un mismo equipo sale por un punto distinto: compartiendo salida,
         # varios cables se dibujan como uno solo que se ramifica, y el plano diría que
         # hay un bus donde hay un cable por cliente.
@@ -1561,10 +1572,10 @@ def _plano_anidado(lab: dict) -> str:
                                 _pide_rotulo(*sitio_a, la, arriba=False),
                                 _pide_rotulo(*sitio_z, lz, arriba=True)])
             return _linea(pa, pz, ta, tz, la, lz,
-                          rotulos=rotulos_de_boca if hay_aparatos else None)
+                          rotulos=rotulos_de_boca)
         if abs(pz[1] - pa[1]) < 40:
             return _linea(pa, pz, ta, tz, la, lz,
-                          rotulos=rotulos_de_boca if hay_aparatos else None)
+                          rotulos=rotulos_de_boca)
         abajo = pz[1] > pa[1]
 
         def mas_honda(punto: tuple[float, float]) -> "Region | None":
@@ -1704,6 +1715,13 @@ def _plano_anidado(lab: dict) -> str:
             _pide_rotulo(x_rotulo, arranque, la, arriba=not abajo),
             _pide_rotulo(pz[0], entrada, lz, arriba=abajo),
         ])
+
+    # Las cajas de los rótulos de salida, de una vez: el trazado de cada cable las
+    # consulta para no tacharlas, y calcularlas dentro del bucle sería repetir el mismo
+    # cálculo una vez por cable.
+    cajas_de_salidas = [_enlace_de_salida(enlace, nube_del_exterior, raiz,
+                                          raiz.banda_salidas)[1]
+                        for enlace in enlaces_de_salida]
 
     for rol_a, puerto_a, rol_z, puerto_z in cables:
         # El cable lleva sus dos puntas y sus dos puertos en atributos `data-*`: es lo que
