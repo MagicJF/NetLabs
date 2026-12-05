@@ -1,0 +1,323 @@
+# A small business, built from zero — six people, one office, one door.
+#
+# This lab exists to be READ as much as to be deployed. It is the first one written in
+# English, and the first one built by asking "what does this company actually own?"
+# before "what can the engine do?". Nothing here is copied from another lab: the
+# equipment was chosen after the requirement, not the other way round.
+#
+#   Internet (172.30.60.0/24 — the site's exit; .1 is the wall socket)
+#        |
+#        |  ether1
+#     rte1  RB5009UG+S+IN — routes. Nothing else.
+#        |  sfp-sfpplus1  (a DAC cable: the uplink is 10G, not a ninth copper port)
+#     swc1  CRS310-8G+2S+IN — switches. Nothing else.
+#        |  ether1..ether8
+#        +-- wsp1 … wsp6   six desks, DHCP with a fixed reservation each
+#        +-- svs1          the shared box: files (Samba) and intranet (nginx),
+#        |                 static 10.110.10.11
+#        +-- ether8        NOT a lab port: it carries the management cable (OOB)
+#
+# ONE DEVICE, ONE JOB. The router does not switch: it has a single leg on the office
+# LAN, and every cable that joins two desks passes through swc1. The switch does not
+# route: all of its ports are the same broadcast domain, and it has no interface on the
+# internet side. The server is a host, not a network device: it runs two services —
+# files and the intranet page — and the next iteration of this lab is where that box
+# gets split in two, when there is a reason to split it.
+#
+# WHY THE SWITCH IS A CRS310 AND NOT A 24-PORT BOX. The engine reserves the LAST copper
+# port of a modelled device for its management cable (ether8 here), so this switch
+# offers seven copper ports to the office plus two 10G cages. Six desks and one server
+# fill exactly seven. A 24-port switch would fit too and would be a lie about the
+# company: nobody buys 24 ports for seven devices.
+#
+# NO SECURITY, ON PURPOSE. There is not a single `firewall` area in this file: no
+# rules, no zones, no VLANs, no DMZ. Every desk can reach every other desk, both
+# servers and the internet. The only translation in the file is the outbound NAT on
+# `rte1`, and it is not a decision about who may pass — it is the only way a private
+# address reaches the world. The next iteration of this lab is where a firewall would
+# be added; keeping this one honest is what will make that difference measurable.
+#
+# THE DOOR. `internet` is the site's exit segment (172.30.60.0/24). Its gateway,
+# 172.30.60.1, is the hypervisor's own translation to the real internet: from inside
+# this lab, that address IS the wall socket. `rte1` sends everything it does not know
+# there, and translates the office network on the way out.
+#
+# WHAT IS DERIVED AND WHAT IS DECLARED. Nothing numeric is declared twice: the vmids,
+# the MACs, the management addresses, the name of every cable and the description of
+# every guest are derived from the role and from what already exists in the cluster.
+# What a human decides —which person sits at which desk, which address the servers
+# keep, which services run— is declared here and nowhere else.
+
+lab: k_small_business
+
+address_spaces:
+  - 10.110.0.0/16        # this company's own space; disjoint from every other lab
+
+networks:
+  # The door. `exit: true` tells the engine this is where the lab leaves the building,
+  # so it is drawn as a cloud and it is the segment the exit probe reports on.
+  - {name: salida_wan, address: 172.30.60.0/24, title: Internet, shape: cloud, exit: true}
+  # The office. One wire, one broadcast domain, no VLANs: everybody hears everybody.
+  - {name: oficina, address: 10.110.10.0/24, title: Office}
+
+por_defecto:
+  # Said once for every class of device. A node that declares its own value wins.
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  router:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  workstation:
+    configure:
+      agente: {enabled: true}
+      # The desks are the clients of the office share: without a SMB client there is
+      # no way to prove —from a desk, not from the server— that the share can be
+      # written to, which is the only claim that matters about it.
+      packages:
+        - smbclient
+  server:
+    configure:
+      agente: {enabled: true}
+
+nodes:
+  # --- the door ---------------------------------------------------------------
+  # One leg outside, one leg inside. That is the whole job: no bridge between them
+  # (that would be switching), no DHCP reservation living anywhere else (the engine
+  # writes the fixed leases here because this is the only RouterOS device serving the
+  # office), and no rule deciding who passes.
+  - role: rte1
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: salida_wan, sfp-sfpplus1: oficina}
+    address: 172.30.60.2/24
+    configure:
+      addresses:
+        - {network: salida_wan, address: 172.30.60.2/24}
+        - {network: oficina, address: 10.110.10.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 172.30.60.1}
+      nat:
+        - {out: salida_wan}
+      dhcp_server:
+        - {network: oficina, pool: 10.110.10.100-10.110.10.199, gateway: 10.110.10.1}
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+
+  # --- the switch -------------------------------------------------------------
+  # Eight copper ports for seven fixed devices and one spare, and the uplink on the
+  # first 10G cage. A switch has no address of its own on the LAN: its management leg
+  # is derived (OOB) and lives outside every bridge, so it cannot leak into the office.
+  - role: swc1
+    stage: 2
+    after: [rte1]
+    resources: {cores: 1, memory: 128, disk: 1}
+    networks:
+      ether1: oficina
+      ether2: oficina
+      ether3: oficina
+      ether4: oficina
+      ether5: oficina
+      ether6: oficina
+      ether7: oficina
+      sfp-sfpplus1: oficina
+
+  # --- six desks --------------------------------------------------------------
+  # `address: dhcp` plus `reserve:` means "this person always gets this address, but
+  # nobody has to configure it by hand". The reservation is written by the engine into
+  # the router's DHCP server, keyed by the MAC the engine derived for the guest.
+  #
+  # wsp1 Antonio (CEO)   wsp2 Arnau   wsp3 Mouad   wsp4 Yu Zhou   wsp5 Joan
+  # wsp6 — spare desk, kept ready for the next hire (name it when they arrive).
+  - role: wsp1
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.21
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Antonio, who runs the company.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  - role: wsp2
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.22
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Arnau.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  - role: wsp3
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.23
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Mouad.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  - role: wsp4
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.24
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Yu Zhou.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  - role: wsp5
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.25
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Joan.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  - role: wsp6
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.110.10.26
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            Spare desk: configured, plugged in and ready for the next hire.
+            Office: 10.110.10.0/24 · gateway and DHCP: 10.110.10.1 (rte1)
+            Files: \\10.110.10.11\shared · Intranet: http://10.110.10.11/
+
+  # --- the server -------------------------------------------------------------
+  # One box, two services: the shared folder (Samba) and the intranet page (nginx).
+  # Static address, because a server is found by address —by a mounted drive, by a
+  # bookmark, by a backup job— and not by whichever lease it happened to get today.
+  #
+  # The share is open on purpose: this lab has no security layer yet, so `guest ok`
+  # is not an oversight, it is the state of the world we are drawing. The next lab is
+  # where "who may read this" becomes a line somewhere.
+  - role: svs1
+    stage: 3
+    after: [swc1]
+    resources: {cores: 1, memory: 512, disk: 4}
+    networks: [oficina]
+    address: 10.110.10.11/24
+    configure:
+      packages:
+        - samba
+        - nginx
+      files:
+        # A static host cannot learn its resolver over DHCP, so it is written down.
+        - path: /etc/resolv.conf
+          content: |
+            # Resolver for a static host: it is not learned over DHCP.
+            nameserver 10.110.10.1
+        - path: /etc/samba/smb.conf
+          restart: smbd
+          content: |
+            [global]
+               workgroup = OFICINA
+               server string = File server
+               map to guest = Bad User
+               dns proxy = no
+
+            [shared]
+               path = /srv/shared
+               browseable = yes
+               read only = no
+               guest ok = yes
+        - path: /var/www/intranet/index.html
+          content: |
+            <!doctype html>
+            <html lang="en">
+              <head><meta charset="utf-8"><title>Office intranet</title></head>
+              <body>
+                <h1>Small business intranet</h1>
+                <p>This page is served by <code>svs1</code> at 10.110.10.11.</p>
+                <p>The office network is 10.110.10.0/24. The door is <code>rte1</code>,
+                   at 10.110.10.1.</p>
+                <p>The shared folder is on the same box: <code>\\10.110.10.11\shared</code>.</p>
+              </body>
+            </html>
+        - path: /etc/nginx/sites-available/default
+          restart: nginx
+          content: |
+            server {
+                listen 80 default_server;
+                listen [::]:80 default_server;
+                root /var/www/intranet;
+                index index.html;
+                server_name _;
+            }
+        - path: /srv/shared/README.txt
+          content: |
+            Shared folder of the office.
+      # `read only = no` is a promise about the service; the folder's owner and mode
+      # are a promise about the filesystem, and Samba does not make one follow from
+      # the other. The guest identity (`nobody`) writes here, so the folder is
+      # declared with that owner and a group-writable mode: a plain `mkdir` left it
+      # `root:root 0755` and the desks could read the README but not save anything.
+      directories:
+        - {path: /srv/shared, owner: nobody, group: nogroup, mode: "0775"}
+      services: {smbd: true, nginx: true}
+
+# Every cable, by its two ends. The engine turns each one into a dumb bridge on the
+# hypervisor named after the lab and both endpoints, so two labs never share a wire.
+links:
+  # The door itself: outside on ether1 of the router, and the uplink on the 10G cage
+  # of both devices — a DAC cable, which is why the switch does not need a ninth
+  # copper port for it.
+  - a: {node: rte1, port: sfp-sfpplus1}
+    z: {node: swc1, port: sfp-sfpplus1}
+  - a: {node: swc1, port: ether1}
+    z: {node: wsp1, port: 1}
+  - a: {node: swc1, port: ether2}
+    z: {node: wsp2, port: 1}
+  - a: {node: swc1, port: ether3}
+    z: {node: wsp3, port: 1}
+  - a: {node: swc1, port: ether4}
+    z: {node: wsp4, port: 1}
+  - a: {node: swc1, port: ether5}
+    z: {node: wsp5, port: 1}
+  - a: {node: swc1, port: ether6}
+    z: {node: wsp6, port: 1}
+  - a: {node: swc1, port: ether7}
+    z: {node: svs1, port: 1}
+    # ether8 of swc1 stays unwired on purpose: it is the switch's management port.

@@ -1,35 +1,35 @@
 {
-  "strictness": 3,
-  "commentTypes": [
-    "logic",
-    "syntax",
-    "style"
-  ],
-  "autoReview": [
-    "open",
-    "push",
-    "rebase"
-  ],
-  "triggerOnDrafts": false,
-  "statusCheck": true,
-  "statusCommentsEnabled": true,
-  "shouldUpdateDescription": false,
-  "updateSummaryOnly": false,
-  "includeIssuesTable": true,
-  "includeConfidenceScore": true,
-  "fixWithAI": true,
-  "ignorePatterns": "logs/**\n**/__pycache__/**\n*.pyc\n.venv/**",
-  "instructions": "Este repositorio se escribe en español: identificadores, comentarios y documentos. Los comentarios del código explican POR QUÉ, no QUÉ hace la línea; un comentario que repite el código es un hallazgo. Cada herramienta del motor declara en su cabecera PROPÓSITO, INVARIANTES, LÍMITES y VER. Los planos de red son SVG en texto, generados por deployment_engine/tools/plano.py a partir de la declaración del laboratorio, y van en DOS sitios que salen del mismo dibujo en la misma pasada: dentro de la página `.md` y en su fichero `<lab>-topologia.svg`. La carpeta de un laboratorio sólo declara eso: su `.yml`, su `.md` y su `<lab>-topologia.svg`; no se generan PNG ni otros ficheros de imagen, y el mapa de la vista (NetXMS) usa la misma colocación, así que no propongas dibujar el plano con otra herramienta ni duplicar la geometría en otro sitio. Un plano que no coincida con lo que la declaración produce hoy sí es un hallazgo, y `./netlabs check` lo comprueba; que el dibujo cambie porque cambia el generador no lo es, si el generador mejora para todos los laboratorios. No propongas dependencias nuevas sin necesidad: el motor sólo usa la biblioteca estándar, PyYAML y Ansible.",
-  "customContext": {
-    "files": [
-      {
-        "path": "AGENTS.md",
-        "description": "Reglas del repositorio: cómo se nombra, cómo se comprueba y qué se commitea."
-      },
-      {
-        "path": "docs/diseno.md",
-        "description": "El diseño del motor y sus invariantes."
-      }
-    ]
-  }
+ "strictness": 3,
+ "commentTypes": [
+  "logic",
+  "syntax",
+  "style"
+ ],
+ "autoReview": [
+  "open",
+  "push",
+  "rebase"
+ ],
+ "triggerOnDrafts": false,
+ "statusCheck": true,
+ "statusCommentsEnabled": true,
+ "shouldUpdateDescription": false,
+ "updateSummaryOnly": false,
+ "includeIssuesTable": true,
+ "includeConfidenceScore": true,
+ "fixWithAI": true,
+ "ignorePatterns": "logs/**\n**/__pycache__/**\n*.pyc\n.venv/**",
+ "instructions": "El motor, sus comentarios, los ADR y los commits se escriben en español; la página de un laboratorio se escribe en el idioma que pida quien encarga ese laboratorio, y `k_small_business` está en inglés por decisión de su dueño: su prosa y sus comentarios en inglés no son un hallazgo. Los comentarios del código explican POR QUÉ, no QUÉ hace la línea; un comentario que repite el código es un hallazgo. Cada herramienta del motor declara en su cabecera PROPÓSITO, INVARIANTES, LÍMITES y VER. Los planos de red son SVG en texto, generados por deployment_engine/tools/plano.py a partir de la declaración del laboratorio, y van en DOS sitios que salen del mismo dibujo en la misma pasada: dentro de la página `.md` y en su fichero `<lab>-topologia.svg`. La carpeta de un laboratorio sólo declara eso: su `.yml`, su `.md` y su `<lab>-topologia.svg`; no se generan PNG ni otros ficheros de imagen, salvo la foto que el dueño pida expresamente, que vive en `docs/img/` y nunca dentro de la carpeta del laboratorio, y el mapa de la vista (NetXMS) usa la misma colocación, así que no propongas dibujar el plano con otra herramienta ni duplicar la geometría en otro sitio. Un plano que no coincida con lo que la declaración produce hoy sí es un hallazgo, y `./netlabs check` lo comprueba; que el dibujo cambie porque cambia el generador no lo es, si el generador mejora para todos los laboratorios. No propongas dependencias nuevas sin necesidad: el motor sólo usa la biblioteca estándar, PyYAML y Ansible.",
+ "customContext": {
+  "files": [
+   {
+    "path": "AGENTS.md",
+    "description": "Reglas del repositorio: cómo se nombra, cómo se comprueba y qué se commitea."
+   },
+   {
+    "path": "docs/diseno.md",
+    "description": "El diseño del motor y sus invariantes."
+   }
+  ]
+ }
 }

@@ -81,7 +81,8 @@ SNMP_V3_CIFRADO = ("DES", "AES")
 AREAS = {
     "routeros": {"addresses", "routes", "nat", "dns", "dhcp_server", "services", "users", "snmp",
                  "firewall"},
-    "linux": {"repositories", "packages", "files", "commands", "services", "agente"},
+    "linux": {"repositories", "packages", "directories", "files", "commands",
+              "services", "agente"},
 }
 
 # El agente de la vista en los nodos finales Linux (P2, ADR 0019). Un nodo final no
@@ -2068,6 +2069,41 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
         for item in body:
             if not isinstance(item, str) or not item:
                 raise LabError(f"cada paquete de {role!r} tiene que ser un nombre no vacío")
+    elif area == "directories":
+        # Un fichero declarado fija su contenido y, si quiere, su modo; una carpeta
+        # necesita lo mismo pero no tiene contenido, y crearla con un comando de una
+        # sola vez dejaba los permisos a merced de la umask del invitado. Se declara
+        # aquí para que el modo y el dueño se comparen y se corrijan en cada pasada,
+        # también en una carpeta que ya existía.
+        _require_list(role, area, body)
+        for item in body:
+            if not isinstance(item, dict) or "path" not in item \
+                    or set(item) - {"path", "mode", "owner", "group"}:
+                raise LabError(
+                    f"cada carpeta de {role!r} es {{path, mode?, owner?, group?}}"
+                )
+            if not isinstance(item["path"], str) or not item["path"].startswith("/"):
+                raise LabError(f"la ruta de una carpeta de {role!r} tiene que ser absoluta")
+            if not {"mode", "owner", "group"} & set(item):
+                raise LabError(
+                    f"la carpeta {item['path']!r} de {role!r} no declara ni modo, ni "
+                    "dueño, ni grupo: no hay nada que converger"
+                )
+            if "mode" in item and (not isinstance(item["mode"], str)
+                                   or not re.fullmatch(r"[0-7]{3,4}", item["mode"])):
+                raise LabError(
+                    f"el 'mode' de {item['path']!r} de {role!r} tiene que ser octal, "
+                    "por ejemplo '0775'"
+                )
+            # `chown` usa los dos puntos como separador entre dueño y grupo: un nombre
+            # que los lleve dentro cambiaría el sentido de la orden sin avisar.
+            for campo in ("owner", "group"):
+                if campo in item and (not isinstance(item[campo], str) or not item[campo]
+                                      or ":" in item[campo] or " " in item[campo]):
+                    raise LabError(
+                        f"el '{campo}' de {item['path']!r} de {role!r} tiene que ser un "
+                        "nombre sin espacios ni dos puntos"
+                    )
     elif area == "files":
         _require_list(role, area, body)
         # Las claves son un vocabulario cerrado: `desprende`, cuando el servicio que relee

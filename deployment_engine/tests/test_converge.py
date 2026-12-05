@@ -770,6 +770,58 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertEqual(estado["files"]["/etc/x.conf"], "abc123")
         self.assertEqual(estado["files"]["/etc/y.conf"], "-")
 
+    def test_una_carpeta_con_el_modo_y_dueno_declarados_no_se_toca(self):
+        # Lo que el laboratorio declara —dueño y permisos— ya está: el segundo apply
+        # no llama a `chmod` ni a `chown`.
+        nodo = self.nodo(directories=[{"path": "/srv/shared", "owner": "nobody",
+                                       "group": "nogroup", "mode": "0775"}])
+        actual = {"hostname": "netxms", "dirs": {
+            "/srv/shared": {"mode": "775", "owner": "nobody", "group": "nogroup"}}}
+        self.assertEqual(converge.linux_ops(nodo, actual), [])
+
+    def test_una_carpeta_que_ya_existe_con_otros_permisos_se_corrige(self):
+        # `install -d` no cambia el modo de una carpeta que ya está: el caso que dejaba
+        # a los invitados de Samba sin poder escribir era una carpeta vieja con
+        # `root:root 0755`. Se corrige igual, sin depender de `creates` ni de la umask.
+        nodo = self.nodo(directories=[{"path": "/srv/shared", "owner": "nobody",
+                                       "group": "nogroup", "mode": "0775"}])
+        actual = {"hostname": "netxms", "dirs": {
+            "/srv/shared": {"mode": "755", "owner": "root", "group": "root"}}}
+        ops = converge.linux_ops(nodo, actual)
+        self.assertEqual(len(ops), 1)
+        self.assertIn("chmod 0775 /srv/shared", ops[0]["cmd"][2])
+        self.assertIn("chown nobody:nogroup /srv/shared", ops[0]["cmd"][2])
+        self.assertEqual(ops[0]["effect"], "directorio /srv/shared")
+
+    def test_una_carpeta_que_no_existe_se_crea_con_su_modo(self):
+        nodo = self.nodo(directories=[{"path": "/srv/shared", "mode": "0775"}])
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "dirs": {}})
+        self.assertEqual(len(ops), 1)
+        self.assertIn("install -d /srv/shared", ops[0]["cmd"][2])
+
+    def test_la_carpeta_va_antes_que_el_fichero_que_contiene(self):
+        # Un fichero declarado dentro crea su carpeta con los permisos de fábrica; si
+        # la carpeta se declaró con otros, el orden decide quién manda. Primero el
+        # sitio, después lo que va en él.
+        nodo = self.nodo(
+            directories=[{"path": "/srv/shared", "mode": "0775"}],
+            files=[{"path": "/srv/shared/README.txt", "content": "hola\n"}],
+        )
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "dirs": {}, "files": {}})
+        self.assertEqual([o["effect"].split()[0] for o in ops], ["directorio", "fichero"])
+
+    def test_el_sondeo_pregunta_por_las_carpetas_declaradas(self):
+        nodo = self.nodo(directories=[{"path": "/srv/shared", "mode": "0775"}])
+        self.assertIn("for d in /srv/shared; do", converge.linux_probe(nodo))
+
+    def test_el_estado_lee_modo_y_dueno_de_cada_carpeta(self):
+        texto = "DIR:/srv/shared:775:nobody:nogroup\nDIR:/srv/otra:-\n"
+        estado = converge.linux_state(texto)
+        self.assertEqual(estado["dirs"]["/srv/shared"],
+                         {"mode": "775", "owner": "nobody", "group": "nogroup"})
+        # Una carpeta que no existe no entra en el estado: se crea, no se compara.
+        self.assertNotIn("/srv/otra", estado["dirs"])
+
     def test_la_puerta_de_root_no_lleva_la_contrasena_en_el_comando(self):
         argv = converge.linux_access_cmd("ssh-ed25519 AAAA prueba", "s3cr3t")
         self.assertEqual(argv[:2], ["sh", "-c"])

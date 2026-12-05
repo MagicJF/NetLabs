@@ -1397,6 +1397,52 @@ class ElReinicioDeUnFichero(unittest.TestCase):
             identity.validate(lab, entorno())
 
 
+class LasCarpetasDeUnNodoLinux(unittest.TestCase):
+    """Una carpeta declarada fija su dueño y sus permisos, y se corrige cada pasada.
+
+    Crearla con un comando de una sola vez dejaba el modo a merced de la umask del
+    invitado: los invitados de un recurso Samba podían leer pero no escribir.
+    """
+
+    def laboratorio_base(self):
+        return copy.deepcopy(laboratorio("a_bootstrap"))
+
+    def test_una_carpeta_con_modo_y_dueno_se_acepta(self):
+        lab = self.laboratorio_base()
+        lab["nodes"][0]["configure"]["directories"] = [
+            {"path": "/srv/shared", "owner": "nobody", "group": "nogroup", "mode": "0775"}]
+        identity.validate(lab, entorno())  # no levanta: la carpeta está bien declarada
+
+    def test_un_modo_que_no_es_octal_se_rechaza(self):
+        lab = self.laboratorio_base()
+        lab["nodes"][0]["configure"]["directories"] = [
+            {"path": "/srv/shared", "mode": "u+rwx"}]
+        with self.assertRaisesRegex(identity.LabError, "octal"):
+            identity.validate(lab, entorno())
+
+    def test_un_dueno_con_dos_puntos_se_rechaza(self):
+        # `chown` lee los dos puntos como separador entre dueño y grupo: un nombre que
+        # los lleve dentro cambiaría el sentido de la orden.
+        lab = self.laboratorio_base()
+        lab["nodes"][0]["configure"]["directories"] = [
+            {"path": "/srv/shared", "owner": "nobody:nogroup"}]
+        with self.assertRaisesRegex(identity.LabError, "dos puntos"):
+            identity.validate(lab, entorno())
+
+    def test_una_carpeta_sin_nada_que_converger_se_rechaza(self):
+        lab = self.laboratorio_base()
+        lab["nodes"][0]["configure"]["directories"] = [{"path": "/srv/shared"}]
+        with self.assertRaisesRegex(identity.LabError, "nada que converger"):
+            identity.validate(lab, entorno())
+
+    def test_una_clave_de_mas_en_una_carpeta_se_rechaza(self):
+        lab = self.laboratorio_base()
+        lab["nodes"][0]["configure"]["directories"] = [
+            {"path": "/srv/shared", "mode": "0775", "recursivo": True}]
+        with self.assertRaisesRegex(identity.LabError, "mode\\?, owner\\?, group\\?"):
+            identity.validate(lab, entorno())
+
+
 class LaEscuchaDeLosRegistrosSegunElEntorno(unittest.TestCase):
     """Que la vista escuche los registros se declara en el entorno y se revisa donde está escrito.
 
