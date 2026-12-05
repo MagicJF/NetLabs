@@ -2293,24 +2293,16 @@ def _codo(puntos: list[tuple[float, float]], discontinua: bool = False) -> str:
 # se lee un plano de cableado y como se distingue un cruce de un empalme. Sin él, dos
 # cables que se cruzan en ángulo recto parecen uno solo que gira.
 _PUENTE_RADIO = 4.5
-_CABLE_RX = re.compile(r'(<g class="cable"[^>]*>)(<(?:polyline|line)\b[^>]*/>)(</g>)')
-
-
-def _puntos_del_trazo(trazo: str) -> list[tuple[float, float]]:
-    """Las puntas de un cable, sea un `polyline` de varios tramos o un `line` recto.
-
-    Un cable recto se escribe con `line` desde que la recta manda (ADR 0056), y sin
-    leerlo el cálculo de puentes se quedaba mirando sólo los politrazos: los cruces
-    entre rectas no se puenteaban y dos cables que se cortan parecían uno que gira.
-    """
-    m = re.search(r'points="([^"]*)"', trazo)
-    if m:
-        return [tuple(map(float, q.split(","))) for q in m.group(1).split()]
-    valores = re.findall(r'(?:x1|y1|x2|y2)="([-\d.]+)"', trazo)
-    if len(valores) == 4:
-        return [(float(valores[0]), float(valores[1])),
-                (float(valores[2]), float(valores[3]))]
-    return []
+# Un cable es SIEMPRE un grupo `cable`, pero su trazo no siempre es un `polyline`:
+# `cable_entre` escribe `line` cuando el cable va recto y añade los rótulos de boca
+# dentro del grupo cuando no hay modelos de catálogo. Exigir un `polyline` exclusivo
+# dejaba esos cables sin mirar —y, peor, sin guardar en `vistas`—, así que los
+# posteriores no veían sus cruces y quedaban como posibles empalmes. Se lee el grupo
+# entero y se sustituye SÓLO su trazo, para no perder los rótulos que lo acompañan.
+_CABLE_RX = re.compile(r'(<g class="cable"[^>]*>)(.*?)(</g>)', re.S)
+_TRAZO_RX = re.compile(
+    r'<polyline points="([^"]*)"[^>]*/>'
+    r'|<line x1="([\d.eE+-]+)" y1="([\d.eE+-]+)" x2="([\d.eE+-]+)" y2="([\d.eE+-]+)"[^>]*/>')
 
 
 def _tramos_de(puntos: list[tuple[float, float]]):
@@ -2397,7 +2389,16 @@ def _con_puentes(puntos: list[tuple[float, float]], ajenos) -> str:
             ultimo = d + r
         partes.append(f"L{fin[0]:.1f},{fin[1]:.1f}")
     return (f'<path d="{" ".join(partes)}" fill="none" stroke="{LINEA}" stroke-width="1.6" '
-            'stroke-linejoin="round" stroke-linecap="round"/></g>')
+            'stroke-linejoin="round" stroke-linecap="round"/>')
+
+
+def _puntos_del_trazo(trazo: re.Match) -> list[tuple[float, float]]:
+    """Las puntas de un cable, ya sea `polyline` o `line`."""
+    if trazo.group(1) is not None:
+        return [(float(par.split(",")[0]), float(par.split(",")[1]))
+                for par in trazo.group(1).split()]
+    return [(float(trazo.group(2)), float(trazo.group(3))),
+            (float(trazo.group(4)), float(trazo.group(5)))]
 
 
 def _puentes_de_cables(piezas: list[str]) -> list[str]:
@@ -2409,16 +2410,21 @@ def _puentes_de_cables(piezas: list[str]) -> list[str]:
         if m is None:
             salida.append(pieza)
             continue
-        puntos = _puntos_del_trazo(m.group(2))
-        if len(puntos) < 2:
+        cuerpo = m.group(2)
+        trazo = _TRAZO_RX.search(cuerpo)
+        if trazo is None:
             salida.append(pieza)
             continue
+        puntos = _puntos_del_trazo(trazo)
         tramos = _tramos_de(puntos)
         puente = _con_puentes(puntos, vistas)
         if puente:
-            salida.append(m.group(1) + puente)
-        else:
-            salida.append(pieza)
+            # Se sustituye sólo el trazo: los rótulos de boca que viajan dentro del
+            # grupo se quedan donde estaban.
+            cuerpo = cuerpo[:trazo.start()] + puente + cuerpo[trazo.end():]
+        salida.append(m.group(1) + cuerpo + m.group(3))
+        # Un cable que no se guarda en `vistas` es un cable que los posteriores no ven:
+        # sus cruces quedan sin puente y parecen empalmes.
         vistas.extend(tramos)
     return salida
 
