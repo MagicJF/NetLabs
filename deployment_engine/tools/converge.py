@@ -1788,8 +1788,10 @@ for r in {repos}; do
   if [ -f "$m" ]; then echo "REPO_OK:$r:$(cat "$m")"; else echo "REPO_OK:$r:-"; fi
 done
 for d in {dirs}; do
+  # `-L` porque `chmod` y `chown` actúan sobre el destino de un enlace, no sobre el enlace:
+  # sondear el enlace daría el modo del enlace y un `chmod` que nunca converge.
   if [ -d "$d" ]; then
-    echo "DIR:$d:$(stat -c '%a:%U:%G' "$d")"
+    echo "DIR:$d:$(stat -L -c '%a:%U:%G' "$d")"
   else
     echo "DIR:$d:-"
   fi
