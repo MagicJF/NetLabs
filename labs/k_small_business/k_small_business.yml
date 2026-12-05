@@ -77,6 +77,11 @@ por_defecto:
   workstation:
     configure:
       agente: {enabled: true}
+      # The desks are the clients of the office share: without a SMB client there is
+      # no way to prove —from a desk, not from the server— that the share can be
+      # written to, which is the only claim that matters about it.
+      packages:
+        - smbclient
   server:
     configure:
       agente: {enabled: true}
@@ -104,7 +109,6 @@ nodes:
         - {network: oficina, pool: 10.110.10.100-10.110.10.199, gateway: 10.110.10.1}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
-      snmp: {enabled: true}
 
   # --- the switch -------------------------------------------------------------
   # Eight copper ports for seven fixed devices and one spare, and the uplink on the
@@ -139,7 +143,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.21
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -155,7 +158,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.22
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -171,7 +173,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.23
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -187,7 +188,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.24
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -203,7 +203,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.25
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -219,7 +218,6 @@ nodes:
     address: dhcp
     reserve: 10.110.10.26
     configure:
-      agente: {enabled: true}
       files:
         - path: /etc/motd
           content: |
@@ -288,10 +286,16 @@ nodes:
                 index index.html;
                 server_name _;
             }
-      commands:
-        - {run: "mkdir -p /srv/shared", creates: /srv/shared}
-        - {run: "printf 'Shared folder of the office.\\n' > /srv/shared/README.txt",
-           creates: /srv/shared/README.txt}
+        - path: /srv/shared/README.txt
+          content: |
+            Shared folder of the office.
+      # `read only = no` is a promise about the service; the folder's owner and mode
+      # are a promise about the filesystem, and Samba does not make one follow from
+      # the other. The guest identity (`nobody`) writes here, so the folder is
+      # declared with that owner and a group-writable mode: a plain `mkdir` left it
+      # `root:root 0755` and the desks could read the README but not save anything.
+      directories:
+        - {path: /srv/shared, owner: nobody, group: nogroup, mode: "0775"}
       services: {smbd: true, nginx: true}
 
 # Every cable, by its two ends. The engine turns each one into a dumb bridge on the
