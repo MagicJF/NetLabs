@@ -33,7 +33,7 @@ Address spaces: `198.18.0.0/24`, `10.89.0.0/30`, `10.89.0.4/30`, `10.90.0.0/24`,
 <g class="cable" data-a="fwi2" data-pa="1" data-z="swd1" data-pz="2"><polyline points="375.0,834.0 375.0,824.0 726.0,824.0 726.0,718.0 532.5,718.0" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></g>
 <g class="cable" data-a="fwe1" data-pa="2" data-z="fwi2" data-pz="3"><line x1="375.0" y1="475.0" x2="375.0" y2="833.0" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/></g>
 <g class="cable" data-a="fwi2" data-pa="2" data-z="swc1" data-pz="1"><polyline points="375.0,866.0 375.0,876.0 388.0,876.0 388.0,855.0 375.0,855.0 375.0,946.0" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></g>
-<g class="cable" data-a="swd1" data-pa="3" data-z="svd1" data-pz="1"><line x1="503.5" y1="718.0" x2="233.5" y2="718.0" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/></g>
+<g class="cable" data-a="swd1" data-pa="3" data-z="svd1" data-pz="1"><path d="M503.5,718.0 L379.5,718.0 A4.5,4.5 0 0 1 370.5,718.0 L233.5,718.0" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></g>
 <g class="cable" data-a="rta1" data-pa="2" data-z="swa1" data-pz="1"><line x1="338.0" y1="1149.8" x2="304.0" y2="1158.0" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/></g>
 <g class="cable" data-a="swa1" data-pa="2" data-z="wsp1" data-pz="1"><line x1="246.0" y1="1155.6" x2="164.0" y2="1129.1" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/></g>
 <g class="cable" data-a="swa1" data-pa="3" data-z="svs1" data-pz="1"><line x1="246.0" y1="1174.4" x2="161.0" y2="1201.8" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/></g>

@@ -1013,6 +1013,40 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
     def test_un_cable_solo_no_lleva_puentes(self):
         self.assertEqual("", plano._con_puentes([(0.0, 0.0), (10.0, 0.0)], []))
 
+    def test_un_cable_recto_cuenta_como_ajeno_para_los_posteriores(self):
+        """Un cable dibujado con `line` también se cruza y hay que puentearlo.
+
+        Demuestra que `_puentes_de_cables` guarda los tramos de un cable recto: si no,
+        el cable que lo cruza después no lo ve y el plano deja un empalme donde hay dos
+        cables que pasan.
+        """
+        recto = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+                 '<line x1="0.0" y1="0.0" x2="100.0" y2="0.0" stroke="#000" '
+                 'stroke-width="1.6" stroke-linecap="round"/></g>')
+        vertical = ('<g class="cable" data-a="rta2" data-pa="1" data-z="swa2" data-pz="2">'
+                    '<polyline points="50.0,-40.0 50.0,40.0" fill="none"/></g>')
+        salida = plano._puentes_de_cables([recto, vertical])
+        self.assertEqual(recto, salida[0], "el cable recto no tenía por qué cambiar")
+        self.assertIn("A4.5,4.5", salida[1], "el cruce sobre un cable recto no lleva puente")
+
+    def test_un_cable_recto_posterior_se_puentea_y_conserva_sus_rotulos(self):
+        """El `line` posterior se sustituye por un `path` sin perder los rótulos del grupo.
+
+        Demuestra las dos mitades del arreglo: un cable recto que cruza a otro se
+        puentea igual que un `polyline`, y los `<text>` que comparten su grupo —los
+        rótulos de boca cuando no hay modelos de catálogo— siguen en el dibujo.
+        """
+        vertical = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+                    '<polyline points="50.0,-40.0 50.0,40.0" fill="none"/></g>')
+        recto = ('<g class="cable" data-a="rta2" data-pa="1" data-z="swa2" data-pz="2">'
+                 '<line x1="0.0" y1="0.0" x2="100.0" y2="0.0" stroke="#000" '
+                 'stroke-width="1.6" stroke-linecap="round"/>'
+                 '<text x="12.0" y="3.0" font-size="9">p1</text></g>')
+        salida = plano._puentes_de_cables([vertical, recto])
+        self.assertIn("<path", salida[1])
+        self.assertIn("A4.5,4.5", salida[1])
+        self.assertIn(">p1</text>", salida[1], "el rótulo del cable se perdió al puentearlo")
+
     def test_el_plano_del_laboratorio_sigue_siendo_svg_valido(self):
         # El puente cambia `<polyline>` por `<path>`: el dibujo tiene que seguir siendo
         # un SVG que se abre, y con los mismos cables que antes.
