@@ -79,9 +79,10 @@ def camino(sitio, direccion):
     """Cómo se llega a un invitado: por el túnel del sitio, que es la quinta vía."""
     return ["ssh", "-i", sitio["llave"],
             "-o", (f"ProxyCommand=ssh -i {sitio['llave']} -p {sitio['puerto']} "
-                   f"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+                   f"-o StrictHostKeyChecking=accept-new "
                    f"-o LogLevel=ERROR -W %h:%p {sitio['salto']}"),
-            "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10", f"root@{direccion}"]
+            "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10",
+            f"root@{direccion}"]
 
 
 def ping(sitio, origen, destino):

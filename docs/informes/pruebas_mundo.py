@@ -103,10 +103,15 @@ def escucha_es_nuestra(puerto, pid):
 def con_tunel(conf, mgmt, orden, clave):
     """Abre el túnel, comprueba que es suyo, ejecuta la orden y lo cierra."""
     puerto = puerto_libre()
+    # La clave del salto se acepta la PRIMERA vez y se rechaza si cambia (`accept-new`
+    # sobre el `known_hosts` del usuario). Aceptar cualquier clave en cada conexión —lo que
+    # hace el motor en sus cinco vías— deja que quien suplante el salto reciba la clave del
+    # router en la primera petición que se le reenvía. Es una decisión del motor, no de este
+    # guion: aquí no se abre esa puerta.
     tunel = subprocess.Popen(
         ["ssh", "-i", conf["llave"], "-p", conf["puerto"],
-         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-         "-o", "LogLevel=ERROR", "-o", "ExitOnForwardFailure=yes", "-N",
+         "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR",
+         "-o", "ExitOnForwardFailure=yes", "-N",
          "-L", f"127.0.0.1:{puerto}:{mgmt}:80", conf["salto"]])
     ruta = None
     try:
@@ -120,8 +125,12 @@ def con_tunel(conf, mgmt, orden, clave):
             raise SystemExit(f"el puerto {puerto} lo ocupa otro proceso; no se le manda nada")
         # La credencial va en un fichero de configuración de `curl` (`-K`), no en `-u`: con
         # `-u "$(cat fichero)"` la expande bash antes de arrancar y queda en los argumentos.
+        # La clave va entre comillas para `curl`, así que sus barras y sus comillas se
+        # escapan: sin eso, una clave con `"` o con `\t` se leería cambiada y la medición
+        # fallaría por la clave en vez de por la red.
+        segura = clave.replace("\\", "\\\\").replace('"', '\\"')
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
-            f.write(f'user = "admin:{clave}"\n')
+            f.write(f'user = "admin:{segura}"\n')
             ruta = f.name
         os.chmod(ruta, 0o600)
         orden = orden.replace("__API__", f"http://127.0.0.1:{puerto}")
