@@ -3104,7 +3104,11 @@ def netxms_biblioteca_alta_cmd(api: str) -> list:
         "IFS= read -r t; exec 3<<EOF\n"
         "Authorization: Bearer $t\n"
         "EOF\n"
-        f"printf '%s' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png\n"
+        # El `%s` va solo: con un carácter de más, el texto se decodifica con una cola
+        # suelta y el PNG llega truncado sin que nadie lo diga. Y si el base64 falla, se
+        # para antes de subir: un fichero a medias en la biblioteca es peor que no tenerlo.
+        f"printf '%s' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png "
+        "|| { echo 'el dibujo no se pudo decodificar' >&2; exit 1; }\n"
         f"curl -sS {NETXMS_TOPE} --fail-with-body -X POST -H @/dev/fd/3 "
         "-H 'Content-Type: image/png' --data-binary @/tmp/netlabs-cortafuegos.png "
         f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"

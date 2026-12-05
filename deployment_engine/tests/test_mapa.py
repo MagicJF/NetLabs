@@ -6,6 +6,7 @@
 #              la biblioteca estándar (unittest), sin instalar nada.
 # VER:         deployment_engine/tools/mapa.py
 
+import ipaddress
 import json
 import pathlib
 import sys
@@ -53,6 +54,56 @@ def con_vista_toda(lab):
 
 
 class ElMapaDelLaboratorio(unittest.TestCase):
+    def test_un_pasillo_no_se_dibuja_como_un_compartimento(self):
+        """El /30 de tránsito es un cable con nombre, no una zona: sin caja en el mapa.
+
+        El plano lo dibuja como banda estrecha y sin equipos; la vista, si le pone una
+        caja, dice que ahí cabe una red donde no vive nadie. Se comprueba con el
+        laboratorio que tiene pasillos: su caja no está, y su nombre sí se lee.
+        """
+        nombre = "i_acme_zonas_y_cortafuegos"
+        lab = laboratorio(nombre)
+        svg = plano.plano(lab, "topologia")
+        areas = mapa.disposicion(svg)["areas"]
+        pasillos = [a for a in areas if a["pasillo"] and not a["caja"]]
+        self.assertTrue(pasillos, "el laboratorio de zonas no tiene pasillos")
+        contenido = mapa.contenido(lab, svg, con_vista(lab))
+        cajas = [e for e in contenido["elements"]
+                 if e["type"] == mapa.ELEMENTO_ADORNO and e["decorationType"] == mapa.ADORNO_CAJA]
+        # La caja va en todas las áreas menos en los pasillos que el plano dibujó sin
+        # rectángulo. Una red vacía más ancha que un /30 conserva la suya: el mapa
+        # dibuja la caja que hay en el plano, no la que el nombre del área sugiere.
+        self.assertEqual(len(areas) - len(pasillos), len(cajas),
+                         "el número de cajas del mapa no es el de áreas sin pasillo")
+        textos = [json.loads(mapa.texto_de(e))["text"]
+                  for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
+        for pasillo in pasillos:
+            self.assertTrue(any(pasillo["titulo"] in t for t in textos),
+                            f"el pasillo «{pasillo['titulo']}» se quedó sin nombre")
+
+    def test_una_red_vacia_de_otro_tamano_conserva_su_caja(self):
+        """El pasillo de un /24 no es un cable: el plano le dibuja caja y la vista también.
+
+        `pasillo` marca toda área que un router de dos redes deja sin equipos, pero el
+        plano sólo deja de encajonar los de dos direcciones: una red vacía de otro tamaño
+        sigue siendo un sitio sin nadie todavía. Quitar la caja por el nombre del pasillo
+        le habría quitado a la vista el borde que el plano sí dibuja, y ningún laboratorio
+        del repositorio declara un pasillo tan ancho, así que sin esta prueba el caso
+        quedaría sin mirar hasta que alguien lo escribiera.
+        """
+        for cidr, sin_caja in (("10.9.0.0/30", True), ("10.9.0.0/24", False)):
+            area = plano.Caja("red", "Red del laboratorio",
+                              f"10.9.0.0 - 10.9.0.x (/{cidr.split('/')[-1]})")
+            area.pasillo = True
+            area.cidr = ipaddress.ip_network(cidr)
+            area.ancho, area.alto = 300.0, 71.0
+            svg = '<svg width="400" height="200">' + plano._area(area) + "</svg>"
+            with self.subTest(cidr=cidr):
+                self.assertEqual(not sin_caja, mapa.disposicion(svg)["areas"][0]["caja"])
+                cajas = [e for e in mapa.contenido(laboratorio(), svg, {})["elements"]
+                         if e["type"] == mapa.ELEMENTO_ADORNO]
+                self.assertEqual(0 if sin_caja else 1, len(cajas))
+
     def test_el_mapa_no_necesita_que_el_laboratorio_venga_derivado(self):
         # El mapa recibe el YAML tal y como lo lee Ansible: sin `type` ni `model` en cada
         # nodo, que los pone `por_defecto`. Dibujarlo no puede depender de que alguien lo

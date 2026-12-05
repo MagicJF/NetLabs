@@ -23,6 +23,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
 MOTOR = RAIZ / "deployment_engine"
 TAREAS = MOTOR / "tasks"
@@ -287,6 +289,48 @@ class ElCensoTomaLaMarcaDeLaFicha(unittest.TestCase):
             texto = (TAREAS / fichero).read_text(encoding="utf-8")
             self.assertNotIn("netlabs_netxms_subredes_cmd", texto, fichero)
             self.assertIn("netxms_subredes_censo.yml", texto, fichero)
+
+
+class LasLecturasDeFichasSeCallanSiempre(unittest.TestCase):
+    """La ficha de un equipo trae su clave, y la lectura puede abarcar el censo entero.
+
+    `log_sin_censura` levanta el silencio de lo que un laboratorio escribe, no el de las
+    claves que la vista guarda de los demás. Callar sólo el `set_fact` dejaba la salida
+    del `command` de la puerta —con las fichas enteras— en el informe detallado.
+    """
+
+    def tareas_de(self, fichero):
+        """Todas las tareas del fichero, también las que van dentro de un `block`."""
+        salida = []
+
+        def recorrer(lista):
+            for tarea in lista or []:
+                salida.append(tarea)
+                recorrer(tarea.get("block"))
+                recorrer(tarea.get("rescue"))
+
+        recorrer(yaml.safe_load((TAREAS / fichero).read_text(encoding="utf-8")))
+        return salida
+
+    def test_la_relectura_del_destroy_se_calla_siempre(self):
+        relectura = [t for t in self.tareas_de("netxms_retirar.yml")
+                     if "netxms_fichas_tras" in (t.get("ansible.builtin.set_fact") or {})]
+        self.assertEqual(1, len(relectura), "el destroy no relee las fichas: la prueba no prueba nada")
+        self.assertIs(True, relectura[0].get("no_log"),
+                      "la relectura de fichas se imprime si el log va sin censura")
+
+    def test_la_puerta_de_la_tanda_se_calla_aunque_el_log_vaya_sin_censura(self):
+        tandas = self.tareas_de("netxms_fichas_tanda.yml")
+        lecturas = [t for t in tandas if t.get("include_tasks") == "interior_ssh.yml"]
+        self.assertEqual(1, len(lecturas))
+        self.assertIs(True, lecturas[0]["vars"].get("interior_calla_siempre"),
+                      "la puerta imprime la respuesta con las fichas que ha leído")
+        reuniones = [t for t in tandas
+                     if "netxms_fichas_detalle" in (t.get("ansible.builtin.set_fact") or {})]
+        self.assertTrue(reuniones, "no hay tarea que reúna las fichas")
+        for tarea in reuniones:
+            self.assertIs(True, tarea.get("no_log"),
+                          f"«{tarea.get('name')}» imprime las fichas que ha leído")
 
 
 if __name__ == "__main__":

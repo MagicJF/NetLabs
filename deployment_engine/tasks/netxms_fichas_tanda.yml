@@ -11,6 +11,11 @@
     interior_escribe: false
     interior_secreto: "{{ netxms_testigo }}\n{{ item | netlabs_netxms_fichas_cuerpo(netxms_api) }}"
     interior_imprime: false
+    # La respuesta trae el `sshPassword` de cada equipo, y quien pide una tanda puede
+    # estar pidiendo las de todo el censo —el `destroy` y el barrido lo hacen—: la puerta
+    # se calla aunque el sitio pida `log_sin_censura`. Callar sólo el `set_fact` de abajo
+    # dejaba la salida del `command` en el informe detallado de Ansible.
+    interior_calla_siempre: true
     comando: "{{ netxms_api | netlabs_netxms_fichas_cmd }}"
 
 - name: netxms · reunir la tanda de fichas con las demás
@@ -21,8 +26,11 @@
           {{ (netxms_fichas_detalle | default([], true))
              + ((interior.stdout | default('{}', true) | from_json).objects | default([], true)) }}
       # La ficha trae la credencial del equipo: se calla el valor; si el parseo falla, el
-      # rescate de abajo dice el motivo sin ella.
-      no_log: "{{ calla | default(true) | bool }}"
+      # rescate de abajo dice el motivo sin ella. Siempre, aunque el sitio pida
+      # `log_sin_censura`: quien llama puede estar reuniendo las fichas de todo el censo
+      # —el `destroy` lo hace— y ésas no son las claves de este laboratorio, sino las de
+      # los otros. La censura por sitio vale para lo propio, no para lo ajeno.
+      no_log: true
   rescue:
     - name: netxms · no se pudieron leer las fichas de la vista
       ansible.builtin.fail:

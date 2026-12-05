@@ -12,6 +12,7 @@ import sys
 import ipaddress
 import math
 import unittest
+import xml.etree.ElementTree
 
 import yaml
 
@@ -585,6 +586,18 @@ def tramos_de_los_cables(svg):
         for x1, y1, x2, y2 in re.findall(
                 r'x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"', m.group(3)):
             tramos.append(((float(x1), float(y1)), (float(x2), float(y2))))
+        # Un cable con puentes se escribe con `path`: el arco es una desviación de un
+        # radio, así que para saber qué tapa sirve su cuerda —el tramo que hay debajo—.
+        # Sin leerlos, cada puente dejaba un cable fuera de las comprobaciones.
+        for trazo in re.findall(r'<path d="([^"]*)"', m.group(3)):
+            puntos = []
+            for orden, cuerpo in re.findall(r"([MLA])([^MLA]*)", trazo):
+                numeros = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", cuerpo)]
+                if orden in ("M", "L"):
+                    puntos.append((numeros[0], numeros[1]))
+                elif len(numeros) >= 2:
+                    puntos.append((numeros[-2], numeros[-1]))
+            tramos += list(zip(puntos, puntos[1:]))
         salida.append(((m.group(1), m.group(2)), tramos))
     return salida
 
@@ -950,6 +963,104 @@ class TestLosCablesNoTachanElPlano(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
+    """Las pruebas de solapes tienen que ver también los cables dibujados con `path`."""
+
+    def test_un_cable_con_puente_entrega_sus_tramos(self):
+        svg = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+               '<path d="M0,0 L10,0 A4.5,4.5 0 0 1 20,0 L20,20" fill="none"/></g>')
+        cables = tramos_de_los_cables(svg)
+        self.assertEqual(1, len(cables))
+        self.assertEqual(3, len(cables[0][1]))
+        self.assertEqual(((0.0, 0.0), (10.0, 0.0)), cables[0][1][0])
+
+
+class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
+    """Dos cables que se cruzan no se empalman: el de arriba salta con un arco.
+
+    Un cruce dibujado como una cruz se lee como un empalme, y un plano de cableado dice
+    lo contrario: por ahí pasan dos cables, no uno que gira. El puente es la marca que
+    lo distingue sin escribir nada.
+    """
+
+    def test_el_cable_de_arriba_salta_sobre_el_de_abajo(self):
+        abajo = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
+        dibujo = plano._con_puentes([(50.0, -40.0), (50.0, 40.0)], abajo)
+        self.assertIn("A4.5,4.5", dibujo, "el cruce no lleva puente")
+        # El arco empieza y acaba a un radio del cruce, no en él: si no, el puente se
+        # dibuja encima del otro cable y sigue pareciendo un empalme.
+        self.assertIn("L50.0,-4.5", dibujo)
+        self.assertIn("50.0,4.5", dibujo)
+
+    def test_una_ruta_en_u_no_puentea_su_cruce_dos_veces(self):
+        """El cruce de la ida no se dibuja también en la vuelta.
+
+        Con una ruta en U, la coordenada del cruce se proyecta sobre los dos tramos
+        horizontales: uno pasa por el cruce y el otro no. Sólo el primero lleva puente.
+        """
+        otro = plano._tramos_de([(50.0, -20.0), (50.0, 20.0)])
+        dibujo = plano._con_puentes(
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], otro)
+        self.assertEqual(1, dibujo.count("A4.5,4.5"))
+
+    def test_dos_cables_que_comparten_punta_no_se_puentean(self):
+        # Los dos salen del mismo switch: se tocan en la punta, no se cruzan.
+        salida = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
+        dibujo = plano._con_puentes([(0.0, 0.0), (0.0, 100.0)], salida)
+        self.assertEqual("", dibujo)
+
+    def test_un_cable_solo_no_lleva_puentes(self):
+        self.assertEqual("", plano._con_puentes([(0.0, 0.0), (10.0, 0.0)], []))
+
+    def test_un_cable_recto_cuenta_como_ajeno_para_los_posteriores(self):
+        """Un cable dibujado con `line` también se cruza y hay que puentearlo.
+
+        Demuestra que `_puentes_de_cables` guarda los tramos de un cable recto: si no,
+        el cable que lo cruza después no lo ve y el plano deja un empalme donde hay dos
+        cables que pasan.
+        """
+        recto = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+                 '<line x1="0.0" y1="0.0" x2="100.0" y2="0.0" stroke="#000" '
+                 'stroke-width="1.6" stroke-linecap="round"/></g>')
+        vertical = ('<g class="cable" data-a="rta2" data-pa="1" data-z="swa2" data-pz="2">'
+                    '<polyline points="50.0,-40.0 50.0,40.0" fill="none"/></g>')
+        salida = plano._puentes_de_cables([recto, vertical])
+        self.assertEqual(recto, salida[0], "el cable recto no tenía por qué cambiar")
+        self.assertIn("A4.5,4.5", salida[1], "el cruce sobre un cable recto no lleva puente")
+
+    def test_un_cable_recto_posterior_se_puentea_y_conserva_sus_rotulos(self):
+        """El `line` posterior se sustituye por un `path` sin perder los rótulos del grupo.
+
+        Demuestra las dos mitades del arreglo: un cable recto que cruza a otro se
+        puentea igual que un `polyline`, y los `<text>` que comparten su grupo —los
+        rótulos de boca cuando no hay modelos de catálogo— siguen en el dibujo.
+        """
+        vertical = ('<g class="cable" data-a="rta1" data-pa="1" data-z="swa1" data-pz="2">'
+                    '<polyline points="50.0,-40.0 50.0,40.0" fill="none"/></g>')
+        recto = ('<g class="cable" data-a="rta2" data-pa="1" data-z="swa2" data-pz="2">'
+                 '<line x1="0.0" y1="0.0" x2="100.0" y2="0.0" stroke="#000" '
+                 'stroke-width="1.6" stroke-linecap="round"/>'
+                 '<text x="12.0" y="3.0" font-size="9">p1</text></g>')
+        salida = plano._puentes_de_cables([vertical, recto])
+        self.assertIn("<path", salida[1])
+        self.assertIn("A4.5,4.5", salida[1])
+        self.assertIn(">p1</text>", salida[1], "el rótulo del cable se perdió al puentearlo")
+
+    def test_el_plano_del_laboratorio_sigue_siendo_svg_valido(self):
+        # El puente cambia `<polyline>` por `<path>`: el dibujo tiene que seguir siendo
+        # un SVG que se abre, y con los mismos cables que antes.
+        svg = plano.plano(laboratorio(), modo="topologia")
+        arbol = xml.etree.ElementTree.fromstring(svg)
+        self.assertEqual("svg", arbol.tag.split("}")[-1])
+        cables = [g for g in arbol.iter()
+                  if (g.get("class") or "") == "cable"]
+        self.assertTrue(cables)
+        for g in cables:
+            # Un cable es un trazo —recto o con puentes—, y sus rótulos al lado.
+            trazos = [c for c in g if c.tag.split("}")[-1] in ("polyline", "path", "line")]
+            self.assertEqual(1, len(trazos), "un cable quedó con dos trazos")
+
 
 class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
     """El plano va, además, como fichero `.svg` al lado de la página del laboratorio.
