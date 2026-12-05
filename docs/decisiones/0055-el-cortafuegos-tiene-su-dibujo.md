@@ -80,15 +80,25 @@ cambiara de dibujo, porque la subida llegaba con el nombre de siempre y la huell
 
 Ahora el motor pide la huella del dibujo guardado (`GET /image-library/{guid}/data`, ya
 en bytes) y la compara con la del fichero del repositorio (`sha256`). Si no coincide,
-vuelve a subir el suyo; si coincide, no escribe nada. Cuando la vista no deja bajar la
-imagen, la huella no se inventa y el motor se queda con lo que ya sabía: escribe sólo si
-falta, como antes. La segunda pasada sigue en `changed=0`.
+sustituye el dibujo; si coincide, no escribe nada. Cuando la vista no deja bajar la imagen
+—o la descarga falla a medias—, la huella no se inventa: queda vacía, y el motor se queda
+con lo que ya sabía, que es escribir sólo si falta, como antes. La segunda pasada sigue en
+`changed=0`.
 
-El identificador lo sigue poniendo la vista: el alta con el mismo nombre devuelve el
-mismo `guid`, que es lo que se lee al releer la biblioteca.
+La sustitución es **en su sitio**: `PUT /image-library/{guid}` con el PNG como cuerpo
+(`Content-Type: image/png`). Que la imagen conserve su identificador no es un detalle: la
+biblioteca es de toda la instalación y cada equipo guarda en su `mapImage` el identificador
+del dibujo con el que se pinta. Retirar la vieja (`DELETE`) y subir la nueva —un segundo
+alta con el mismo nombre contesta `500`— le daba otro identificador y dejaba a los equipos
+de los demás laboratorios mirando a un dibujo que ya no existía, hasta que volvieran a
+pasar por el motor. Sustituyéndola no hay ni un momento sin dibujo.
 
-Y para cambiarlo hay dos llamadas, no una: el API de esta versión **no sustituye una
-imagen por su nombre** —un segundo alta con el mismo nombre contesta `500`—, así que la
-vieja se retira (`DELETE`, `204`) y se pone la nueva (`POST`, `201`). La nueva viene con
-**otro identificador**, y por eso el motor relee la biblioteca después de escribir: el que
-usan los nodos del mapa es el que la vista acaba de dar, no el que tenía.
+El identificador lo pone la vista sólo cuando la imagen **no** existe: el alta
+(`POST /image-library?name=…`) devuelve el `guid` que ella asigna, y por eso el motor relee
+la biblioteca después de escribir. Cuando la imagen ya está, el `guid` es el que tenía y
+no cambia.
+
+Lo medido de la sustitución: la ruta existe en el 7.0.6 instalado —`PUT` sin testigo
+contesta `401`, y `PATCH` sobre la misma, `405`— y su contrato (cuerpo binario, `name` y
+`category` opcionales, mismo `guid`, `200`) es el del `openapi.yaml` de esa misma versión.
+Pide el mismo derecho que el `DELETE` (`MANAGE_IMAGE_LIB`), que ya se usaba.

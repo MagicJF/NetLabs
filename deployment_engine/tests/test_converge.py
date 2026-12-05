@@ -2704,6 +2704,20 @@ class LasFichasSePidenPorTandas(unittest.TestCase):
         self.assertEqual(converge.netxms_fichas_tandas([9, 5, 9, "5"]), [[9, 5]])
 
 
+# Un `curl` de mentira recibe el fichero de salida en `-o`, igual que el de verdad, y hace
+# con él lo que diga `cuerpo`; `estado` imita el código de salida de `--fail-with-body`.
+# Se define aquí porque no es de un caso: lo usan la descarga que falla y la que funciona.
+CURL_DE_MENTIRA = (
+    "#!/bin/sh\n"
+    "while [ $# -gt 0 ]; do\n"
+    "  if [ \"$1\" = -o ]; then shift; salida=$1; fi\n"
+    "  shift\n"
+    "done\n"
+    "{cuerpo}\n"
+    "exit {estado}\n"
+)
+
+
 class ElIconoQueLaVistaDibuja(unittest.TestCase):
     """La imagen con la que la vista dibuja cada equipo, y de dónde sale ese dato.
 
@@ -2761,7 +2775,7 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
         volvía vacía —y el motor ponía el dibujo del router creyendo que no había—.
         """
         for guion in (converge.netxms_biblioteca_cmd("http://x")[2],
-                      converge.netxms_biblioteca_alta_cmd("http://x")[2]):
+                      converge.netxms_biblioteca_poner_cmd("http://x")[2]):
             lineas = guion.splitlines()
             self.assertEqual(lineas[0].lstrip("'"), "IFS= read -r t; exec 3<<EOF")
             self.assertEqual(lineas[2], "EOF", lineas)
@@ -2776,7 +2790,7 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
         y el error engañoso aparece justo en la ejecución que se mira sin censura.
         """
         # El guion viaja entrecomillado para `sh -c`; la orden se lee ya deshecha.
-        guion = shlex.split(converge.netxms_biblioteca_alta_cmd("http://x")[2])[0]
+        guion = shlex.split(converge.netxms_biblioteca_poner_cmd("http://x")[2])[0]
         self.assertNotIn("%ss", guion)
         orden = next(l for l in guion.splitlines() if l.startswith("printf "))
         salida = subprocess.run(["sh", "-c", orden.split(">")[0]],
@@ -2809,25 +2823,79 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
         self.assertGreater(len(datos), 100)
 
     def test_el_dibujo_guardado_que_no_es_el_del_repositorio_se_sustituye(self):
-        # Cambiar el PNG del repositorio tiene que llegar a la vista: si su huella no es
-        # la del fichero, se vuelve a subir. Antes el nombre ya estaba y no se tocaba
-        # nada, así que el mapa seguía con el dibujo viejo (ADR 0055, adenda).
+        """Cambiar el PNG llega a la vista sin retirar la imagen que otros equipos usan.
+
+        La sustitución es **en su sitio** (`PUT /image-library/{guid}`): la biblioteca es
+        de toda la instalación y un equipo de otro laboratorio lleva ese identificador en
+        su `mapImage`. Retirarla y volver a subirla —un segundo alta con el mismo nombre
+        contesta 500— le daba otro identificador y lo dejaba mirando a un dibujo que ya no
+        existía hasta que volviera a pasar por el motor.
+        """
         guardada = [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}]
         plan = converge.netxms_biblioteca_ops(guardada, "0" * 64)
         self.assertTrue(plan["escribir"])
         self.assertIn("sustituir", plan["effect"])
-        # Y se retira la vieja por su identificador: un segundo alta con el mismo nombre
-        # contesta 500 (medido), así que no hay otra manera de poner el dibujo nuevo.
-        self.assertEqual(plan["retirar"], "x")
-        self.assertEqual(converge.netxms_biblioteca_ops([])["retirar"], "")
-        baja = " ".join(converge.netxms_biblioteca_baja_cmd("https://api", "x"))
-        self.assertIn("-X DELETE", baja)
-        self.assertIn("/image-library/x", baja)
+        # La imagen se sobrescribe por el identificador que ya tiene, y ese se conserva.
+        self.assertEqual(plan["sustituir"], "x")
+        self.assertEqual(converge.netxms_biblioteca_ops([])["sustituir"], "")
+        puesta = " ".join(converge.netxms_biblioteca_poner_cmd("https://api", "x"))
+        self.assertIn("-X PUT", puesta)
+        self.assertIn("/image-library/x'", puesta)
+        self.assertNotIn("-X DELETE", puesta)
+        # Sin identificador no hay nada que sustituir: es un alta con su nombre.
+        alta = " ".join(converge.netxms_biblioteca_poner_cmd("https://api"))
+        self.assertIn("-X POST", alta)
+        self.assertIn("?name=", alta)
         # La huella no se inventa: si no se pudo leer, se mantiene lo que ya se sabía.
         self.assertFalse(converge.netxms_biblioteca_ops(guardada, "")["escribir"])
         self.assertFalse(converge.netxms_biblioteca_ops(guardada, None)["escribir"])
 
-    def test_la_imagen_guardada_se_busca_por_su_nombre_y_se_baja_por_su_guid(self):
+    def _huella_con_un_curl_de_mentira(self, guion_curl: str) -> str:
+        """Ejecuta el guion de la huella con un `curl` que hace lo que diga `guion_curl`.
+
+        El de verdad no se puede provocar aquí: no hay servicio al que pedirle un 403.
+        """
+        with tempfile.TemporaryDirectory() as caja:
+            falso = pathlib.Path(caja, "curl")
+            falso.write_text(guion_curl)
+            falso.chmod(0o755)
+            guion = shlex.split(
+                converge.netxms_biblioteca_huella_cmd("http://x", "bbb")[2])[0]
+            salida = subprocess.run(["sh", "-c", guion], input=b"testigo\n",
+                                    capture_output=True,
+                                    env={"PATH": f"{caja}:/usr/bin:/bin"})
+        return salida.stdout.decode().strip()
+
+    def test_una_descarga_fallida_no_produce_huella(self):
+        """Un 403 no puede llegar al plan como «el dibujo guardado no es el mío».
+
+        Con la tubería directa de antes, el cuerpo del error pasaba por `sha256sum` y
+        devolvía una huella que no era la del fichero: el plan mandaba sustituir el
+        dibujo en cada pasada. Ahora la descarga se mira antes de calcular nada, y sin
+        descarga la huella queda vacía —y con la huella vacía no se toca nada—.
+        """
+        guion = CURL_DE_MENTIRA.format(
+            cuerpo="printf '%s' '403 Forbidden' > \"$salida\"", estado=22)
+        self.assertEqual(self._huella_con_un_curl_de_mentira(guion), "")
+        plan = converge.netxms_biblioteca_ops(
+            [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}], "")
+        self.assertFalse(plan["escribir"])
+        self.assertEqual(plan["sustituir"], "")
+
+    def test_una_descarga_buena_da_la_huella_del_dibujo(self):
+        """Con la descarga entera, la huella es la del PNG del repositorio, byte a byte.
+
+        Es la otra mitad de la prueba anterior: si el guion se quedara sin leer nada, una
+        huella vacía también la dejaría pasar, y significaría que nunca se compara el
+        dibujo guardado con el del repositorio.
+        """
+        guion = CURL_DE_MENTIRA.format(
+            cuerpo=(f"cat {shlex.quote(str(converge.NETXMS_ACTIVO_CORTAFUEGOS))} "
+                    "> \"$salida\""), estado=0)
+        self.assertEqual(self._huella_con_un_curl_de_mentira(guion),
+                         converge.netxms_biblioteca_huella())
+
+    def test_la_imagen_guardada_se_busca_por_su_nombre_y_se_sustituye_por_su_guid(self):
         biblioteca = [{"guid": "aaa", "name": "Router"},
                       {"guid": "bbb", "name": converge.NETXMS_ICONO_CORTAFUEGOS}]
         self.assertEqual(converge.netxms_biblioteca_guid(biblioteca), "bbb")
