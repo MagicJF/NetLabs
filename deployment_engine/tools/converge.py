@@ -3108,7 +3108,9 @@ def netxms_biblioteca_alta_cmd(api: str) -> list:
         # suelta y el PNG llega truncado sin que nadie lo diga. Y si el base64 falla, se
         # para antes de subir: un fichero a medias en la biblioteca es peor que no tenerlo.
         f"printf '%s' '{datos}' | base64 -d > /tmp/netlabs-cortafuegos.png "
-        "|| { echo 'el dibujo no se pudo decodificar' >&2; exit 1; }\n"
+        "|| { echo 'el dibujo no se pudo decodificar: comprueba que base64 este instalado "
+        "y que /tmp exista, tenga espacio y se pueda escribir; corrige lo que falte y "
+        "vuelve a lanzar el apply' >&2; exit 1; }\n"
         f"curl -sS {NETXMS_TOPE} --fail-with-body -X POST -H @/dev/fd/3 "
         "-H 'Content-Type: image/png' --data-binary @/tmp/netlabs-cortafuegos.png "
         f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"

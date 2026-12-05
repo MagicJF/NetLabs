@@ -2785,6 +2785,11 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
         # Y si la decodificación falla, no se sube nada: un PNG a medias en la
         # biblioteca es peor que no tenerlo.
         self.assertIn("exit 1", guion, "un fallo al decodificar tiene que parar la subida")
+        # Y el mensaje dice qué comprobar y cómo reintentar: un paso que no puede
+        # cumplirse para y explica qué falta, no sólo que algo falló.
+        self.assertIn("base64", guion)
+        self.assertIn("/tmp", guion)
+        self.assertIn("vuelve a lanzar", guion)
 
     def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
         # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.

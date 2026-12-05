@@ -602,6 +602,24 @@ def tramos_de_los_cables(svg):
     return salida
 
 
+def _tramos_en_recta(tramos):
+    """Si todos los tramos de un cable caen sobre una misma recta.
+
+    Un cable con puente se escribe con `path` y el arco añade un punto, pero ese
+    punto sigue sobre la recta: la forma del cable no se adivina por la etiqueta del
+    trazo, se mide. Así una recta con puente no se confunde con un rodeo.
+    """
+    puntos = [tramos[0][0]] + [t[1] for t in tramos] if tramos else []
+    if len(puntos) < 2:
+        return True
+    (x0, y0), (x1, y1) = puntos[0], puntos[-1]
+    largo = math.hypot(x1 - x0, y1 - y0)
+    if largo == 0:
+        return True
+    return all(abs((x - x0) * (y1 - y0) - (y - y0) * (x1 - x0)) / largo < 0.5
+               for x, y in puntos[1:-1])
+
+
 def recorte(tramo, caja):
     """La parte del tramo que cae dentro de una caja, como intervalo de sus parámetros.
 
@@ -984,10 +1002,35 @@ class ElCableVaPorLaRecta(unittest.TestCase):
                         "ningún cable de los cortafuegos sale recto")
 
     def test_la_escuadra_sigue_para_esquivar(self):
-        """La recta no se impone: si hay algo en medio, el cable sigue rodeando."""
-        formas = ["recta" if "<line" in c else "rodeo" for c in self.cables().values()]
+        """La recta no se impone: si hay algo en medio, el cable sigue rodeando.
+
+        La forma no se adivina por la etiqueta del trazo: un cable recto con puente
+        también se escribe con `path`, y contarlo como rodeo dejaba pasar justo el
+        caso que esta prueba promete cubrir. Se mira la geometría —si sus tramos
+        siguen una sola recta— y se exige que convivan rectas y escuadras: la recta
+        tacha lo que hay en medio, y el rodeo lo esquiva conservando el ángulo recto
+        (ADR 0056).
+        """
+        svg = plano.plano(laboratorio("i_acme_zonas_y_cortafuegos"), "topologia")
+        formas = ["recta" if _tramos_en_recta(tramos) else "rodeo"
+                  for _, tramos in tramos_de_los_cables(svg)]
+        self.assertIn("recta", formas, "ningún cable salió recto")
         self.assertIn("rodeo", formas,
                       "todos los cables salieron rectos: la recta tacha lo que hay en medio")
+
+    def test_un_cable_recto_con_puente_sigue_siendo_recto(self):
+        """El arco de un cruce no convierte una recta en un rodeo.
+
+        Se escribe con `path`, y clasificar por la etiqueta la tomaba por una
+        escuadra: así la prueba anterior podía dar por buenos rodeos que no existían.
+        """
+        ajeno = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
+        dibujo = plano._con_puentes([(50.0, -40.0), (50.0, 40.0)], ajeno)
+        self.assertIn("A4.5,4.5", dibujo)
+        grupo = f'<g class="cable" data-a="a" data-pa="1" data-z="z" data-pz="2">{dibujo}</g>'
+        tramos = tramos_de_los_cables(grupo)[0][1]
+        self.assertTrue(_tramos_en_recta(tramos),
+                        "un puente hizo parecer rodeo a una recta")
 
 
 class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
@@ -1051,6 +1094,44 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
         con_puente = [a for a, c in cables if "A4.5,4.5" in c]
         self.assertTrue(con_puente, "ningún cable recto salió con su puente")
 
+    def test_dos_cruces_juntos_comparten_un_solo_puente(self):
+        """Dos cruces a menos de un puente se saltan con un arco que cubre el grupo.
+
+        Saltar el segundo lo dejaba dibujado como una cruz normal, y quien sigue el
+        cable lo confundía con un empalme. El arco tiene que abarcar los dos cruces:
+        empieza un radio antes del primero y acaba uno después del último.
+        """
+        ajenos = plano._tramos_de([(50.0, -40.0), (50.0, 40.0),
+                                   (56.0, -40.0), (56.0, 40.0)])
+        dibujo = plano._con_puentes([(0.0, 0.0), (100.0, 0.0)], ajenos)
+        self.assertEqual(1, dibujo.count("A4.5,4.5"),
+                         "los dos cruces juntos llevan un solo puente, no uno solo")
+        self.assertIn("L45.5,0.0", dibujo)
+        self.assertIn("60.5,0.0", dibujo,
+                      "el puente no abarca hasta el segundo cruce del grupo")
+
+    def test_el_modo_cableado_puentea_sus_cables(self):
+        """El plano de cableado también marca los cruces.
+
+        `_cable` escribía la línea y sus rótulos sin grupo `cable`, así que el
+        transformador no veía ningún cable y los cruces quedaban como empalmes. Se
+        comprueba que el modo deja grupos legibles y que, con dos cables que se
+        cruzan, el de arriba salta (ADR 0056).
+        """
+        svg = plano.plano(laboratorio("e_tres_routers"), "cableado")
+        grupos = re.findall(r'<g class="cable" data-a="[^"]+"[^>]*>(.*?)</g>', svg, re.S)
+        self.assertTrue(grupos, "el cableado no dibuja ningún cable como grupo")
+        for grupo in grupos:
+            trazos = re.findall(r"<(?:line|path|polyline)\b", grupo)
+            self.assertEqual(1, len(trazos), "un cable del cableado quedó con dos trazos")
+        uno = plano._cable((0.0, 0.0), (100.0, 0.0), (20, 20), (20, 20), 1, 2)
+        dos = plano._cable((50.0, -40.0), (50.0, 40.0), (20, 20), (20, 20), 1, 2)
+        salida = plano._puentes_de_cables([
+            f'<g class="cable" data-a="a" data-pa="1" data-z="b" data-pz="2">{uno}</g>',
+            f'<g class="cable" data-a="c" data-pa="1" data-z="d" data-pz="2">{dos}</g>'])
+        self.assertIn("A4.5,4.5", salida[1],
+                      "el cruce de dos cables del cableado no lleva puente")
+
     def test_dos_cables_que_comparten_punta_no_se_puentean(self):
         # Los dos salen del mismo switch: se tocan en la punta, no se cruzan.
         salida = plano._tramos_de([(0.0, 0.0), (100.0, 0.0)])
@@ -1107,6 +1188,34 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
             # Un cable es un trazo —recto o con puentes—, y sus rótulos al lado.
             trazos = [c for c in g if c.tag.split("}")[-1] in ("polyline", "path", "line")]
             self.assertEqual(1, len(trazos), "un cable quedó con dos trazos")
+
+
+class TestLosRotulosDeBocaNoLosTachaSuCable(unittest.TestCase):
+    """El nombre de una boca se lee aunque su cable pase al lado."""
+
+    def test_ningun_cable_recto_vertical_parte_un_rotulo_de_boca(self):
+        """Un cable recto vertical no atraviesa el rótulo de una boca.
+
+        El rótulo se escribe al lado del cable, y con un margen fijo una palabra
+        ancha (`ether2`) quedaba partida justo por el cable recto que la nombraba
+        —el enlace vertical entre un router y su switch—. Se mide la caja de cada
+        rótulo contra cada cable recto vertical del plano: baja por la misma
+        coordenada en todo su largo, así que cualquier cruce es una letra tapada.
+        """
+        for lab in todos_los_laboratorios():
+            svg = plano.plano(laboratorio(lab), "topologia")
+            verticales = [((float(x1), float(y1)), (float(x2), float(y2)))
+                          for x1, y1, x2, y2 in re.findall(
+                              r'<g class="cable"[^>]*><line x1="([\d.-]+)" y1="([\d.-]+)" '
+                              r'x2="([\d.-]+)" y2="([\d.-]+)"', svg)
+                          if abs(float(x1) - float(x2)) < 0.5]
+            rotulos = cajas_de_los_rotulos(svg, cuerpo=9)
+            for tramo in verticales:
+                for x0, y0, x1, y1, texto in rotulos:
+                    with self.subTest(laboratorio=lab, rotulo=texto):
+                        self.assertIsNone(
+                            recorte(tramo, (x0, y0, x1, y1)),
+                            f"un cable recto vertical tacha el rótulo {texto!r}")
 
 
 class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
