@@ -674,7 +674,7 @@ def huella(mapa: dict | None) -> str:
 
 
 def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "",
-                 vivos: set | None = None) -> dict:
+                 vivos: set | None = None, forzar: bool = False) -> dict:
     """Qué hay que escribir del mapa —el dibujo, su huella o nada— y por qué.
 
     Manda quien lo ha ajustado a mano: si lo que la vista tiene dibujado no es lo que el
@@ -724,6 +724,20 @@ def que_escribir(actual: dict | None, deseado: dict, huella_guardada: str = "",
         # que con cualquier otro ajuste, y se dice cuántos son.
         return {"dibujo": False, "huella": False,
                 "motivo": f"el mapa tiene {ajenos} equipo(s) que este laboratorio no declara"}
+    if forzar and not esta_al_dia(actual, deseado):
+        # Quien rompe el dibujo, lo redibuja. Cambiar el dibujo de un equipo en la
+        # biblioteca de la vista —lo hace el motor cuando el PNG del repositorio cambia
+        # (ADR 0055)— deja el mapa sin los iconos que apuntaban al dibujo anterior **y sin
+        # sus cables**, y lo deja incompleto sin que nadie lo haya tocado: la huella ya no
+        # cuadra y, sin esta salida, el motor lo acusaba de «ajustado a mano» y no volvía a
+        # dibujar. Medido en `i`: tras cambiar el dibujo del cortafuegos desaparecieron los
+        # dos cortafuegos del mapa y cinco cables, con el `apply` en `changed=0`.
+        #
+        # Va DESPUÉS de los equipos ajenos: la orden de redibujar es del motor y no alcanza
+        # a lo que puso una persona. Un icono vivo que el plano no declara sigue mandando,
+        # porque el `PUT` reemplaza el dibujo entero y se lo llevaría por delante.
+        return {"dibujo": True, "huella": True,
+                "motivo": "la vista se llevó lo que dibujaba una imagen que el motor sustituyó"}
     if cuadra or not huella_guardada:
         # Sin huella no se puede acusar a nadie de haber tocado lo que nadie tocó.
         return {"dibujo": True, "huella": True, "motivo": "el plano ha cambiado"}

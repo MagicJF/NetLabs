@@ -330,6 +330,60 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         self.assertFalse(escribir["huella"], "se ha sellado un dibujo que no es del motor")
         self.assertEqual(escribir["motivo"], "ajustado a mano")
 
+    def test_la_orden_de_redibujar_no_pisa_lo_que_puso_una_persona(self):
+        """Un equipo vivo que el plano no declara manda sobre la orden de redibujar.
+
+        El `PUT` del mapa reemplaza el dibujo entero: si el motor redibujara con la excusa
+        de su propia imagen sustituida, se llevaría por delante un equipo que alguien dio
+        de alta en la vista y colocó a mano. La orden es del motor y no alcanza a un ajeno.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        deseado = mapa.contenido(lab, svg, con_vista_toda(lab))
+        sello = mapa.huella(deseado)
+        ajeno = json.loads(json.dumps(deseado))
+        ajeno["elements"][0]["posX"] = ajeno["elements"][0]["posX"] + 40
+        iconos = [e for e in ajeno["elements"] if e.get("type") == 1]
+        sobra = {"id": iconos[0]["id"] + 1000, "type": 1, "objectId": 999999,
+                 "posX": 10, "posY": 10}
+        ajeno["elements"].append(sobra)
+
+        # El censo de vivos es el del laboratorio más el equipo que alguien puso: sin los
+        # del plano, el motor los tomaría por restos y la prueba diría otra cosa.
+        vivos = {int(e.get("objectId") or 0) for e in deseado["elements"]
+                 if int(e.get("type") or 0) == 1} | {999999}
+        plan = mapa.que_escribir(ajeno, deseado, sello, vivos=vivos, forzar=True)
+        self.assertFalse(plan["dibujo"], "la orden de redibujar ha borrado un equipo ajeno")
+        self.assertIn("no declara", plan["motivo"])
+
+    def test_quien_sustituye_el_dibujo_redibuja_el_mapa(self):
+        """Un mapa al que le faltan equipos porque la vista se llevó sus iconos se rehace.
+
+        Medido en un laboratorio con cortafuegos: al sustituir el PNG del cortafuegos en la
+        biblioteca de la vista, desaparecieron los dos cortafuegos del mapa y cinco cables,
+        la huella dejó de cuadrar y el motor lo llamó «ajustado a mano» —su propio destrozo,
+        acusando a una persona—. Cuando el motor sabe que sustituyó el dibujo, no pregunta:
+        vuelve a dibujar.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        deseado = mapa.contenido(lab, svg, con_vista_toda(lab))
+        sello = mapa.huella(deseado)
+        sin_equipo = json.loads(json.dumps(deseado))
+        fuera = [e for e in sin_equipo["elements"] if e.get("type") == 1][0]
+        sin_equipo["elements"] = [e for e in sin_equipo["elements"] if e.get("id") != fuera["id"]]
+        sin_equipo["links"] = [l for l in sin_equipo["links"]
+                               if l.get("element1") != fuera["id"] and l.get("element2") != fuera["id"]]
+        sin_equipo["elements"][0]["posX"] = sin_equipo["elements"][0]["posX"] + 40
+
+        sin_forzar = mapa.que_escribir(sin_equipo, deseado, sello)
+        self.assertFalse(sin_forzar["dibujo"], "sin orden de redibujar se ha pisado el ajuste")
+        self.assertEqual(sin_forzar["motivo"], "ajustado a mano")
+
+        forzado = mapa.que_escribir(sin_equipo, deseado, sello, forzar=True)
+        self.assertTrue(forzado["dibujo"], "el motor no ha rehecho el mapa que rompió")
+        self.assertIn("imagen que el motor sustituyó", forzado["motivo"])
+
     def test_un_mapa_con_iconos_de_objetos_que_ya_no_existen_se_redibuja(self):
         """Un resto no es un ajuste: lo dejó la vista al desaparecer el objeto del aparato.
 

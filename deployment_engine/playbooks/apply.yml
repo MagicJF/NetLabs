@@ -410,6 +410,12 @@
       include_tasks: ../tasks/netxms_mapa.yml
       vars:
         equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
+        # Si en esta pasada se sustituyó el dibujo de un equipo en la biblioteca de la
+        # vista, el mapa hay que volver a dibujarlo: la vista se lleva el icono y sus
+        # cables por delante. El plan lo dice (`sustituir` lleva el identificador de la
+        # imagen que se escribe, y sólo viene del plan cuando el guardado no es el del
+        # repositorio) y aquí se convierte en la orden de no dar el dibujo por bueno.
+        netxms_mapa_forzar: "{{ (netxms_biblioteca_plan.sustituir | default('')) | length > 0 }}"
       when: plan.steps | selectattr('op', 'equalto', 'netxms_mapa') | list | length > 0
 
     # --- el contraste de la topología de capa 2 con el plano ----------------
