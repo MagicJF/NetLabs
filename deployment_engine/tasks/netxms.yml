@@ -106,10 +106,32 @@
       falta. Revisa que el API del servicio de gestión conteste a esa lectura.
   when: netxms_biblioteca | length == 0
 
+- name: netxms · la huella del dibujo que la vista tiene guardado
+  include_tasks: interior_ssh.yml
+  when: (netxms_biblioteca | netlabs_netxms_biblioteca_guid) | length > 0
+  vars:
+    interior_descripcion: "netxms · leer la huella del dibujo guardado en la vista"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_biblioteca_huella_cmd(netxms_biblioteca | netlabs_netxms_biblioteca_guid) }}"
+
+- name: netxms · lo que la vista guardó es el dibujo del repositorio
+  ansible.builtin.set_fact:
+    netxms_biblioteca_huella: "{{ interior.stdout | default('', true) | trim }}"
+  when: (netxms_biblioteca | netlabs_netxms_biblioteca_guid) | length > 0
+
 - name: netxms · lo que falta en la biblioteca de imágenes
   ansible.builtin.set_fact:
-    netxms_biblioteca_plan: "{{ netxms_biblioteca | netlabs_netxms_biblioteca_ops }}"
+    netxms_biblioteca_plan: "{{ netxms_biblioteca | netlabs_netxms_biblioteca_ops(netxms_biblioteca_huella | default('', true)) }}"
 
+# El dibujo se sustituye **en su sitio** (`PUT /image-library/{guid}`), no retirándolo y
+# volviéndolo a dar de alta: la biblioteca es de toda la instalación, y los equipos de los
+# demás laboratorios llevan ese identificador en su `mapImage`. Retirarlo los dejaba
+# apuntando a un dibujo que ya no existía hasta que volvieran a pasar por el motor; con la
+# sustitución el identificador no cambia y siguen dibujándose.
 - name: netxms · poner en la biblioteca el dibujo del cortafuegos
   include_tasks: interior_ssh.yml
   when: netxms_biblioteca_plan.escribir
@@ -120,7 +142,7 @@
     interior_escribe: true
     interior_secreto: "{{ netxms_testigo }}"
     interior_imprime: false
-    comando: "{{ netxms_api | netlabs_netxms_biblioteca_alta_cmd }}"
+    comando: "{{ netxms_api | netlabs_netxms_biblioteca_poner_cmd(netxms_biblioteca_plan.sustituir) }}"
 
 # Tras ponerla, la biblioteca que se usa para dibujar es la que la vista devuelve: su
 # identificador lo pone ella, no el motor, y suponerlo sería inventarse un número.

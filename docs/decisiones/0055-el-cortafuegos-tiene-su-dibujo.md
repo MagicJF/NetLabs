@@ -68,3 +68,37 @@ estuviera en la biblioteca con ese nombre **no se sustituye** —el nombre es la
 `deployment_engine/tools/converge.py` (`netxms_biblioteca_*`, `netxms_icono_de`) y
 `deployment_engine/tasks/netxms.yml`, que lee la biblioteca antes de decidir el alta y el
 mapa. Las pruebas están en `deployment_engine/tests/test_converge.py`.
+
+## Adenda: el dibujo se reconoce por lo que es, no por su nombre
+
+La primera versión decidía el alta por el nombre: si la biblioteca tenía una imagen
+llamada `Cortafuegos`, no se tocaba. Eso hacía **imposible cambiar el dibujo**: el nombre
+ya estaba, la vista se quedaba con el PNG que le dieron la primera vez y el mapa seguía
+enseñando el viejo aunque el repositorio tuviera otro. Medido: tras sustituir el fichero,
+dos `apply` seguidos decían `changed=3` —el alta y los dos cortafuegos— sin que el mapa
+cambiara de dibujo, porque la subida llegaba con el nombre de siempre y la huella vieja.
+
+Ahora el motor pide la huella del dibujo guardado (`GET /image-library/{guid}/data`, ya
+en bytes) y la compara con la del fichero del repositorio (`sha256`). Si no coincide,
+sustituye el dibujo; si coincide, no escribe nada. Cuando la vista no deja bajar la imagen
+—o la descarga falla a medias—, la huella no se inventa: queda vacía, y el motor se queda
+con lo que ya sabía, que es escribir sólo si falta, como antes. La segunda pasada sigue en
+`changed=0`.
+
+La sustitución es **en su sitio**: `PUT /image-library/{guid}` con el PNG como cuerpo
+(`Content-Type: image/png`). Que la imagen conserve su identificador no es un detalle: la
+biblioteca es de toda la instalación y cada equipo guarda en su `mapImage` el identificador
+del dibujo con el que se pinta. Retirar la vieja (`DELETE`) y subir la nueva —un segundo
+alta con el mismo nombre contesta `500`— le daba otro identificador y dejaba a los equipos
+de los demás laboratorios mirando a un dibujo que ya no existía, hasta que volvieran a
+pasar por el motor. Sustituyéndola no hay ni un momento sin dibujo.
+
+El identificador lo pone la vista sólo cuando la imagen **no** existe: el alta
+(`POST /image-library?name=…`) devuelve el `guid` que ella asigna, y por eso el motor relee
+la biblioteca después de escribir. Cuando la imagen ya está, el `guid` es el que tenía y
+no cambia.
+
+Lo medido de la sustitución: la ruta existe en el 7.0.6 instalado —`PUT` sin testigo
+contesta `401`, y `PATCH` sobre la misma, `405`— y su contrato (cuerpo binario, `name` y
+`category` opcionales, mismo `guid`, `200`) es el del `openapi.yaml` de esa misma versión.
+Pide el mismo derecho que el `DELETE` (`MANAGE_IMAGE_LIB`), que ya se usaba.

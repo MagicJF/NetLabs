@@ -3079,6 +3079,51 @@ NETXMS_RUTA_BIBLIOTECA = "/image-library"
 NETXMS_ICONO_CORTAFUEGOS = "Cortafuegos"
 NETXMS_ACTIVO_CORTAFUEGOS = (pathlib.Path(__file__).resolve().parent.parent
                              / "instalacion" / "cortafuegos.png")
+# El dibujo que la vista guardó no se supone: se lee su huella. Sin esto, cambiar el PNG
+# del repositorio no cambiaba nada en la vista —el nombre ya estaba y el motor no tocaba
+# más—, y el mapa seguía enseñando el dibujo viejo sin que nadie lo dijera (ADR 0055,
+# adenda).
+NETXMS_RUTA_BIBLIOTECA_DATOS = "/image-library/{guid}/data"
+
+
+def netxms_biblioteca_huella() -> str:
+    """La huella del dibujo que va en el repositorio."""
+    return hashlib.sha256(NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()).hexdigest()
+
+
+def netxms_biblioteca_huella_cmd(api: str, guid: str) -> list:
+    """Leer la huella del dibujo que la vista tiene guardado con ese identificador.
+
+    La descarga va a un fichero y **se mira si terminó** antes de calcular la huella. Sin
+    eso, un `404`, un `403` o un corte de conexión llegaba igual al `sha256sum` —el estado
+    de una tubería es el del último eslabón— y salía la huella del cuerpo del error, que
+    no es la del repositorio: el plan lo leía como «el dibujo guardado no es el mío» y
+    sustituía el que estaba bien en cada pasada. Sin descarga no hay huella: queda vacía,
+    y con la huella vacía el plan no sustituye nada —no saber qué hay no es motivo para
+    tocarlo—.
+    """
+    return _sh(
+        "IFS= read -r t; exec 3<<EOF\n"
+        "Authorization: Bearer $t\n"
+        "EOF\n"
+        # El fichero es temporal porque el dibujo es binario: por una variable de shell
+        # pasaría mutilado —el shell se come los bytes nulos— y su huella no sería la suya.
+        "f=$(mktemp) || exit 0\n"
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -o \"$f\" -X GET -H @/dev/fd/3 "
+        f"'{api}{NETXMS_RUTA_BIBLIOTECA_DATOS.format(guid=guid)}' "
+        "|| { rm -f \"$f\"; exit 0; }\n"
+        "h=$(sha256sum \"$f\" | cut -d' ' -f1)\n"
+        "rm -f \"$f\"\n"
+        "printf '%s\\n' \"$h\""
+    )
+
+
+def netxms_biblioteca_guid(biblioteca: list | None) -> str:
+    """El identificador que la vista le dio al dibujo, o vacío si todavía no lo tiene."""
+    for imagen in biblioteca or []:
+        if str(imagen.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS:
+            return str(imagen.get("guid") or "")
+    return ""
 
 
 def netxms_biblioteca_cmd(api: str) -> list:
@@ -3092,14 +3137,28 @@ def netxms_biblioteca_cmd(api: str) -> list:
     )
 
 
-def netxms_biblioteca_alta_cmd(api: str) -> list:
-    """Poner el dibujo del cortafuegos en la biblioteca.
+def netxms_biblioteca_poner_cmd(api: str, guid: str = "") -> list:
+    """Poner el dibujo del cortafuegos en la biblioteca, o sustituirlo donde ya está.
 
     El API de esta versión no acepta el PNG en un JSON —medido: contesta 415— sino como
     cuerpo binario con el nombre y la categoría en la ruta. El dibujo va en el repositorio
     y viaja al invitado en el propio guion, para que no dependa de un fichero a mano.
+
+    Con un `guid` la imagen se sustituye **en su sitio** (`PUT /image-library/{guid}`, con
+    el PNG como cuerpo): conserva su identificador, y los equipos de los demás
+    laboratorios —que llevan ese identificador en su `mapImage`— siguen dibujándose.
+    Retirarla y volver a subirla —un segundo alta con el mismo nombre contesta 500— daba
+    un identificador nuevo y los dejaba mirando a un dibujo que ya no existía hasta que
+    volvieran a pasar por el motor.
     """
     datos = base64.b64encode(NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()).decode("ascii")
+    if guid:
+        metodo = "PUT"
+        ruta = f"'{api}{NETXMS_RUTA_BIBLIOTECA}/{guid}'"
+    else:
+        metodo = "POST"
+        ruta = (f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"
+                "&category=Network%20Objects'")
     return _sh(
         "IFS= read -r t; exec 3<<EOF\n"
         "Authorization: Bearer $t\n"
@@ -3111,24 +3170,44 @@ def netxms_biblioteca_alta_cmd(api: str) -> list:
         "|| { echo 'el dibujo no se pudo decodificar: comprueba que base64 este instalado "
         "y que /tmp exista, tenga espacio y se pueda escribir; corrige lo que falte y "
         "vuelve a lanzar el apply' >&2; exit 1; }\n"
-        f"curl -sS {NETXMS_TOPE} --fail-with-body -X POST -H @/dev/fd/3 "
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -X {metodo} -H @/dev/fd/3 "
         "-H 'Content-Type: image/png' --data-binary @/tmp/netlabs-cortafuegos.png "
-        f"'{api}{NETXMS_RUTA_BIBLIOTECA}?name={NETXMS_ICONO_CORTAFUEGOS}"
-        "&category=Network%20Objects'"
+        f"{ruta}"
     )
 
 
-def netxms_biblioteca_ops(biblioteca: list | None) -> dict:
+def netxms_biblioteca_ops(biblioteca: list | None, huella_remota: str | None = None) -> dict:
     """Lo que falta en la biblioteca para que el cortafuegos tenga su dibujo.
 
-    Si ya está —por nombre, que es lo que se lee al volver— no se toca: la segunda pasada
-    no escribe nada. La imagen que trae la vista no se sustituye nunca: el nombre es el
-    nuestro y sólo se pone si no hay ninguna con ese nombre.
+    Falta de dos maneras y las dos se ven: no hay ninguna imagen con nuestro nombre, o la
+    que hay no es el dibujo del repositorio. Lo segundo importa porque el nombre es
+    estable y la vista se queda con el PNG que le dieron la primera vez: cambiar el
+    dibujo en el repositorio sin esto no cambiaba nada en el mapa, y el mapa seguía
+    enseñando el viejo sin decirlo (ADR 0055, adenda). La huella remota no se inventa: si
+    no se ha leído —una vista que no deja bajar la imagen— sólo se escribe cuando falta,
+    que es lo que se sabía antes.
+
+    Cuando hay que sustituir, `sustituir` lleva el identificador de la imagen que se
+    sobrescribe: se cambia **en su sitio**, no se retira. La biblioteca es de toda la
+    instalación, y un equipo de otro laboratorio guarda ese identificador en su
+    `mapImage`: retirarlo lo dejaba apuntando a un dibujo que ya no existía.
     """
-    hay = any(str(img.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS
-              for img in biblioteca or [])
+    if not netxms_biblioteca_guid(biblioteca):
+        return {
+            "escribir": True,
+            "sustituir": "",
+            "effect": f"poner en la biblioteca de la vista el dibujo «{NETXMS_ICONO_CORTAFUEGOS}»",
+        }
+    if huella_remota and huella_remota != netxms_biblioteca_huella():
+        return {
+            "escribir": True,
+            "sustituir": netxms_biblioteca_guid(biblioteca),
+            "effect": (f"sustituir el dibujo «{NETXMS_ICONO_CORTAFUEGOS}» de la vista: "
+                       "el guardado no es el del repositorio"),
+        }
     return {
-        "escribir": not hay,
+        "escribir": False,
+        "sustituir": "",
         "effect": f"poner en la biblioteca de la vista el dibujo «{NETXMS_ICONO_CORTAFUEGOS}»",
     }
 
