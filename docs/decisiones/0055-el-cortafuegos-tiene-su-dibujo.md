@@ -68,3 +68,27 @@ estuviera en la biblioteca con ese nombre **no se sustituye** —el nombre es la
 `deployment_engine/tools/converge.py` (`netxms_biblioteca_*`, `netxms_icono_de`) y
 `deployment_engine/tasks/netxms.yml`, que lee la biblioteca antes de decidir el alta y el
 mapa. Las pruebas están en `deployment_engine/tests/test_converge.py`.
+
+## Adenda: el dibujo se reconoce por lo que es, no por su nombre
+
+La primera versión decidía el alta por el nombre: si la biblioteca tenía una imagen
+llamada `Cortafuegos`, no se tocaba. Eso hacía **imposible cambiar el dibujo**: el nombre
+ya estaba, la vista se quedaba con el PNG que le dieron la primera vez y el mapa seguía
+enseñando el viejo aunque el repositorio tuviera otro. Medido: tras sustituir el fichero,
+dos `apply` seguidos decían `changed=3` —el alta y los dos cortafuegos— sin que el mapa
+cambiara de dibujo, porque la subida llegaba con el nombre de siempre y la huella vieja.
+
+Ahora el motor pide la huella del dibujo guardado (`GET /image-library/{guid}/data`, ya
+en bytes) y la compara con la del fichero del repositorio (`sha256`). Si no coincide,
+vuelve a subir el suyo; si coincide, no escribe nada. Cuando la vista no deja bajar la
+imagen, la huella no se inventa y el motor se queda con lo que ya sabía: escribe sólo si
+falta, como antes. La segunda pasada sigue en `changed=0`.
+
+El identificador lo sigue poniendo la vista: el alta con el mismo nombre devuelve el
+mismo `guid`, que es lo que se lee al releer la biblioteca.
+
+Y para cambiarlo hay dos llamadas, no una: el API de esta versión **no sustituye una
+imagen por su nombre** —un segundo alta con el mismo nombre contesta `500`—, así que la
+vieja se retira (`DELETE`, `204`) y se pone la nueva (`POST`, `201`). La nueva viene con
+**otro identificador**, y por eso el motor relee la biblioteca después de escribir: el que
+usan los nodos del mapa es el que la vista acaba de dar, no el que tenía.

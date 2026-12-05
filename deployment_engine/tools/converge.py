@@ -3079,6 +3079,35 @@ NETXMS_RUTA_BIBLIOTECA = "/image-library"
 NETXMS_ICONO_CORTAFUEGOS = "Cortafuegos"
 NETXMS_ACTIVO_CORTAFUEGOS = (pathlib.Path(__file__).resolve().parent.parent
                              / "instalacion" / "cortafuegos.png")
+# El dibujo que la vista guardó no se supone: se lee su huella. Sin esto, cambiar el PNG
+# del repositorio no cambiaba nada en la vista —el nombre ya estaba y el motor no tocaba
+# más—, y el mapa seguía enseñando el dibujo viejo sin que nadie lo dijera (ADR 0055,
+# adenda).
+NETXMS_RUTA_BIBLIOTECA_DATOS = "/image-library/{guid}/data"
+
+
+def netxms_biblioteca_huella() -> str:
+    """La huella del dibujo que va en el repositorio."""
+    return hashlib.sha256(NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()).hexdigest()
+
+
+def netxms_biblioteca_huella_cmd(api: str, guid: str) -> list:
+    """Leer la huella del dibujo que la vista tiene guardado con ese identificador."""
+    return _sh(
+        "IFS= read -r t; exec 3<<EOF\n"
+        "Authorization: Bearer $t\n"
+        "EOF\n"
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -X GET -H @/dev/fd/3 "
+        f"'{api}{NETXMS_RUTA_BIBLIOTECA_DATOS.format(guid=guid)}' | sha256sum | cut -d' ' -f1"
+    )
+
+
+def netxms_biblioteca_guid(biblioteca: list | None) -> str:
+    """El identificador que la vista le dio al dibujo, o vacío si todavía no lo tiene."""
+    for imagen in biblioteca or []:
+        if str(imagen.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS:
+            return str(imagen.get("guid") or "")
+    return ""
 
 
 def netxms_biblioteca_cmd(api: str) -> list:
@@ -3118,17 +3147,49 @@ def netxms_biblioteca_alta_cmd(api: str) -> list:
     )
 
 
-def netxms_biblioteca_ops(biblioteca: list | None) -> dict:
+def netxms_biblioteca_baja_cmd(api: str, guid: str) -> list:
+    """Retirar de la biblioteca el dibujo guardado con ese identificador.
+
+    El API de esta versión no deja sustituir una imagen por su nombre: un segundo alta
+    con el mismo nombre contesta 500. Se retira la vieja —204— y se pone la nueva —201,
+    con un identificador nuevo, que es el que la relectura recoge (ADR 0055, adenda).
+    """
+    return _sh(
+        "IFS= read -r t; exec 3<<EOF\n"
+        "Authorization: Bearer $t\n"
+        "EOF\n"
+        f"curl -sS {NETXMS_TOPE} --fail-with-body -X DELETE -H @/dev/fd/3 "
+        f"'{api}{NETXMS_RUTA_BIBLIOTECA}/{guid}'"
+    )
+
+
+def netxms_biblioteca_ops(biblioteca: list | None, huella_remota: str | None = None) -> dict:
     """Lo que falta en la biblioteca para que el cortafuegos tenga su dibujo.
 
-    Si ya está —por nombre, que es lo que se lee al volver— no se toca: la segunda pasada
-    no escribe nada. La imagen que trae la vista no se sustituye nunca: el nombre es el
-    nuestro y sólo se pone si no hay ninguna con ese nombre.
+    Falta de dos maneras y las dos se ven: no hay ninguna imagen con nuestro nombre, o la
+    que hay no es el dibujo del repositorio. Lo segundo importa porque el nombre es
+    estable y la vista se queda con el PNG que le dieron la primera vez: cambiar el
+    dibujo en el repositorio sin esto no cambiaba nada en el mapa, y el mapa seguía
+    enseñando el viejo sin decirlo (ADR 0055, adenda). La huella remota no se inventa: si
+    no se ha leído —una vista que no deja bajar la imagen— sólo se escribe cuando falta,
+    que es lo que se sabía antes.
     """
-    hay = any(str(img.get("name") or "") == NETXMS_ICONO_CORTAFUEGOS
-              for img in biblioteca or [])
+    if not netxms_biblioteca_guid(biblioteca):
+        return {
+            "escribir": True,
+            "retirar": "",
+            "effect": f"poner en la biblioteca de la vista el dibujo «{NETXMS_ICONO_CORTAFUEGOS}»",
+        }
+    if huella_remota and huella_remota != netxms_biblioteca_huella():
+        return {
+            "escribir": True,
+            "retirar": netxms_biblioteca_guid(biblioteca),
+            "effect": (f"sustituir el dibujo «{NETXMS_ICONO_CORTAFUEGOS}» de la vista: "
+                       "el guardado no es el del repositorio"),
+        }
     return {
-        "escribir": not hay,
+        "escribir": False,
+        "retirar": "",
         "effect": f"poner en la biblioteca de la vista el dibujo «{NETXMS_ICONO_CORTAFUEGOS}»",
     }
 

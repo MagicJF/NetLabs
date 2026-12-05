@@ -320,7 +320,14 @@ class FilterModule:
             "netlabs_netxms_biblioteca_cmd": lambda api: converge.netxms_biblioteca_cmd(api),
             "netlabs_netxms_biblioteca_alta_cmd": lambda api:
                 converge.netxms_biblioteca_alta_cmd(api),
-            "netlabs_netxms_biblioteca_ops": lambda biblioteca: converge.netxms_biblioteca_ops(biblioteca),
+            "netlabs_netxms_biblioteca_ops": lambda biblioteca, huella_remota=None:
+                converge.netxms_biblioteca_ops(biblioteca, huella_remota),
+            "netlabs_netxms_biblioteca_guid": lambda biblioteca:
+                converge.netxms_biblioteca_guid(biblioteca),
+            "netlabs_netxms_biblioteca_huella_cmd": lambda api, guid:
+                converge.netxms_biblioteca_huella_cmd(api, guid),
+            "netlabs_netxms_biblioteca_baja_cmd": lambda api, guid:
+                converge.netxms_biblioteca_baja_cmd(api, guid),
             "netlabs_netxms_objeto_cmd": lambda api, id_objeto:
                 converge.netxms_objeto_cmd(api, id_objeto),
             "netlabs_netxms_borrar_cmd": lambda api, id_objeto:

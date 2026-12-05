@@ -2797,14 +2797,44 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
             self.assertIn(termino, aviso.group(1))
 
     def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
-        # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.
+        # Idempotencia: si ya está y es el mismo dibujo, no se toca.
         self.assertTrue(converge.netxms_biblioteca_ops([])["escribir"])
+        guardada = [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}]
+        self.assertFalse(converge.netxms_biblioteca_ops(guardada)["escribir"])
         self.assertFalse(converge.netxms_biblioteca_ops(
-            [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}])["escribir"])
+            guardada, converge.netxms_biblioteca_huella())["escribir"])
         # Y el activo que se sube es un PNG de verdad, no un fichero vacío o truncado.
         datos = converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()
         self.assertTrue(datos.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertGreater(len(datos), 100)
+
+    def test_el_dibujo_guardado_que_no_es_el_del_repositorio_se_sustituye(self):
+        # Cambiar el PNG del repositorio tiene que llegar a la vista: si su huella no es
+        # la del fichero, se vuelve a subir. Antes el nombre ya estaba y no se tocaba
+        # nada, así que el mapa seguía con el dibujo viejo (ADR 0055, adenda).
+        guardada = [{"guid": "x", "name": converge.NETXMS_ICONO_CORTAFUEGOS}]
+        plan = converge.netxms_biblioteca_ops(guardada, "0" * 64)
+        self.assertTrue(plan["escribir"])
+        self.assertIn("sustituir", plan["effect"])
+        # Y se retira la vieja por su identificador: un segundo alta con el mismo nombre
+        # contesta 500 (medido), así que no hay otra manera de poner el dibujo nuevo.
+        self.assertEqual(plan["retirar"], "x")
+        self.assertEqual(converge.netxms_biblioteca_ops([])["retirar"], "")
+        baja = " ".join(converge.netxms_biblioteca_baja_cmd("https://api", "x"))
+        self.assertIn("-X DELETE", baja)
+        self.assertIn("/image-library/x", baja)
+        # La huella no se inventa: si no se pudo leer, se mantiene lo que ya se sabía.
+        self.assertFalse(converge.netxms_biblioteca_ops(guardada, "")["escribir"])
+        self.assertFalse(converge.netxms_biblioteca_ops(guardada, None)["escribir"])
+
+    def test_la_imagen_guardada_se_busca_por_su_nombre_y_se_baja_por_su_guid(self):
+        biblioteca = [{"guid": "aaa", "name": "Router"},
+                      {"guid": "bbb", "name": converge.NETXMS_ICONO_CORTAFUEGOS}]
+        self.assertEqual(converge.netxms_biblioteca_guid(biblioteca), "bbb")
+        self.assertEqual(converge.netxms_biblioteca_guid(biblioteca[:1]), "")
+        guion = " ".join(converge.netxms_biblioteca_huella_cmd("https://api", "bbb"))
+        self.assertIn("/image-library/bbb/data", guion)
+        self.assertIn("sha256sum", guion)
 
     def test_un_tipo_desconocido_cae_en_la_imagen_por_defecto(self):
         # Un rol de un tipo que hoy no existe no puede dejar al equipo sin dibujar: cae en
