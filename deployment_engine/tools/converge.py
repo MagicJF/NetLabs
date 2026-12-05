@@ -4314,7 +4314,14 @@ def netxms_bocas_de(lab: dict, nodes: list | None, censo: list | None,
     esperado no es asunto del motor.
     """
     por_equipo = netxms_interfaces_de(nodes, censo, fichas, interfaces)
-    nodo_de = {str(n.get("role") or ""): n for n in nodes or []}
+    # El puerto se traduce con lo que declara el **laboratorio** —el modelo es lo que dice
+    # cómo se llama la boca— y la dirección con lo que trae el **plan**: el nodo del plan no
+    # lleva el modelo y el del YAML no lleva la dirección derivada. Se juntan por su rol.
+    del_lab = {str(n.get("role") or ""): n for n in (lab or {}).get("nodes") or []}
+    nodo_de = {}
+    for n in nodes or []:
+        rol = str(n.get("role") or "")
+        nodo_de[rol] = {**(del_lab.get(rol) or {}), **n}
     salida = set()
     for enlace in (lab or {}).get("links") or []:
         for punta in ("a", "z"):

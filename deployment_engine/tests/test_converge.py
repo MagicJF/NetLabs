@@ -3071,6 +3071,23 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         # y ni la `ether1`, ni la `ether8` de gestión, ni la `lo`: ningún cable las toca.
         self.assertEqual(bocas, [437, 502])
 
+    def test_el_modelo_lo_dice_el_laboratorio_y_la_direccion_el_plan(self):
+        """El nodo del plan no trae modelo y el del YAML no trae dirección: se juntan.
+
+        Medido en `j`: con sólo el nodo del plan no se resolvía ni una boca de RouterOS —la
+        boca se llamaba `etherether1`— y sólo salían las cinco de los invitados Linux.
+        """
+        lab = {"nodes": [
+            {"role": "rta1", "name": "rta1", "type": "router", "model": "hEX"},
+            {"role": "wsp1", "name": "wsp1", "type": "workstation"},
+        ], "links": [
+            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        ]}
+        del_plan = [{k: v for k, v in n.items() if k != "model"} for n in self.NODOS]
+        bocas = converge.netxms_bocas_de(lab, del_plan, self.CENSO, self.FICHAS,
+                                         self.INTERFACES)
+        self.assertEqual(bocas, [437, 502])
+
     def test_sin_enlaces_no_hay_bocas_que_esperar(self):
         self.assertEqual(converge.netxms_bocas_de({"links": []}, self.NODOS, self.CENSO,
                                                   self.FICHAS, self.INTERFACES), [])
