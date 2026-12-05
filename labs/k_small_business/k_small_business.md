@@ -155,6 +155,20 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `directories`, `dns`, `f
 
 <!-- netlabs:end -->
 
+### The same network, on the floor
+
+The drawing above comes from the declaration and cannot go stale. This one is a picture
+of the same network — the router's two legs, the switch's front panel with one badge per
+copper port, and the seven devices plugged into it. It is what the lab looks like once
+deployed, not a source of truth: when a cable moves, the generated tables are right and
+this drawing is redrawn.
+
+![The office on the floor: the router, the switch's front panel, the six desks and the
+server, with one port badge per cable.](../../docs/img/k_small_business-plano-fisico.png)
+
+The red port is the one that is not part of the office at all: it carries the engine's
+management cable.
+
 ## 4. A packet's journey
 
 Take Antonio's desk, `wsp1`, sending a ping to `1.1.1.1` (the internet).
