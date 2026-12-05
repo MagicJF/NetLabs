@@ -2293,7 +2293,24 @@ def _codo(puntos: list[tuple[float, float]], discontinua: bool = False) -> str:
 # se lee un plano de cableado y como se distingue un cruce de un empalme. Sin él, dos
 # cables que se cruzan en ángulo recto parecen uno solo que gira.
 _PUENTE_RADIO = 4.5
-_CABLE_RX = re.compile(r'(<g class="cable"[^>]*>)(<polyline points="([^"]*)"[^>]*/>)(</g>)')
+_CABLE_RX = re.compile(r'(<g class="cable"[^>]*>)(<(?:polyline|line)\b[^>]*/>)(</g>)')
+
+
+def _puntos_del_trazo(trazo: str) -> list[tuple[float, float]]:
+    """Las puntas de un cable, sea un `polyline` de varios tramos o un `line` recto.
+
+    Un cable recto se escribe con `line` desde que la recta manda (ADR 0056), y sin
+    leerlo el cálculo de puentes se quedaba mirando sólo los politrazos: los cruces
+    entre rectas no se puenteaban y dos cables que se cortan parecían uno que gira.
+    """
+    m = re.search(r'points="([^"]*)"', trazo)
+    if m:
+        return [tuple(map(float, q.split(","))) for q in m.group(1).split()]
+    valores = re.findall(r'(?:x1|y1|x2|y2)="([-\d.]+)"', trazo)
+    if len(valores) == 4:
+        return [(float(valores[0]), float(valores[1])),
+                (float(valores[2]), float(valores[3]))]
+    return []
 
 
 def _tramos_de(puntos: list[tuple[float, float]]):
@@ -2302,30 +2319,43 @@ def _tramos_de(puntos: list[tuple[float, float]]):
             if puntos[i] != puntos[i + 1]]
 
 
+def _cruce_de(uno, otro):
+    """El punto donde dos segmentos se cortan por dentro, o `None`.
+
+    Vale cualquier ángulo: con los cables en recta (ADR 0056) la mayoría de los cruces
+    ya no son perpendicular-horizontal-con-vertical, y reconocer sólo ése dejaba sin
+    puente justo los cruces que el dibujo nuevo produce más.
+    """
+    (ax, ay), (bx, by) = uno
+    (cx, cy), (dx, dy) = otro
+    r, sz = (bx - ax, by - ay), (dx - cx, dy - cy)
+    den = r[0] * sz[1] - r[1] * sz[0]
+    if abs(den) < 1e-9:
+        return None
+    t = ((cx - ax) * sz[1] - (cy - ay) * sz[0]) / den
+    u = ((cx - ax) * r[1] - (cy - ay) * r[0]) / den
+    if not (0.0 <= t <= 1.0 and 0.0 <= u <= 1.0):
+        return None
+    return (ax + r[0] * t, ay + r[1] * t)
+
+
 def _cruces(propios, ajenos, radio: float = _PUENTE_RADIO):
     """Dónde un cable se cruza de verdad con otro ya dibujado.
 
-    Sólo cuenta el cruce perpendicular y por dentro de los dos tramos: dos cables que
-    comparten una punta —los dos que salen del mismo switch— se tocan, no se cruzan, y
-    un puente ahí sería un bulto que no dice nada.
+    El cruce tiene que caer por dentro de los dos tramos y lejos de sus puntas: dos
+    cables que comparten un extremo —los dos que salen del mismo switch— se tocan, no
+    se cruzan, y un puente ahí sería un bulto que no dice nada.
     """
     cruces = []
     for (a0, a1) in propios:
         for (b0, b1) in ajenos:
-            horizontal = abs(a0[1] - a1[1]) < 0.5
-            vertical = abs(a0[0] - a1[0]) < 0.5
-            if horizontal and abs(b0[0] - b1[0]) < 0.5:
-                x, y = b0[0], a0[1]
-                dentrox = min(a0[0], a1[0]) + radio < x < max(a0[0], a1[0]) - radio
-                dentroy = min(b0[1], b1[1]) + radio < y < max(b0[1], b1[1]) - radio
-            elif vertical and abs(b0[1] - b1[1]) < 0.5:
-                x, y = a0[0], b0[1]
-                dentrox = min(b0[0], b1[0]) + radio < x < max(b0[0], b1[0]) - radio
-                dentroy = min(a0[1], a1[1]) + radio < y < max(a0[1], a1[1]) - radio
-            else:
+            punto = _cruce_de((a0, a1), (b0, b1))
+            if punto is None:
                 continue
-            if dentrox and dentroy:
-                cruces.append((x, y))
+            if any(math.hypot(punto[0] - p[0], punto[1] - p[1]) <= radio
+                   for p in (a0, a1, b0, b1)):
+                continue
+            cruces.append(punto)
     return cruces
 
 
@@ -2339,7 +2369,9 @@ def _con_puentes(puntos: list[tuple[float, float]], ajenos) -> str:
     r = _PUENTE_RADIO
     partes = [f"M{puntos[0][0]:.1f},{puntos[0][1]:.1f}"]
     for (ini, fin) in _tramos_de(puntos):
-        largo = abs(fin[0] - ini[0]) + abs(fin[1] - ini[1])
+        # Euclídea: con la suma de catetos, el radio del arco se medía en una escala
+        # que no es la del dibujo y en un tramo diagonal el puente salía descentrado.
+        largo = math.hypot(fin[0] - ini[0], fin[1] - ini[1])
         if largo == 0:
             continue
         ux = (fin[0] - ini[0]) / largo
@@ -2377,7 +2409,10 @@ def _puentes_de_cables(piezas: list[str]) -> list[str]:
         if m is None:
             salida.append(pieza)
             continue
-        puntos = [tuple(map(float, q.split(","))) for q in m.group(3).split()]
+        puntos = _puntos_del_trazo(m.group(2))
+        if len(puntos) < 2:
+            salida.append(pieza)
+            continue
         tramos = _tramos_de(puntos)
         puente = _con_puentes(puntos, vistas)
         if puente:

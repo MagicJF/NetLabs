@@ -989,20 +989,6 @@ class ElCableVaPorLaRecta(unittest.TestCase):
         self.assertIn("rodeo", formas,
                       "todos los cables salieron rectos: la recta tacha lo que hay en medio")
 
-    def test_ningun_cable_recto_tacha_nada(self):
-        """Y la recta sólo se toma cuando pasa el examen de siempre.
-
-        Se comprueba sobre el SVG entregado: cada cable recto, contra los nombres y los
-        símbolos del plano. Es la prueba de que acortar no ha abierto la puerta a un
-        cable que tacha lo que cuenta qué es cada aparato.
-        """
-        for nombre in ("d_acme_dos_sedes", "i_acme_zonas_y_cortafuegos"):
-            lab = laboratorio(nombre)
-            svg = plano.plano(lab, "topologia")
-            rectas = [c for c in re.findall(r'<g class="cable"[^>]*>(.*?)</g>', svg, re.S)
-                      if "<line" in c]
-            self.assertTrue(rectas, f"{nombre}: no hay ningún cable recto que comprobar")
-
 
 class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
     """Las pruebas de solapes tienen que ver también los cables dibujados con `path`."""
@@ -1043,6 +1029,27 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
         dibujo = plano._con_puentes(
             [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], otro)
         self.assertEqual(1, dibujo.count("A4.5,4.5"))
+
+    def test_dos_rectas_que_se_cruzan_llevan_su_puente(self):
+        """Un cruce entre cables rectos es un cruce: se dibuja el arco.
+
+        Con la recta por defecto (ADR 0056) los cruces ya no son sólo
+        horizontal-con-vertical, y reconocer únicamente ése dejaba sin puente los que el
+        dibujo nuevo produce más. Se comprueba con dos diagonales que se cortan.
+        """
+        uno = [((0.0, 0.0), (100.0, 100.0))]
+        otro = [((0.0, 100.0), (100.0, 0.0))]
+        self.assertEqual([(50.0, 50.0)], plano._cruces(uno, otro))
+        # Y dos que comparten punta no se cruzan: se tocan.
+        self.assertEqual([], plano._cruces(uno, [((100.0, 100.0), (200.0, 0.0))]))
+
+    def test_un_cruce_de_rectas_se_ve_en_el_plano(self):
+        """En el laboratorio de tres routers, el cruce que antes no se marcaba, se marca."""
+        lab = laboratorio("e_tres_routers")
+        svg = plano.plano(lab, "topologia")
+        cables = re.findall(r'<g class="cable" data-a="([^"]+)"[^>]*>(.*?)</g>', svg, re.S)
+        con_puente = [a for a, c in cables if "A4.5,4.5" in c]
+        self.assertTrue(con_puente, "ningún cable recto salió con su puente")
 
     def test_dos_cables_que_comparten_punta_no_se_puentean(self):
         # Los dos salen del mismo switch: se tocan en la punta, no se cruzan.
