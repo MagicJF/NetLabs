@@ -49,7 +49,10 @@ address_spaces:
 
 networks:
   - {name: internet_ficticia, address: 198.19.0.0/24, title: Internet, shape: cloud}
-  - {name: salida_wan, address: 172.30.40.0/24, title: Salida a internet, shape: cloud, exit: true}
+  # Su tramo dentro del espacio de salida del sitio (172.30.0.0/16), distinto del de
+  # `i`: dos laboratorios con la misma salida se pisan en el nodo y la traducción
+  # deja de volver. El motor crea un puente por laboratorio y red.
+  - {name: salida_wan, address: 172.30.50.0/24, title: Salida a internet, shape: cloud, exit: true}
   - {name: nucleo, address: 10.92.0.0/16, title: Sede}
   - {name: ventas, address: 10.92.55.0/24, title: Sales}
   - {name: ingenieria, address: 10.92.66.0/24, title: Engineering}
@@ -91,13 +94,13 @@ nodes:
     configure:
       addresses:
         - {network: internet_ficticia, address: 198.19.0.1/24}
-        - {network: salida_wan, address: 172.30.40.2/24}
+        - {network: salida_wan, address: 172.30.50.2/24}
       routes:
-        - {destination: 0.0.0.0/0, gateway: 172.30.40.1}
+        - {destination: 0.0.0.0/0, gateway: 172.30.50.1}
         - {destination: 10.92.0.0/16, gateway: 198.19.0.2}
       nat:
         - {out: salida_wan}
-        - {in: salida_wan, protocol: tcp, dst_port: 443, to: 10.92.0.10, to_port: 443}
+        - {in: salida_wan, protocol: tcp, dst_port: 443, to: 10.92.55.20, to_port: 443}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
@@ -112,6 +115,12 @@ nodes:
         - {network: nucleo, address: 10.92.0.1/28}
       routes:
         - {destination: 0.0.0.0/0, gateway: 198.19.0.1}
+        # Los departamentos están detrás de sus routers, no colgados de este aparato: sin
+        # estas dos líneas, `rte1` manda hacia el mundo lo que va a un puesto de ventas y
+        # el paquete se pierde donde no debe. Es el mismo reparto que en `i` tiene `fwi2`,
+        # con un salto menos porque aquí no hay nadie en medio.
+        - {destination: 10.92.55.0/24, gateway: 10.92.0.11}
+        - {destination: 10.92.66.0/24, gateway: 10.92.0.12}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
@@ -119,45 +128,7 @@ nodes:
   - role: swc1
     stage: 4
     after: [rte1]
-    networks: {ether1: nucleo, ether2: nucleo, ether3: nucleo, ether4: nucleo}
-
-  # La web de ACME, publicada y en medio de la red interna: el caso que la DMZ evita.
-  - role: svd1
-    resources: {disk: 4}
-    networks: [nucleo]
-    address: 10.92.0.10/28
-    configure:
-      packages:
-        - nginx
-      files:
-        - path: /var/www/netlabs/index.html
-          content: |
-            <!doctype html>
-            <html lang="es"><head><meta charset="utf-8"><title>ACME</title></head>
-            <body><h1>ACME, Inc.</h1>
-            <p>Esta página vive en la red de la sede, junto a los puestos y a los
-            servidores que no se enseñan, y se publica por el 443 de la puerta del
-            proveedor.</p></body></html>
-        - path: /etc/nginx/sites-available/default
-          restart: nginx
-          content: |
-            server {
-                listen 80 default_server;
-                listen [::]:80 default_server;
-                return 301 https://$host$request_uri;
-            }
-
-            server {
-                listen 443 ssl default_server;
-                listen [::]:443 ssl default_server;
-                server_name _;
-                root /var/www/netlabs;
-                index index.html;
-
-                ssl_certificate     /etc/ssl/certs/ssl-cert-snakeoil.pem;
-                ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
-            }
-      services: {nginx: true}
+    networks: {ether1: nucleo, ether3: nucleo, ether4: nucleo}
 
   - role: rta1
     stage: 5
@@ -194,12 +165,52 @@ nodes:
   - role: swa1
     stage: 6
     after: [rta1]
-    networks: {ether1: ventas, ether2: ventas, ether3: ventas}
+    networks: {ether1: ventas, ether2: ventas, ether3: ventas, ether4: ventas}
 
   - role: swa2
     stage: 6
     after: [rta2]
     networks: {ether1: ingenieria, ether2: ingenieria, ether3: ingenieria}
+
+  # La web de ACME, publicada y colgada del switch de ventas, al lado de los puestos a
+  # los que sirve: el caso que la DMZ evita.
+  - role: svd1
+    resources: {disk: 4}
+    networks: [ventas]
+    reserve: 10.92.55.20
+    configure:
+      packages:
+        - nginx
+        - ssl-cert      # el certificado snakeoil que nginx pide para el 443
+      files:
+        - path: /var/www/netlabs/index.html
+          content: |
+            <!doctype html>
+            <html lang="es"><head><meta charset="utf-8"><title>ACME</title></head>
+            <body><h1>ACME, Inc.</h1>
+            <p>Esta página vive en la red de la sede, junto a los puestos y a los
+            servidores que no se enseñan, y se publica por el 443 de la puerta del
+            proveedor.</p></body></html>
+        - path: /etc/nginx/sites-available/default
+          restart: nginx
+          content: |
+            server {
+                listen 80 default_server;
+                listen [::]:80 default_server;
+                return 301 https://$host$request_uri;
+            }
+
+            server {
+                listen 443 ssl default_server;
+                listen [::]:443 ssl default_server;
+                server_name _;
+                root /var/www/netlabs;
+                index index.html;
+
+                ssl_certificate     /etc/ssl/certs/ssl-cert-snakeoil.pem;
+                ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
+            }
+      services: {nginx: true}
 
   - role: wsp1
     networks: [ventas]
@@ -226,14 +237,14 @@ links:
     z: {node: rte1, port: ether1}
   - a: {node: rte1, port: ether2}
     z: {node: swc1, port: ether1}
-  - a: {node: swc1, port: ether2}
-    z: {node: svd1, port: 1}
-  - a: {node: swc1, port: ether3}
-    z: {node: rta1, port: ether1}
   - a: {node: swc1, port: ether4}
     z: {node: rta2, port: ether1}
+  - a: {node: swc1, port: ether3}
+    z: {node: rta1, port: ether1}
   - a: {node: rta1, port: ether2}
     z: {node: swa1, port: ether1}
+  - a: {node: swa1, port: ether4}
+    z: {node: svd1, port: 1}
   - a: {node: swa1, port: ether2}
     z: {node: wsp1, port: 1}
   - a: {node: swa1, port: ether3}

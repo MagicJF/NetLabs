@@ -1554,6 +1554,17 @@ def _plano_anidado(lab: dict) -> str:
                     huecos = [pa[0], pz[0], casa.x + 18, casa.x + casa.ancho - 18]
                     huecos += [(una.x + una.ancho + otra.x) / 2
                                for una, otra in zip(hermanas, hermanas[1:])]
+                    # Y el hueco entre la columna del switch y la de sus clientes. Con
+                    # tres clientes apilados, los carriles de los dos costados obligan a
+                    # pasar por delante del primero para llegar al último, y el plano
+                    # tachaba un equipo con el cable de otro: medido en un laboratorio de
+                    # tres clientes en el núcleo, el cable al último cruzaba el símbolo
+                    # del primero.
+                    vecinos = sorted(casa.dentro[r][0] for r in casa.nodos
+                                     if r not in (rol_a, rol_z) and r in casa.dentro)
+                    if vecinos:
+                        huecos += [(pa[0] + vecinos[0]) / 2]
+                        huecos += [(a + b) / 2 for a, b in zip(vecinos, vecinos[1:])]
                     for hueco in huecos:
                         prueba = [(pa[0], pa[1]), (hueco + desvio, pa[1]),
                                   (hueco + desvio, pz[1]), (pz[0], pz[1])]
