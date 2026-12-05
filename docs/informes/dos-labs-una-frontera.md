@@ -215,8 +215,8 @@ node. Every cell is a real command and its real output.
 | 11 | `wsp2 → svs1` | ping | Engineering reaches the Sales server | **3/3** | 3/3 |
 
 Read the two columns side by side. In lab `j` **eleven out of eleven** came back: a flat
-building does not have questions, it has answers. In lab `i` **eight came back and three
-did not** — and the three that did not are exactly the three the policy was written to
+building does not have questions, it has answers. In lab `i` **seven came back and four
+did not** — and the four that did not are exactly the four the policy was written to
 refuse:
 
 ```mermaid
@@ -238,7 +238,7 @@ flowchart TB
     classDef no fill:#ffebee,stroke:#c62828,color:#b71c1c
 ```
 
-The three refusals are not one test repeated. Each closes a different door:
+The four refusals are not one test repeated. Each closes a different door:
 
 - **`web → wsp1`** — the DMZ cannot *start* a conversation with the office. A compromised
   web page cannot scan, pivot, or push a payload to a workstation.
@@ -246,8 +246,8 @@ The three refusals are not one test repeated. Each closes a different door:
   server (the office uses it, row 7 shows it responding); it is simply not reachable from
   the zone that faces the internet.
 - **`svs1 → web` by `ping`, while `svs1 → web:443` answers 200** — the office is allowed
-  to *use* the published site and not to *probe* it. Two rows that look contradictory are
-  the policy working: TCP 443 is granted, ICMP is not.
+  to *use* the published site and not to *probe* it. Two rows (8 and 9) that look
+  contradictory are the policy working: TCP 443 is granted, ICMP is not.
 
 ### 5.2 From the world, the same four targets
 
@@ -285,9 +285,9 @@ the office fetching `https://<web>` returns **200** in both labs (row 1).
 
 | | lab `i` | lab `j` |
 | --- | --- | --- |
-| Tests that answered *yes* | 8 / 11 | 11 / 11 |
-| Tests that answered *no* | 3 / 11 | 0 / 11 |
-| Refusals that were **intended** | 3 | — |
+| Tests that answered *yes* | 7 / 11 | 11 / 11 |
+| Tests that answered *no* | 4 / 11 | 0 / 11 |
+| Refusals that were **intended** | 4 | — |
 | Refusals that were accidents | 0 | — |
 | Things the world can reach | 0 | 4 / 4 |
 | Declared openings | 1 (TCP 443 → the DMZ) | 1 (TCP 443 → the office) |

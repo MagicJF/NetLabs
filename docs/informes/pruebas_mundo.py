@@ -3,66 +3,125 @@
 #            alcanza el router del proveedor (`rtp1`), que es el aparato que mira a
 #            internet, hacia dentro de cada laboratorio.
 # USO:       python3 docs/informes/pruebas_mundo.py i   (o `j`)
-# REQUIERE:  los dos laboratorios desplegados; la clave del túnel del motor; `secrets.yml`
-#            en la raíz del repositorio con la clave de RouterOS.
+# REQUIERE:  los laboratorios desplegados; `netlabs.yml` y `secrets.yml` en la raíz del
+#            repositorio, y el motor (`./netlabs`) para preguntarle dónde está cada aparato.
 #
-# El túnel se abre en un puerto propio (31900) y se cierra en la misma llamada. No se usa
-# el rango del motor (20000-29999): ocupar su puerto hace que hable con el aparato
+# Aquí no hay ni una dirección escrita a mano. La de gestión de `rtp1` sale del **plan**, que
+# es quien la deriva (`./netlabs plan <lab>`), y las de dentro salen de la ficha del
+# laboratorio (`address` o `reserve`). Una tabla fija sobrevive a un `destroy` y a un
+# `apply` nuevo sin avisar, y entonces mide otra máquina —o ninguna— creyendo que mide esta.
+#
+# El túnel se abre en un puerto libre que se comprueba **suyo**: se espera a que escuche y se
+# mira que el que escucha sea el `ssh` que lanzamos. Aceptar un puerto ajeno era aceptar la
+# escucha de otro proceso y mandarle, por HTTP, la clave de administración del router.
+# No se usa el rango del motor (20000-29999): ocupar su puerto hace que hable con el aparato
 # equivocado sin ningún error.
 import json
 import os
+import pathlib
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+
 import yaml
 
-LLAVE = "/home/hermes/.ssh/netlabs_tunnel_pve"
-SALTO = "root@192.168.1.155"
-PUERTO_SALTO = "2211"
-PUERTO_LOCAL = 31900
-
-# La pata de gestión de cada `rtp1`, tal como la deriva el plan (10.30.0.<vmid+1>).
-RTP1 = {"i": "10.30.0.132", "j": "10.30.0.148"}
-
-# Lo que se pregunta desde el mundo, por su nombre y no por su dirección: la misma
-# pregunta se hace a dos ciudades con calles distintas.
-DESTINOS = {
-    "i": [("10.82.55.10", "un servidor interno"),
-          ("10.82.55.50", "un puesto de trabajo"),
-          ("10.90.0.10", "la web publicada"),
-          ("10.82.0.11", "un router de departamento")],
-    "j": [("10.92.55.10", "un servidor interno"),
-          ("10.92.55.50", "un puesto de trabajo"),
-          ("10.92.55.20", "la web publicada"),
-          ("10.92.0.11", "un router de departamento")],
-}
+RAIZ = pathlib.Path(__file__).resolve().parents[2]
 
 
-def clave_ros(sitio="."):
-    d = yaml.safe_load(open(os.path.join(sitio, "secrets.yml")))
+def sitio():
+    """Túnel y clave del sitio, tal y como los declara `netlabs.yml`."""
+    env = yaml.safe_load((RAIZ / "netlabs.yml").read_text())
+    tunel = env["management"]["tunnel"]
+    return {
+        "salto": f"root@{tunel['bind']}",
+        "puerto": str(tunel["local_ssh_port"]),
+        "llave": os.path.expanduser(tunel["key"]),
+    }
+
+
+def clave_ros():
+    d = yaml.safe_load((RAIZ / "secrets.yml").read_text())
     return d.get("routeros_clave") or d["credenciales"]["routeros"]["clave"]
 
 
-def con_tunel(mgmt, orden, clave):
+def carpeta(letra):
+    return next((RAIZ / "labs").glob(f"{letra}_*"))
+
+
+def direcciones(letra):
+    """Lo que el laboratorio declara: nombre de equipo -> dirección."""
+    c = carpeta(letra)
+    lab = yaml.safe_load((c / f"{c.name}.yml").read_text())
+    salida = {}
+    for nodo in lab["nodes"]:
+        direccion = nodo.get("reserve")
+        if not direccion and nodo.get("address") and nodo["address"] != "dhcp":
+            direccion = str(nodo["address"]).split("/")[0]
+        if direccion:
+            salida[nodo["role"]] = direccion
+    return salida
+
+
+def gestion_de_rtp1(letra):
+    """La pata de gestión de `rtp1`, leída del plan del motor y no de una tabla.
+
+    El plan la imprime en su línea de cada equipo (`net7=oob(10.30.0.132)`), que es la
+    misma que usa el apply para hablar con él. Si el plan no la trae, se para: sin
+    dirección no hay prueba, y suponerla es medir otra cosa.
+    """
+    nombre = carpeta(letra).name
+    r = subprocess.run([str(RAIZ / "netlabs"), "plan", nombre], cwd=RAIZ,
+                       capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        raise SystemExit(f"el plan de {nombre} no salió: {(r.stderr or r.stdout)[-300:]}")
+    for linea in (r.stdout + r.stderr).splitlines():
+        trozos = linea.strip().strip('",').split()
+        if trozos and trozos[0] == "rtp1" and "oob(" in linea:
+            return linea.split("oob(", 1)[1].split(")", 1)[0]
+    raise SystemExit(f"el plan de {nombre} no dice la dirección de gestión de rtp1")
+
+
+def puerto_libre():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def escucha_es_nuestra(puerto, pid):
+    """¿El puerto lo escucha el `ssh` que lanzamos, y no otro proceso cualquiera?"""
+    r = subprocess.run(["ss", "-ltnpH", f"sport = :{puerto}"], capture_output=True, text=True)
+    return f"pid={pid}" in r.stdout
+
+
+def con_tunel(conf, mgmt, orden, clave):
+    """Abre el túnel, comprueba que es suyo, ejecuta la orden y lo cierra."""
+    puerto = puerto_libre()
     tunel = subprocess.Popen(
-        ["ssh", "-i", LLAVE, "-p", PUERTO_SALTO, "-o", "StrictHostKeyChecking=no",
-         "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-N",
-         "-L", f"127.0.0.1:{PUERTO_LOCAL}:{mgmt}:80", SALTO])
+        ["ssh", "-i", conf["llave"], "-p", conf["puerto"],
+         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+         "-o", "LogLevel=ERROR", "-o", "ExitOnForwardFailure=yes", "-N",
+         "-L", f"127.0.0.1:{puerto}:{mgmt}:80", conf["salto"]])
     ruta = None
     try:
-        for _ in range(20):
+        for _ in range(30):
             time.sleep(0.3)
-            if f":{PUERTO_LOCAL}" in subprocess.run(["ss", "-ltn"], capture_output=True,
-                                                    text=True).stdout:
+            if escucha_es_nuestra(puerto, tunel.pid):
                 break
+        else:
+            if tunel.poll() is not None:
+                raise SystemExit("el túnel no abrió su puerto: revisa la clave y el salto")
+            raise SystemExit(f"el puerto {puerto} lo ocupa otro proceso; no se le manda nada")
+        # La credencial va en un fichero de configuración de `curl` (`-K`), no en `-u`: con
+        # `-u "$(cat fichero)"` la expande bash antes de arrancar y queda en los argumentos.
         with tempfile.NamedTemporaryFile("w", delete=False) as f:
-            f.write(f"admin:{clave}")
+            f.write(f'user = "admin:{clave}"\n')
             ruta = f.name
-        # La credencial viaja en un fichero temporal y se lee en la propia orden: no aparece
-        # en `ps` ni en ninguna salida de este guion.
-        orden = orden.replace("URL", f"http://127.0.0.1:{PUERTO_LOCAL}").replace("CRED", ruta)
-        r = subprocess.run(["bash", "-c", orden], capture_output=True, text=True, timeout=40)
+        os.chmod(ruta, 0o600)
+        orden = orden.replace("__API__", f"http://127.0.0.1:{puerto}")
+        r = subprocess.run(["bash", "-c", orden], capture_output=True, text=True, timeout=40,
+                           env={**os.environ, "CURL_CONFIG": ruta})
         return r.returncode, r.stdout.strip(), r.stderr.strip()
     finally:
         tunel.terminate()
@@ -74,25 +133,41 @@ def con_tunel(mgmt, orden, clave):
                 pass
 
 
-def ping_desde_el_mundo(mgmt, destino, clave):
-    orden = ('curl -sk -u "$(cat CRED)" -H "Content-Type: application/json" -X POST '
-             'URL/rest/tool/ping -d \'{"address":"%s","count":"3","interval":"0.3s"}\''
-             % destino)
-    rc, out, err = con_tunel(mgmt, orden, clave)
-    if not out:
-        return False, err[:90] or "sin salida"
+def ping_desde_el_mundo(conf, mgmt, destino, clave):
+    """Pregunta al router del proveedor si alcanza una dirección, y cuenta TODAS las filas.
+
+    RouterOS devuelve una fila por paquete: leer sólo la primera convierte «llegó el segundo»
+    en «no llegó ninguno». Y un fallo de conexión o del API no es un bloqueo: se dice ERROR.
+    """
+    orden = ('curl -sk -K "$CURL_CONFIG" -H "Content-Type: application/json" -X POST '
+             '__API__/rest/tool/ping -d \'{"address":"%s","count":"3","interval":"0.3s"}\'' % destino)
+    codigo, salida, error = con_tunel(conf, mgmt, orden, clave)
+    if not salida:
+        return "ERROR", (error or "sin salida")[:90]
     try:
-        d = json.loads(out)[0] if out.startswith("[") else json.loads(out)
-        ok = d.get("received") not in ("0", 0, None)
-        return ok, f"received={d.get('received')} sent={d.get('sent')} loss={d.get('packet-loss')}"
-    except Exception:
-        return False, out[:90]
+        filas = json.loads(salida)
+    except ValueError:
+        return "ERROR", salida[:90]
+    if not isinstance(filas, list):
+        filas = [filas]
+    recibidos = sum(1 for f in filas if str(f.get("received")) not in ("0", "None"))
+    perdidos = sum(1 for f in filas if str(f.get("received")) in ("0", "None"))
+    estado = "OK" if recibidos else "NO"
+    return estado, f"recibidos={recibidos} perdidos={perdidos}"
 
 
 if __name__ == "__main__":
-    for lab in (sys.argv[1:] or ["i", "j"]):
-        clave = clave_ros()
-        print(f"== mundo -> lab {lab}")
-        for destino, texto in DESTINOS[lab]:
-            ok, salida = ping_desde_el_mundo(RTP1[lab], destino, clave)
-            print(f"rtp1 -> {destino:12} {texto:30} {'OK' if ok else 'NO'} | {salida}")
+    conf = sitio()
+    clave = clave_ros()
+    for letra in (sys.argv[1:] or ["i", "j"]):
+        dirs = direcciones(letra)
+        rtp1 = gestion_de_rtp1(letra)
+        print(f"== mundo -> lab {letra} (desde rtp1 {rtp1})")
+        for papel, texto in (("svs1", "un servidor interno"), ("wsp1", "un puesto de trabajo"),
+                             ("svd1", "la web publicada"), ("rta1", "un router de departamento")):
+            destino = dirs.get(papel)
+            if not destino:
+                print(f"rtp1 -> {papel:5} {texto:30} ERROR | sin dirección declarada")
+                continue
+            estado, salida = ping_desde_el_mundo(conf, rtp1, destino, clave)
+            print(f"rtp1 -> {destino:12} {texto:30} {estado:5} | {salida}")

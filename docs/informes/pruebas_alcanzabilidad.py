@@ -3,56 +3,113 @@
 #            desde dentro de cada invitado. Cada fila es un comando real: `ping`, `curl` o
 #            un connect TCP por /dev/tcp. No sabe qué debería responder: dice lo que pasó.
 # USO:       python3 docs/informes/pruebas_alcanzabilidad.py i   (o `j`, o los dos)
-# REQUIERE:  los dos laboratorios desplegados en el sitio `pve-lan` y la clave del túnel
-#            del motor en ~/.ssh/netlabs_tunnel_pve.
+# REQUIERE:  los laboratorios desplegados en el sitio de `netlabs.yml` y la clave del túnel
+#            que ese sitio declara ahí.
+#
+# Las direcciones NO se escriben aquí: se leen del propio laboratorio (`labs/…yml`), que es
+# donde están declaradas —su `address` o su `reserve`—, y el salto, el puerto y la clave
+# salen de `netlabs.yml` (`management.tunnel`). Una tabla fija miente en cuanto el motor
+# reparte otras máquinas, y entonces la prueba mide otro laboratorio sin decirlo.
+#
+# Y una prueba que no llegó a correr NO es una prueba que dijo «no»: `ERROR` y `NO` se
+# cuentan aparte, porque un fallo de SSH disfrazado de bloqueo es la forma más barata de
+# escribir un informe que se cree a sí mismo.
+import os
+import pathlib
 import subprocess
 import sys
 
-LLAVE = "/home/hermes/.ssh/netlabs_tunnel_pve"
-SALTO = "root@192.168.1.155"
-PROXY = (f"ssh -i {LLAVE} -p 2211 -o StrictHostKeyChecking=no "
-         f"-o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -W %h:%p {SALTO}")
+RAIZ = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RAIZ))
 
-# Las direcciones son las que declara cada laboratorio; no se derivan aquí a propósito:
-# si el laboratorio cambia, esta tabla deja de valer y la prueba falla en voz alta.
-DIRS = {
-    "i": {"wsp1": "10.82.55.50", "wsp2": "10.82.66.50", "web": "10.90.0.10",
-          "svs1": "10.82.55.10", "svs2": "10.82.66.10"},
-    "j": {"wsp1": "10.92.55.50", "wsp2": "10.92.66.50", "web": "10.92.55.20",
-          "svs1": "10.92.55.10", "svs2": "10.92.66.10"},
-}
+import yaml  # noqa: E402
 
 
-def ssh(direccion, orden, tope=30):
-    r = subprocess.run(
-        ["ssh", "-i", LLAVE, "-o", f"ProxyCommand={PROXY}", "-o", "StrictHostKeyChecking=no",
-         "-o", "ConnectTimeout=10", f"root@{direccion}", orden],
-        capture_output=True, text=True, timeout=tope)
+def entorno():
+    """El sitio tal y como lo declara el repositorio: túnel, puerto y clave."""
+    env = yaml.safe_load((RAIZ / "netlabs.yml").read_text())
+    tunel = env["management"]["tunnel"]
+    return {
+        "salto": f"root@{tunel['bind']}",
+        "puerto": str(tunel["local_ssh_port"]),
+        "llave": os.path.expanduser(tunel["key"]),
+    }
+
+
+def direcciones(letra):
+    """Las direcciones que el laboratorio declara, por nombre de equipo.
+
+    Sólo entran los equipos que tienen una dirección puesta: los que la reciben por DHCP
+    llevan su `reserve`, que es la que el motor entrega. Un equipo sin ninguna de las dos
+    no se puede sondear y no se inventa: se queda fuera y la prueba lo dice.
+    """
+    carpeta = next((RAIZ / "labs").glob(f"{letra}_*"))
+    lab = yaml.safe_load((carpeta / f"{carpeta.name}.yml").read_text())
+    salida = {}
+    for nodo in lab["nodes"]:
+        direccion = nodo.get("reserve")
+        if not direccion and nodo.get("address") and nodo["address"] != "dhcp":
+            direccion = str(nodo["address"]).split("/")[0]
+        if direccion:
+            salida[nodo["role"]] = direccion
+    return salida
+
+
+def ssh(piezas, orden, tope=30):
+    """Ejecuta una orden dentro de un invitado; devuelve (código, salida, error).
+
+    El error va aparte a propósito: quien llama tiene que poder distinguir «no llegué» de
+    «llegué y no hay respuesta».
+    """
+    r = subprocess.run(piezas + [orden], capture_output=True, text=True, timeout=tope)
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
-def ping(origen, destino):
-    rc, out, _ = ssh(origen, f"ping -c 3 -W 2 {destino}")
-    bien = rc == 0 and "100% packet loss" not in out
-    ultima = [l for l in out.splitlines() if "packet loss" in l]
-    return bien, (ultima[-1] if ultima else out.splitlines()[-1] if out else "sin salida")
+def fallo_de_acceso(codigo, error):
+    """¿El comando no llegó a ejecutarse? Un 255 de SSH es no haber entrado."""
+    return codigo == 255 or "Permission denied" in error or "Connection refused" in error
 
 
-def puerto(origen, destino, p):
-    rc, out, _ = ssh(origen, f"timeout 5 bash -c '</dev/tcp/{destino}/{p}' 2>/dev/null "
-                             f"&& echo abierto || echo cerrado")
-    return out.strip() == "abierto", out.strip().splitlines()[-1] if out else "sin salida"
+def camino(sitio, direccion):
+    """Cómo se llega a un invitado: por el túnel del sitio, que es la quinta vía."""
+    return ["ssh", "-i", sitio["llave"],
+            "-o", (f"ProxyCommand=ssh -i {sitio['llave']} -p {sitio['puerto']} "
+                   f"-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+                   f"-o LogLevel=ERROR -W %h:%p {sitio['salto']}"),
+            "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10", f"root@{direccion}"]
 
 
-def web(origen, destino):
-    rc, out, _ = ssh(origen,
-                     f"curl -sk --max-time 8 -o /dev/null -w '%{{http_code}} %{{size_download}}B' "
-                     f"https://{destino}/")
-    return out.startswith("200"), out.splitlines()[-1] if out else "sin salida"
+def ping(sitio, origen, destino):
+    codigo, salida, error = ssh(camino(sitio, origen), f"ping -c 3 -W 2 {destino}")
+    if fallo_de_acceso(codigo, error):
+        return "ERROR", (error or "no se pudo entrar").replace("\n", " ")[:70]
+    resumen = [l for l in salida.splitlines() if "packet loss" in l]
+    bien = codigo == 0 and "100% packet loss" not in salida and bool(resumen)
+    return ("OK" if bien else "NO"), (resumen[-1] if resumen else salida[:70] or "sin salida")
 
 
-# Las once pruebas. Se nombran por lo que prueban, no por el equipo: así el informe puede
-# citarlas sin traducir dos veces.
+def puerto(sitio, origen, destino, p):
+    orden = (f"timeout 5 bash -c '</dev/tcp/{destino}/{p}' 2>/dev/null "
+             "&& echo abierto || echo cerrado")
+    codigo, salida, error = ssh(camino(sitio, origen), orden)
+    if fallo_de_acceso(codigo, error):
+        return "ERROR", (error or "no se pudo entrar").replace("\n", " ")[:70]
+    return ("OK" if salida.strip() == "abierto" else "NO"), (salida.strip() or "sin salida")
+
+
+def web(sitio, origen, destino):
+    codigo, salida, error = ssh(
+        camino(sitio, origen),
+        f"curl -sk --max-time 8 -o /dev/null -w '%{{http_code}} %{{size_download}}B' "
+        f"https://{destino}/")
+    if fallo_de_acceso(codigo, error):
+        return "ERROR", (error or "no se pudo entrar").replace("\n", " ")[:70]
+    return ("OK" if salida.startswith("200") else "NO"), (salida or "sin salida")
+
+
+# Las once pruebas. Se nombran por lo que preguntan, no por el equipo: así el informe puede
+# citarlas sin traducir dos veces. `web` es el servidor que cada laboratorio declara como
+# tal en su ficha (ADR 0055 lo dibuja, y es el que la política publica).
 PRUEBAS = [
     ("1", "wsp1", "web", "https", "la sede ve la web publicada"),
     ("2", "wsp1", "1.1.1.1", "ping", "la sede sale al mundo"),
@@ -68,25 +125,36 @@ PRUEBAS = [
 ]
 
 
-def corre(lab):
-    d = DIRS[lab]
-    print(f"== lab {lab}")
+def corre(letra):
+    sitio = entorno()
+    dirs = direcciones(letra)
+    # El servidor web es el que el laboratorio publica: se busca por su nombre en la ficha
+    # —`svd1` en los dos— y no por su dirección, que cambia con el sitio.
+    dirs["web"] = dirs.get("svd1", "")
+    print(f"== lab {letra}")
     filas = []
     for num, origen, destino, tipo, texto in PRUEBAS:
-        o = d[origen]
-        destino_ip = d.get(destino, destino)
-        try:
-            if tipo == "ping":
-                bien, salida = ping(o, destino_ip)
-            elif tipo == "tcp22":
-                bien, salida = puerto(o, destino_ip, 22)
-            else:
-                bien, salida = web(o, destino_ip)
-        except subprocess.TimeoutExpired:
-            bien, salida = False, "tiempo agotado"
-        filas.append((num, origen, destino, tipo, texto, bien, salida))
-        print(f"{num:>2} {'OK ' if bien else 'NO '} {origen:5} -> {destino:6} {tipo:5} "
-              f"{texto[:52]:52} | {salida[:70]}")
+        o = dirs.get(origen)
+        d = dirs.get(destino) or (destino if destino.count(".") == 3 else "")
+        if not o or not d:
+            estado, salida = "ERROR", "sin dirección declarada"
+        else:
+            try:
+                if tipo == "ping":
+                    estado, salida = ping(sitio, o, d)
+                elif tipo == "tcp22":
+                    estado, salida = puerto(sitio, o, d, 22)
+                else:
+                    estado, salida = web(sitio, o, d)
+            except subprocess.TimeoutExpired:
+                estado, salida = "ERROR", "tiempo agotado"
+        filas.append((num, origen, destino, tipo, texto, estado, salida))
+        print(f"{num:>2} {estado:5} {origen:5} -> {destino:6} {tipo:5} {texto[:52]:52} | "
+              f"{salida[:70]}")
+    si = sum(1 for f in filas if f[5] == "OK")
+    no = sum(1 for f in filas if f[5] == "NO")
+    err = sum(1 for f in filas if f[5] == "ERROR")
+    print(f"-- {si} responden, {no} no responden, {err} no se pudieron medir")
     return filas
 
 
