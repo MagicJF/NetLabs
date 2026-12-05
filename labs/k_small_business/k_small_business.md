@@ -242,6 +242,11 @@ all — it is the engine's management cable.
 <text x="40" y="628" font-family="'Inter','DejaVu Sans',sans-serif" font-size="10" fill="#475569" text-anchor="start" font-weight="normal">The uplink rides the 10G cage, so seven copper ports are enough for six desks and one server — no 24-port box for seven devices.</text>
 </svg>
 
+
+![The office on the floor: the router, the switch's front panel, the desks and the server, with one port badge per cable.](../../docs/img/k_small_business-plano-fisico.png)
+
+*The same drawing as an image, for readers whose viewer does not render inline SVG.*
+
 ## 4. A packet's journey
 
 Take Antonio's desk, `wsp1`, sending a ping to `1.1.1.1` (the internet).
