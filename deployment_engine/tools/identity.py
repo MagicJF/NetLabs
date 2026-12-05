@@ -132,6 +132,12 @@ PREFIJOS_DE_TIPO = {"rt": "router", "sw": "switch", "fw": "firewall",
 # así que el defecto es sólo para puestos y servidores.
 TIPOS_QUE_PIDEN_DIRECCION = {"workstation", "server"}
 
+# Los tipos que se emulan con RouterOS: su panel se publica por SNMP y la vista ve sus
+# bocas sin que nadie le declare nada. Los finales, en cambio, sólo enseñan las suyas si
+# el laboratorio les enciende el agente (`configure.agente`), y sin él no hay boca que
+# esperar (ADR 0057).
+TIPOS_DE_RED = ("router", "switch", "firewall")
+
 NETWORK_KEYS = {"name", "address", "title", "shape", "exit"}
 NETWORK_SHAPES = {"cloud"}
 LINK_KEYS = {"a", "z"}

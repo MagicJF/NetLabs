@@ -28,7 +28,8 @@ from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
                       LabError, PROTOCOLOS_DE_FILTRO, ROS_SECRET, SNMP_V3_AUTENTICACION,
-                      SNMP_V3_CIFRADO, TYPES, estado_de_bocas, lab_from_comment)
+                      SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES, estado_de_bocas,
+                      lab_from_comment, normalizar)
 
 import mapa
 import plano
@@ -2576,6 +2577,45 @@ NETXMS_PUERTO_SSH = 22
 NETXMS_CONECTA_TOPE = 10
 NETXMS_CONSULTA_TOPE = 60
 NETXMS_TOPE = f"--connect-timeout {NETXMS_CONECTA_TOPE} --max-time {NETXMS_CONSULTA_TOPE}"
+
+# El guion comprueba cada petición. Una lectura que no llega —o que no trae el estado— para
+# en vez de escribir sobre lo que no ha leído, y una escritura rechazada también: `cambio=1`
+# va después del `PATCH` que respondió, porque declararlo tras uno fallido deja a `apply`
+# diciendo «actualizada» de una boca que sigue como estaba. La tubería de la lectura no
+# puede esconder el fallo del `curl`: la respuesta se recoge primero y se mira su estado.
+PLANTILLA_ESPERA = """IFS= read -r t
+cambio=0
+for id in __IDS__; do
+  exec 3<<EOF
+Authorization: Bearer $t
+EOF
+  respuesta=$(curl -sS __TOPE__ --fail-with-body -H @/dev/fd/3 \
+    "__API__/objects/$id") || {
+    echo "boca $id: no se pudo leer su estado" >&2
+    exit 1
+  }
+  ahora=$(printf '%s' "$respuesta" | tr -d ' \n' \
+    | grep -o '"expectedState":[0-9]*' | cut -d: -f2)
+  if [ -z "$ahora" ]; then
+    echo "boca $id: la lectura no trae su estado esperado" >&2
+    exit 1
+  fi
+  if [ "$ahora" != "0" ]; then
+    exec 3<<EOF
+Authorization: Bearer $t
+EOF
+    curl -sS __TOPE__ --fail-with-body -X PATCH -H @/dev/fd/3 \
+      -H 'Content-Type: application/json' -d '{"expectedState":0}' \
+      "__API__/objects/$id" >/dev/null || {
+      echo "boca $id: no se pudo escribir su estado esperado" >&2
+      exit 1
+    }
+    cambio=1
+  fi
+done
+echo "bocas: $cambio"
+if [ "$cambio" = "1" ]; then echo CAMBIO:1; fi
+"""
 # Las rutas del API que el motor usa, en un solo sitio: son la parte del motor que
 # sabe cómo se llama esto por dentro. Cambiar de versión del servicio se toca aquí.
 NETXMS_RUTA_LOGIN = "/login"
@@ -4297,6 +4337,117 @@ def netxms_alarmas_cmd(api: str) -> list:
     todo y se separa aquí, por el `source` que cada alarma sí trae.
     """
     return netxms_cmd(api, NETXMS_RUTA_ALARMAS, metodo="GET")
+
+
+def _puntas_cableadas(lab: dict, nodes: list | None, censo: list | None,
+                      fichas: list | None, interfaces: list | None) -> list[tuple]:
+    """Cada punta de un cable del plano, con la interfaz que la vista le conoce (o 0).
+
+    El puerto se traduce con la regla del mapa (`mapa.interfaz_de`), y por eso las bocas de
+    los equipos que la vista ya conoce y las que aún no comparten una sola traducción: dos
+    reglas distintas discreparían justo en el caso que este dato viene a arreglar.
+
+    Una punta cuyo equipo no es de los que la vista mira (`nodes`, que son los que tienen
+    dirección de observación) no entra: su boca no es asunto del motor, ni va a aparecer
+    por esperar. Las demás entran todas, resueltas o no, para que quien llama pueda decir
+    cuáles faltan en vez de perderlas en silencio — y con la cuarta pieza, si esa boca es
+    de las que la vista **puede** descubrir: la de un invitado Linux sin agente no la va a
+    publicar nadie, y esperarla sería esperar para siempre a algo que no viene.
+    """
+    por_equipo = netxms_interfaces_de(nodes or [], censo, fichas, interfaces)
+    # El aparato se resuelve con el laboratorio **normalizado** —`por_defecto` es quien pone
+    # el modelo, y sin modelo la boca se llama `etherether1` en vez de `ether1`— y la
+    # dirección con lo que trae el **plan**, que es quien la deriva. Se juntan por su rol.
+    del_lab = {str(n.get("role") or ""): n
+               for n in (normalizar(lab or {}) or {}).get("nodes") or []}
+    nodo_de = {}
+    for n in nodes or []:
+        rol = str(n.get("role") or "")
+        nodo_de[rol] = {**(del_lab.get(rol) or {}), **n}
+    salida = []
+    for enlace in (lab or {}).get("links") or []:
+        for punta in ("a", "z"):
+            extremo = enlace.get(punta) or {}
+            rol = str(extremo.get("node") or "")
+            nodo = nodo_de.get(rol)
+            if not nodo:
+                continue
+            numero = mapa.interfaz_de(por_equipo, nodo, extremo.get("port"))
+            # Un aparato de red publica sus bocas por SNMP; un invitado Linux, sólo si el
+            # laboratorio le declara el agente. Sin agente, la vista no verá esa boca nunca.
+            descubrible = (nodo.get("type") in TIPOS_DE_RED
+                           or _la_vista_mira_por_dentro(nodo))
+            salida.append((rol, extremo.get("port"), int(numero or 0), descubrible))
+    return salida
+
+
+def netxms_bocas_de(lab: dict, nodes: list | None, censo: list | None,
+                    fichas: list | None, interfaces: list | None) -> list[int]:
+    """Las interfaces de la vista que son punta de un cable que el laboratorio declara.
+
+    Es la lista de las bocas que el motor **sabe** cableadas: las que un enlace del plano
+    usa. Se sacan del cruce que ya se hacía para atar los cables del mapa
+    (`netxms_interfaces_de`), no de otra lectura, y el puerto del plano se traduce al
+    nombre de la interfaz con la misma regla que el mapa.
+
+    Sólo éstas: una boca que ningún cable toca no la ha declarado nadie, y su estado
+    esperado no es asunto del motor.
+    """
+    return sorted({numero for _, _, numero, _ in
+                   _puntas_cableadas(lab, nodes, censo, fichas, interfaces) if numero})
+
+
+def netxms_bocas_pendientes_de(lab: dict, nodes: list | None, censo: list | None,
+                               fichas: list | None, interfaces: list | None) -> list[str]:
+    """Las puntas cableadas que la vista todavía no ha descubierto, nombradas.
+
+    La vista descubre las interfaces de un equipo después de darlo de alta, y una punta que
+    aún no conoce se quedaba fuera de `netxms_bocas` sin decir nada: el `apply` terminaba en
+    verde con esa boca sin su estado esperado y no había forma de saber cuál faltaba. Aquí
+    se nombran (`equipo:puerto`) para que quien espera pueda volver a mirar y, si el tope se
+    agota, decir qué boca no apareció en vez de callarla.
+
+    Sólo las que la vista **puede** descubrir: la boca de un invitado Linux al que el
+    laboratorio no le declara el agente no la publica nadie, y contarla aquí haría fallar un
+    `apply` correcto por una interfaz que no va a llegar nunca.
+    """
+    return [f"{rol}:{_nombre_de_punta(puerto)}"
+            for rol, puerto, numero, descubrible in
+            _puntas_cableadas(lab, nodes, censo, fichas, interfaces)
+            if not numero and descubrible]
+
+
+def _nombre_de_punta(puerto) -> str:
+    """Cómo se nombra la boca de una punta en un aviso: la del aparato, o `p<N>`.
+
+    Es la misma forma con la que el plano la rotula, para que el aviso diga algo que se
+    pueda buscar en el YAML y en el dibujo.
+    """
+    return puerto if isinstance(puerto, str) else f"p{puerto}"
+
+
+def netxms_boca_espera_cmd(api: str, ids: list | None) -> list:
+    """Dejar las bocas cableadas con su estado esperado en **arriba**.
+
+    La vista aprende el estado esperado de una interfaz **cuando la descubre**, y en un
+    despliegue la descubre mientras el invitado de enfrente todavía está arrancando: la
+    boca entra como «esperada abajo» y, cuando el cable sube de verdad, el cambio se
+    cuenta como inesperado y el equipo entero se pinta en crítico. Medido en `j`: el
+    puerto del servidor de una zona con el enlace en `link-ok`, admin y oper en UP, y el
+    equipo en rojo.
+
+    El laboratorio ya dice qué bocas llevan cable —los enlaces del plano—, así que el
+    motor no tiene por qué dejar que la vista lo adivine: se lo dice. Sólo se escribe la
+    diferencia (una boca que ya está en «arriba» no se toca) y el script marca `CAMBIO:1`
+    cuando de verdad escribió, que es lo que hace que el segundo `apply` no escriba.
+    """
+    numeros = " ".join(str(int(i)) for i in ids or [])
+    if not numeros:
+        return _sh(":")
+    guion = (PLANTILLA_ESPERA.replace("__IDS__", numeros)
+             .replace("__TOPE__", NETXMS_TOPE)
+             .replace("__API__", api))
+    return _sh(guion)
 
 
 def netxms_alarma_resolver_cmd(api: str, id_alarma) -> list:

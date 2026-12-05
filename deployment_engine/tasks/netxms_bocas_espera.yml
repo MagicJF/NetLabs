@@ -1,0 +1,62 @@
+# PROPÓSITO:   una vuelta de la espera a las bocas cableadas: se vuelven a leer las fichas
+#              de los equipos y el censo de interfaces de la vista, y se recalculan las bocas
+#              que el motor sabe cableadas. La vista descubre las interfaces de un equipo
+#              después de darlo de alta, y una boca descubierta entre dos lecturas se quedaba
+#              fuera del mapa sin decir nada; quien llama repite esta vuelta con un tope y,
+#              si se agota, dice qué punta no apareció.
+# INVARIANTES: se entra con `netxms_ids`, `netxms_censo` y el laboratorio ya leídos, y con
+#              las bocas de la vuelta anterior en `netxms_bocas` y `netxms_bocas_pendientes`.
+#              Se sale con las mismas variables recalculadas con lo que la vista contesta
+#              ahora. La espera entre vueltas es corta y acotada (`netxms_bocas_espera`): no
+#              se espera a ciegas, se sondea una condición; el tope lo pone quien llama.
+#              **Toda la vuelta va condicionada a que quede alguna boca por descubrir**, y esa
+#              condición se mira aquí dentro, no en quien llama: un `loop` con su `when`
+#              programa todas sus vueltas de antemano, así que la primera que resuelve las
+#              bocas no cancela las demás —seguían la pausa y las lecturas, casi dos minutos
+#              de espera por nada—. Sin bocas pendientes, la vuelta entera se salta.
+# LÍMITES:     no escribe nada en la vista ni decide cuándo parar: repetir o rendirse es de
+#              `netxms_mapa.yml`, que es quien conoce las dos pasadas del despliegue.
+# VER:         docs/diseno.md §2.9; deployment_engine/tools/converge.py
+#              (`netxms_bocas_pendientes_de`)
+
+- name: netxms · la vuelta de las bocas, sólo mientras falte alguna
+  when: netxms_bocas_pendientes | length > 0
+  block:
+    - name: netxms · dejar pasar un momento antes de volver a mirar las bocas
+      ansible.builtin.pause:
+        seconds: "{{ netxms_bocas_espera | default(5) | int }}"
+
+    - name: netxms · releer las fichas de los equipos, por si la vista ya descubrió sus bocas
+      include_tasks: netxms_fichas.yml
+      vars:
+        netxms_fichas_ids: "{{ netxms_ids }}"
+        netxms_fichas_que: "netxms · releer {{ netxms_ids | length }} ficha(s) por las bocas"
+
+    - name: netxms · las fichas de esta vuelta
+      ansible.builtin.set_fact:
+        netxms_fichas: "{{ netxms_fichas_detalle }}"
+      # La ficha trae la credencial del equipo: se calla el valor, no el motivo.
+      no_log: "{{ calla | default(true) | bool }}"
+
+    - name: netxms · releer el censo de interfaces de la vista
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "netxms · releer las interfaces de la vista"
+        interior_salto: false
+        objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+        interior_escribe: false
+        interior_secreto: "{{ netxms_testigo }}\n{{ netxms_api | netlabs_netxms_interfaces_cuerpo }}"
+        interior_imprime: false
+        comando: "{{ netxms_api | netlabs_netxms_interfaces_cmd }}"
+
+    - name: netxms · las interfaces de esta vuelta
+      ansible.builtin.set_fact:
+        netxms_interfaces: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+    - name: netxms · las bocas cableadas de esta vuelta
+      ansible.builtin.set_fact:
+        netxms_bocas: >-
+          {{ lab | netlabs_netxms_bocas(equipos, netxms_censo, netxms_fichas, netxms_interfaces) }}
+        netxms_bocas_pendientes: >-
+          {{ lab | netlabs_netxms_bocas_pendientes(equipos, netxms_censo, netxms_fichas,
+             netxms_interfaces) }}
