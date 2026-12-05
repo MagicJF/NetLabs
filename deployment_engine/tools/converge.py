@@ -1787,6 +1787,13 @@ for r in {repos}; do
   m="{reload_dir}/apt/$r.ok"
   if [ -f "$m" ]; then echo "REPO_OK:$r:$(cat "$m")"; else echo "REPO_OK:$r:-"; fi
 done
+for d in {dirs}; do
+  if [ -d "$d" ]; then
+    echo "DIR:$d:$(stat -c '%a:%U:%G' "$d")"
+  else
+    echo "DIR:$d:-"
+  fi
+done
 for f in {files}; do
   if [ -f "$f" ]; then
     echo "FILE:$f:$(sha256sum "$f" | cut -d' ' -f1)"
@@ -1870,11 +1877,13 @@ def linux_probe(node: dict) -> str:
     marcas = " ".join(shlex.quote(c["stamp"])
                       for c in configure.get("commands") or [] if "stamp" in c)
     repos = " ".join(shlex.quote(r["name"]) for r in configure.get("repositories") or [])
+    directorios = " ".join(shlex.quote(d["path"]) for d in configure.get("directories") or [])
     recargas = " ".join(shlex.quote(f["path"])
                         for f in configure.get("files") or [] if f.get("restart"))
     return LINUX_STATE_SCRIPT.format(
         packages=paquetes, services=servicios, files=ficheros, commands=comandos,
-        stamps=marcas, repos=repos, reloads=recargas, reload_dir=MARCA_DIR,
+        stamps=marcas, repos=repos, dirs=directorios,
+        reloads=recargas, reload_dir=MARCA_DIR,
     )
 
 
@@ -1889,7 +1898,7 @@ def linux_state(text: str) -> dict:
     import base64
 
     state = {"hostname": "", "packages": {}, "services": {}, "enabled": {},
-             "repositories": {}, "repos_ok": {}, "files": {}, "modes": {},
+             "repositories": {}, "repos_ok": {}, "dirs": {}, "files": {}, "modes": {},
              "commands": {}, "stamps": {}, "reloads": {}}
     for linea in (text or "").splitlines():
         if linea.startswith("HOST:"):
@@ -1916,6 +1925,16 @@ def linux_state(text: str) -> dict:
                 state["repositories"][nombre] = base64.b64decode(valor.strip()).decode("utf-8", "replace")
             except Exception:  # noqa: BLE001 - una línea rota no debe tumbar el plan
                 state["repositories"][nombre] = ""
+        elif linea.startswith("DIR:"):
+            # El valor es `modo:dueño:grupo`; una carpeta que no existe deja un solo
+            # campo y no entra en el estado: "no está" no es un juego de permisos.
+            resto = linea[4:]
+            campos = resto.rsplit(":", 3)
+            if len(campos) == 4:
+                ruta, modo, propietario, grupo = campos
+                state["dirs"][ruta] = {"mode": modo.strip(),
+                                       "owner": propietario.strip(),
+                                       "group": grupo.strip()}
         elif linea.startswith("MODE:"):
             # La ruta puede llevar `:`, así que se parte por el último separador.
             resto = linea[5:]
@@ -2084,6 +2103,54 @@ def _file_script(fichero: dict) -> str:
     ]
     if fichero.get("mode"):
         lineas.append(f"chmod {shlex.quote(fichero['mode'])} {ruta}")
+    return "\n".join(lineas)
+
+
+def _directorio_igual(directorio: dict, actual: dict | None) -> bool:
+    """¿La carpeta tiene ya el modo y el dueño declarados?
+
+    Sólo se compara lo que la declaración fija: una carpeta a la que no se le pide
+    el grupo puede tener el que sea. Ausente del estado es "no está", y una carpeta
+    que no está siempre es una diferencia.
+    """
+    if not isinstance(actual, dict):
+        return False
+    for campo in ("mode", "owner", "group"):
+        declarado = directorio.get(campo)
+        if declarado is None:
+            continue
+        tiene = actual.get(campo)
+        # `stat -c %a` escribe `775` donde la declaración dice `0775`: el modo se
+        # compara como número octal, o una carpeta correcta se reescribiría en cada
+        # pasada y el segundo apply dejaría de dar cero cambios.
+        if campo == "mode":
+            try:
+                if int(str(declarado), 8) == int(str(tiene), 8):
+                    continue
+            except ValueError:
+                pass
+            return False
+        if str(declarado) != str(tiene):
+            return False
+    return True
+
+
+def _directorio_script(directorio: dict) -> str:
+    """El script que deja una carpeta con el modo y el dueño declarados.
+
+    `install -d` no cambia los permisos de una carpeta que ya existe, que es justo
+    el caso que dejaba a los invitados sin poder escribir: el `chmod` y el `chown`
+    van aparte y se ejecutan igual sobre una carpeta vieja.
+    """
+    ruta = shlex.quote(directorio["path"])
+    lineas = ["set -e", f"install -d {ruta}"]
+    if directorio.get("mode"):
+        lineas.append(f"chmod {shlex.quote(str(directorio['mode']))} {ruta}")
+    if directorio.get("owner") or directorio.get("group"):
+        destino = directorio.get("owner") or ""
+        if directorio.get("group"):
+            destino += f":{directorio['group']}"
+        lineas.append(f"chown {shlex.quote(destino)} {ruta}")
     return "\n".join(lineas)
 
 
@@ -2262,6 +2329,18 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
                 "done"
             ),
             "effect": "paquetes: " + ", ".join(faltan),
+        })
+
+    # Las carpetas van antes que los ficheros: un fichero declarado dentro crea su
+    # carpeta con `install -d` y los permisos de fábrica, y si la carpeta ya existía
+    # con otros, el fichero no los arregla. Primero el sitio, después lo que va en él.
+    for directorio in configure.get("directories") or []:
+        actual = (current.get("dirs") or {}).get(directorio["path"])
+        if _directorio_igual(directorio, actual):
+            continue
+        ops.append({
+            "cmd": _sh(_directorio_script(directorio)),
+            "effect": f"directorio {directorio['path']}",
         })
 
     # Los ficheros van antes que los comandos y que los servicios: un comando de

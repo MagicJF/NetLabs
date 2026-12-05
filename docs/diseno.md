@@ -981,6 +981,14 @@ opción de la red servida. Así los puestos —que toman su dirección por DHCP�
 **nada se toca dentro del invitado**. Los servidores declaran dirección estática y no pasan por el
 DHCP, así que este anuncio no les llega: su resolutor queda fuera de este cambio.
 
+El área `directories` declara una carpeta con el dueño y el modo que debe tener, y los
+converge en cada pasada. No es un detalle de comodidad: `mkdir -p` crea con la umask de
+quien lo ejecuta y `install -d` no cambia una carpeta que ya existe, así que un recurso
+compartido abierto a invitados —`read only = no`— se quedaba sin poder escribir por los
+permisos del sistema de ficheros y la declaración no podía arreglarlo. El modo se compara
+como número octal (`775` y `0775` son el mismo) para que el segundo `apply` no reescriba
+una carpeta que ya está bien.
+
 El área que abre el laboratorio al plano de gestión (permitir el cruce desde la red de gestión
 hacia sus redes) forma parte del router y la aplica el motor: sin ella, §4.3.
 
