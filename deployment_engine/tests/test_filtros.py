@@ -226,5 +226,31 @@ class LaPuertaDeGestion(unittest.TestCase):
             self.puerta({"address_space": "10.30.0.0/16", "gateway": "10.31.0.1"})
 
 
+
+class ElOrdenDelApply(unittest.TestCase):
+    """El mapa se dibuja antes de esperar al agente, y el orden no se toca sin querer.
+
+    La espera del agente mira el poll de configuración de la vista, que va por horas: con
+    ella delante, un laboratorio con nodos finales enseña en su mapa los aparatos de red de
+    la pasada anterior y ninguno de los nodos finales —medido en un laboratorio de cinco
+    nodos finales: ocho equipos dibujados, cinco ausentes con la ficha ya dada de alta—, y
+    si la espera agota su tope el apply muere sin dibujar nada.
+    """
+
+    def test_el_mapa_va_antes_de_la_espera_del_agente(self):
+        apply_yml = (RAIZ / "deployment_engine" / "playbooks" / "apply.yml").read_text()
+        mapa_en = apply_yml.index("netxms_mapa.yml")
+        agente_en = apply_yml.index("netxms_agente.yml")
+        self.assertLess(mapa_en, agente_en,
+                        "la espera del agente ha vuelto a ponerse delante del mapa")
+
+    def test_el_mapa_no_espera_a_que_la_vista_sondee(self):
+        """La orden de redibujar sale del plan de la biblioteca, no de la espera del agente."""
+        apply_yml = (RAIZ / "deployment_engine" / "playbooks" / "apply.yml").read_text()
+        self.assertIn("netxms_biblioteca_plan.sustituir", apply_yml)
+        self.assertNotIn("netxms_biblioteca_plan.retirar", apply_yml,
+                         "la biblioteca habla de `sustituir`; `retirar` no lo devuelve nadie")
+
+
 if __name__ == "__main__":
     unittest.main()

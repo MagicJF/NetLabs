@@ -389,23 +389,18 @@
              + (plan.nodes | selectattr('netxms_address') | map(attribute='netxms_address') | list) }}
       when: plan.steps | selectattr('op', 'equalto', 'netxms_registro') | list | length > 0
 
-    # --- la vista mira por dentro a los nodos finales ---------------------
-    # El paquete del agente ya está puesto en el invitado (el interior de los nodos
-    # finales, más arriba); aquí se espera, con tope, a que el poll de configuración de
-    # la vista lo haya visto. Va después del registro y no antes: la ficha del nodo
-    # tiene que existir para poder mirarla. Si el agente no aparece, esta tarea falla y
-    # el apply con ella: un laboratorio que no se puede mirar por dentro se dice, no se
-    # deja pasar como si estuviera.
-    - name: apply · la vista mira por dentro a los nodos finales
-      include_tasks: ../tasks/netxms_agente.yml
-      vars:
-        equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
-      when: plan.steps | selectattr('op', 'equalto', 'netxms_registro') | list | length > 0
-
     # --- el mapa del laboratorio en lo que observa el sitio -----------------
     # Después del registro y no antes: un elemento del mapa se apoya en un equipo que la
     # vista ya conoce, y el registro es quien los da de alta. El mapa se coloca donde lo
     # pone el plano (`plano.py`), así que la vista y la documentación enseñan lo mismo.
+    #
+    # Y ANTES de la espera del agente, porque no depende de ella: esa espera mira el poll
+    # de configuración de la vista, que va por horas y puede tardar hasta una en dar por
+    # bueno un nodo final. Ponerla delante dejaba a la vista con el mapa de la pasada
+    # anterior —medido: un laboratorio con cinco nodos finales enseñaba en su mapa los
+    # ocho aparatos de red y ninguno de los cinco, con las fichas ya dadas de alta— y, si
+    # la espera agotaba su tope, el apply moría sin dibujar nada. Lo que se dibuja está
+    # registrado antes; lo que se espera, se espera después.
     - name: apply · el mapa del laboratorio en lo que observa el sitio
       include_tasks: ../tasks/netxms_mapa.yml
       vars:
@@ -417,6 +412,21 @@
         # repositorio) y aquí se convierte en la orden de no dar el dibujo por bueno.
         netxms_mapa_forzar: "{{ (netxms_biblioteca_plan.sustituir | default('')) | length > 0 }}"
       when: plan.steps | selectattr('op', 'equalto', 'netxms_mapa') | list | length > 0
+
+    # --- la vista mira por dentro a los nodos finales ---------------------
+    # El paquete del agente ya está puesto en el invitado (el interior de los nodos
+    # finales, más arriba); aquí se espera, con tope, a que el poll de configuración de
+    # la vista lo haya visto. Va después del registro y no antes: la ficha del nodo
+    # tiene que existir para poder mirarla. Si el agente no aparece, esta tarea falla y
+    # el apply con ella: un laboratorio que no se puede mirar por dentro se dice, no se
+    # deja pasar como si estuviera. Va después del mapa a propósito: el mapa no necesita
+    # el agente, y esta espera se mide en horas.
+    - name: apply · la vista mira por dentro a los nodos finales
+      include_tasks: ../tasks/netxms_agente.yml
+      vars:
+        equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
+      when: plan.steps | selectattr('op', 'equalto', 'netxms_registro') | list | length > 0
+
 
     # --- el contraste de la topología de capa 2 con el plano ----------------
     # La vista descubre la capa 2 por la tabla de reenvío del puente (ADR 0019); aquí se lee
