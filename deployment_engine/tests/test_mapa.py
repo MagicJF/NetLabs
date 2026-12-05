@@ -64,13 +64,16 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         lab = laboratorio(nombre)
         svg = plano.plano(lab, "topologia")
         areas = mapa.disposicion(svg)["areas"]
-        pasillos = [a for a in areas if a["pasillo"]]
+        pasillos = [a for a in areas if a["pasillo"] and not a["caja"]]
         self.assertTrue(pasillos, "el laboratorio de zonas no tiene pasillos")
         contenido = mapa.contenido(lab, svg, con_vista(lab))
         cajas = [e for e in contenido["elements"]
                  if e["type"] == mapa.ELEMENTO_ADORNO and e["decorationType"] == mapa.ADORNO_CAJA]
+        # La caja va en todas las áreas menos en los pasillos que el plano dibujó sin
+        # rectángulo. Una red vacía más ancha que un /30 conserva la suya: el mapa
+        # dibuja la caja que hay en el plano, no la que el nombre del área sugiere.
         self.assertEqual(len(areas) - len(pasillos), len(cajas),
-                         "algún pasillo salió con caja en el mapa")
+                         "el número de cajas del mapa no es el de áreas sin pasillo")
         textos = [json.loads(mapa.texto_de(e))["text"]
                   for e in contenido["elements"] if e["type"] == mapa.ELEMENTO_TEXTO]
         for pasillo in pasillos:
