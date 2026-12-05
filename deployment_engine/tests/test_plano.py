@@ -1279,6 +1279,26 @@ class TestLosRotulosDeBocaNoLosTachaUnCable(unittest.TestCase):
                             recorte(tramo, (x0, y0, x1, y1)),
                             f"un cable tacha el rótulo {texto!r}")
 
+    def test_el_rotulo_de_una_boca_no_se_aparta_al_otro_lado_de_su_equipo(self):
+        """Un rótulo que se aparta se queda junto a su punta, no sobre el equipo.
+
+        En `e_tres_routers` los tres cables de `swc1` salen hacia abajo. Cuando la
+        búsqueda agotaba todos los desplazamientos de un costado antes de mirar el
+        otro, `p2` se iba 60 px hacia arriba —por encima del nombre del switch— con un
+        hueco limpio a 11 px de costado: el equipo quedaba entre el número y su cable,
+        y sin la tabla no se sabía qué boca era. Se exige que los tres rótulos de ese
+        switch caigan por debajo del símbolo, del mismo lado por el que sale el cable.
+        """
+        lab = laboratorio("e_tres_routers")
+        svg = plano.plano(lab, "topologia")
+        x0, _, x1, abajo = cajas_de_los_simbolos(svg, lab)["swc1"]
+        suyos = [caja for caja in cajas_de_los_rotulos(svg, cuerpo=9)
+                 if x0 <= (caja[0] + caja[2]) / 2 <= x1 and caja[1] < 220]
+        self.assertEqual(3, len(suyos), f"swc1 tiene tres bocas: {suyos}")
+        for caja in suyos:
+            self.assertGreaterEqual(caja[1], abajo,
+                                    f"el rótulo {caja[4]!r} se fue por encima de swc1")
+
     def test_ningun_rotulo_de_boca_queda_dentro_de_un_simbolo(self):
         """El número de una boca no se esconde bajo el dibujo de un equipo.
 

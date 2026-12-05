@@ -1768,9 +1768,12 @@ def _plano_anidado(lab: dict) -> str:
         # carril libre de arriba abajo: apartarse sólo en `y` no lo saca de la línea, y
         # el rótulo seguía partido por su propio cable.
         pasos = (0, -11, 11, -22, 22, -33, 33, -44, 44, -55, 55, -66, 66, -77, 77)
-        huecos = [(0.0, paso) for paso in pasos]
-        huecos += [(-ancho - 9, paso) for paso in pasos]
-        huecos += [(ancho + 9, paso) for paso in pasos]
+        # Cerca manda sobre el lado: se prueban los dos costados en cada paso. Agotar
+        # todos los desplazamientos verticales de un lado antes de mirar el otro mandaba
+        # el rótulo a 60 px de su boca —por encima del nombre del equipo, que quedaba
+        # entre el número y su cable— habiendo un hueco limpio a 11 px de costado.
+        huecos = [(dx, paso) for paso in pasos
+                  for dx in (0.0, -ancho - 9, ancho + 9)]
         for dx, paso in huecos:
             caja = _caja_del_rotulo(x + dx, y + paso, numero, arriba)
             if any(_se_tocan(caja, otra) for otra in ya_escrito):
