@@ -427,6 +427,24 @@
         equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
       when: plan.steps | selectattr('op', 'equalto', 'netxms_registro') | list | length > 0
 
+    # --- el mapa, otra vez, con las interfaces que la vista ya descubrió ------
+    # El primer dibujo se hace con lo que la vista sabe en ese momento, y de un equipo
+    # recién dado de alta todavía no sabe sus interfaces: se las trae su poll de
+    # configuración. Un cable cuya punta no tiene interfaz se dibuja igual, pero sin atar,
+    # y la vista lo marca con una X. Medido en `j` nada más dar de alta: **10 de 12
+    # cables sin atar**, y uno de ellos entre dos RouterOS.
+    #
+    # Cuando esta espera termina, el poll ya pasó —es lo que se estaba esperando—, así que
+    # se vuelve a pedir el mismo mapa: `que_escribir` compara el dibujo con el que hay y
+    # sólo lo reescribe si cambió. Atar un cable lo cambia; si no cambió nada, no se toca.
+    # Va sin `forzar`: forzar es para el destrozo propio (la biblioteca, ADR 0055), no
+    # para volver a mirar.
+    - name: apply · el mapa del laboratorio, ya con las interfaces descubiertas
+      include_tasks: ../tasks/netxms_mapa.yml
+      vars:
+        equipos: "{{ plan.nodes | selectattr('netxms_address') | list }}"
+      when: plan.steps | selectattr('op', 'equalto', 'netxms_mapa') | list | length > 0
+
 
     # --- el contraste de la topología de capa 2 con el plano ----------------
     # La vista descubre la capa 2 por la tabla de reenvío del puente (ADR 0019); aquí se lee
