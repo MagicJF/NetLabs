@@ -497,35 +497,68 @@ entra() { ssh -i "$LLAVE" \
 
 | # | lab `i` and lab `j` | command run inside the source guest |
 |---|---|---|
-| 1 | the office sees the published site | `curl -sk -o /dev/null -w '%{http_code}' https://WEB/` |
+| 1 | the office sees the published site | `curl -sk --max-time 8 -o /dev/null -w '%{http_code} %{size_download}B' https://WEB/` |
 | 2 | the office reaches the world | `ping -c 3 -W 2 1.1.1.1` |
 | 3 | a workstation reaches the other department's server | `ping -c 3 -W 2 SERVER_OTHER` |
 | 4 | the web server reaches a workstation | `ping -c 3 -W 2 WSP1` |
-| 5 | the web server opens SSH on an internal server | `timeout 5 bash -c '</dev/tcp/SERVER/22' && echo open` |
+| 5 | the web server opens SSH on an internal server | `timeout 5 bash -c '</dev/tcp/SERVER/22' 2>/dev/null && echo open || echo closed` |
 | 6 | the web server reaches an internal server | `ping -c 3 -W 2 SERVER` |
-| 7 | the office administers the web server over SSH | `timeout 5 bash -c '</dev/tcp/WEB/22' && echo open` |
+| 7 | the office administers the web server over SSH | `timeout 5 bash -c '</dev/tcp/WEB/22' 2>/dev/null && echo open || echo closed` |
 | 8 | an internal server reaches the web server | `ping -c 3 -W 2 WEB` |
-| 9 | an internal server uses the published site | `curl -sk -o /dev/null -w '%{http_code}' https://WEB/` |
+| 9 | an internal server uses the published site | `curl -sk --max-time 8 -o /dev/null -w '%{http_code} %{size_download}B' https://WEB/` |
 | 10 | the other department reaches a workstation | `ping -c 3 -W 2 WSP1` |
 | 11 | engineering reaches the sales server | `ping -c 3 -W 2 SERVER` |
 
-A `NO` is `100% packet loss` or a `curl` that prints `000`; an `ERROR` —`Permission
-denied`, a missing address, a tunnel that did not open— is not a `NO` and is never
-counted as one. The addresses are in the lab file itself (`address` or `reserve`); the
-management address of `rtp1` comes from `./netlabs plan <lab>`.
+The three answers, and they are not the same answer:
 
-**The four questions from the world.** Through the provider router's own REST API,
-which is where the provider door lands:
+- **OK** — `ping` prints a loss below `100%`; `curl` prints `200` (and the body size);
+  the TCP probe prints `open`.
+- **NO** — `100% packet loss`; `curl` prints `000` (the addresses are IPs, so there is no
+  name to fail on: `000` is a connection that did not happen); the TCP probe prints
+  `closed`, which is what a rejected or filtered port does.
+- **ERROR** — the command never ran inside the guest: `Permission denied`, a tunnel that
+  did not open, a missing address. **An ERROR is not a NO**: it says nothing about the
+  policy, and counting it as a refusal is how a report ends up believing itself.
+
+The addresses are in the lab file itself (`address` or `reserve`); the management address
+of `rtp1` comes from `./netlabs plan <lab>`.
+
+**The four questions from the world.** The packets have to leave from `rtp1` —the box
+that faces the internet— and its management address is private, so the control node does
+not reach it directly: the same tunnel that gets you into a guest forwards the router's
+HTTP port to a local one. (Pick a port outside `20000–29999`: that is the engine's own
+range, and borrowing one makes it talk to the wrong device without an error.)
 
 ```bash
-curl -sk -u "admin:$ROUTEROS_KEY" -H 'Content-Type: application/json' \
-  -X POST "http://RTP1/rest/tool/ping" \
+# el plan imprime una línea por equipo: el suyo es la que empieza por "rtp1
+RTP1=$(./netlabs plan i_acme_zonas_y_cortafuegos | grep '^ *"rtp1 ' | sed 's/.*oob(\([^)]*\)).*/\1/')
+
+ssh -i "$LLAVE" -p "$PUERTO" -N -L 127.0.0.1:31900:"$RTP1":80 "$SALTO" &
+TUNEL=$!; trap 'kill $TUNEL' EXIT
+```
+
+The credential never goes on a command line —it would show in `ps`— so it is read into a
+file only `curl` and its owner can see:
+
+```bash
+umask 077
+TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
+python3 - "$TMP" <<PY
+import sys, yaml
+with open(sys.argv[1], "w") as f:
+    f.write('user = "admin:%s"\n' % yaml.safe_load(open("secrets.yml"))["routeros_clave"])
+PY
+
+curl -sk -K "$TMP" -H 'Content-Type: application/json' -X POST \
+  "http://127.0.0.1:31900/rest/tool/ping" \
   -d '{"address":"10.82.55.10","count":"3","interval":"0.3s"}'
 ```
 
-RouterOS answers one row per packet, so a router that answers the third packet says
-`received: 1` in that row and `0` in the two before it: count the rows, do not read the
-first one. Repeat for the other three targets of §5.2.
+RouterOS answers **one row per packet**, and each row carries a *cumulative* `received`:
+three packets that all came back read `1`, `2`, `3`, and a router that only answers the
+third reads `0`, `0`, `1`. So the count is the **highest `received` of the rows** — `3` and
+`1` above — not the number of rows and not the first row. Repeat for the other three
+targets of §5.2, and treat an empty answer or a `curl` error as an ERROR, never as a NO.
 
 ---
 
