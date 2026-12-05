@@ -639,27 +639,28 @@ def cajas_de_los_simbolos(svg, lab):
     return salida
 
 
-def cajas_de_los_rotulos(svg):
+def cajas_de_los_rotulos(svg, cuerpo=12.5):
     """La caja del nombre de cada equipo y de cada área: el cuerpo grande del plano.
 
     Sólo el nombre. Es lo que se usa para saber qué se está mirando, y una línea que lo
     tacha deja el equipo sin identificar; las direcciones van en cuerpo menor y taparlas
-    estrecha el dato, no el nombre.
+    estrecha el dato, no el nombre. Con `cuerpo` se leen también esas direcciones, que es
+    lo que hace falta cuando el plano las escribe como rótulo de un cable.
     """
     salida = []
     for m in re.finditer(r'<text x="([\d.-]+)" y="([\d.-]+)"([^>]*)>([^<]*)</text>', svg):
         x, y, attrs, texto = float(m.group(1)), float(m.group(2)), m.group(3), m.group(4)
         tam = re.search(r'font-size="([\d.]+)"', attrs)
-        if not texto.strip() or tam is None or float(tam.group(1)) != 12.5:
+        if not texto.strip() or tam is None or float(tam.group(1)) != cuerpo:
             continue
-        ancho = len(texto) * 12.5 * 0.52
+        ancho = len(texto) * cuerpo * 0.52
         if 'text-anchor="middle"' in attrs:
             x0 = x - ancho / 2
         elif 'text-anchor="end"' in attrs:
             x0 = x - ancho
         else:
             x0 = x
-        salida.append((x0, y - 12.5 * 0.8, x0 + ancho, y + 12.5 * 0.25, texto))
+        salida.append((x0, y - cuerpo * 0.8, x0 + ancho, y + cuerpo * 0.25, texto))
     return salida
 
 
@@ -851,6 +852,54 @@ class TestElPasilloNoEsUnaRed(unittest.TestCase):
                                        "un pasillo es una banda, no una caja")
                     self.assertFalse(area["hijas"], "un pasillo no contiene áreas")
         self.assertTrue(vistos, "ningún laboratorio declara un pasillo: la prueba no prueba nada")
+
+    def test_el_rango_de_un_pasillo_se_escribe_junto_al_cable(self):
+        """Un pasillo sin caja no es un pasillo sin datos: lo que reparte va con él.
+
+        Demuestra que el rango DHCP de un `/30` sin equipos —que la validación admite—
+        llega al dibujo, y que sus direcciones no quedan escritas sobre la línea: se leen
+        al lado, apartadas del cable que el pasillo dibuja.
+        """
+        caja = plano.Caja("paso", "Paso", "10.89.0.4 - 10.89.0.7 (/30)")
+        caja.x, caja.y, caja.ancho, caja.alto = 40.0, 372.0, 670.0, 71.0
+        caja.pasillo = True
+        caja.cidr = ipaddress.ip_network("10.89.0.4/30")
+        centro = caja.y + caja.alto / 2
+        svg = plano._area(caja, ["dhcp 10.89.0.4-7"])
+        for texto, x, y in plano._rotulos_del_pasillo(caja, ["dhcp 10.89.0.4-7"]):
+            self.assertIn(texto, svg, f"{texto!r} no llega al dibujo del pasillo")
+            # La caja del texto no toca la línea del cable, que va por `centro`.
+            self.assertTrue(y + 10.5 * 0.25 <= centro or y - 10.5 * 0.8 >= centro,
+                            f"{texto!r} se escribe encima del cable")
+            # Y el rótulo se dibuja donde el registro dice que está: el trazado evita esa
+            # caja, y si la geometría se separara, el cable volvería a tacharlo.
+            self.assertIn(f'<text x="{x:.1f}" y="{y:.1f}"', svg)
+
+    def test_ningun_cable_tacha_las_direcciones_de_un_pasillo(self):
+        """El registro de obstáculos está para que el cable rodee lo escrito.
+
+        Demuestra que ninguna línea pasa por encima de la subred que un pasillo escribe:
+        antes iba centrada en el punto por el que baja el cable que une sus dos puntas, y
+        el texto quedaba tachado.
+        """
+        revisados = 0
+        for lab in todos_los_laboratorios():
+            declaracion = laboratorio(lab)
+            svg = plano.plano(declaracion, "topologia")
+            areas, _ = cajas_y_equipos(svg)
+            subredes = {a["subred"] for a in areas if a["pasillo"] and a["subred"]}
+            if not subredes:
+                continue
+            etiquetas = [r for r in cajas_de_los_rotulos(svg, cuerpo=10.5)
+                         if r[4] in subredes]
+            revisados += len(etiquetas)
+            for (a, z), tramos in tramos_de_los_cables(svg):
+                for tramo in tramos:
+                    for x0, y0, x1, y1, texto in etiquetas:
+                        with self.subTest(laboratorio=lab, cable=f"{a}-{z}", rotulo=texto):
+                            self.assertIsNone(recorte(tramo, (x0, y0, x1, y1)),
+                                              f"el cable {a}-{z} tacha {texto!r}")
+        self.assertTrue(revisados, "ningún pasillo con subred: la prueba no prueba nada")
 
 
 class TestLosCablesNoTachanElPlano(unittest.TestCase):

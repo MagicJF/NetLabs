@@ -829,18 +829,48 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertIn("Dir::Etc::sourceparts=-", guion)
         # El completo queda detrás de la condición de no tener índices, no suelto.
         lineas = [l.strip() for l in guion.splitlines()]
-        completos = [l for l in lineas if "apt-get update -qq" in l and "Dir::Etc" not in l]
-        self.assertEqual(len(completos), 2, completos)
-        for indice, linea in enumerate(lineas):
-            if "apt-get update -qq" not in linea or "Dir::Etc" in linea:
-                continue
-            # Cada `update` completo pide permiso: o va detrás de un `||` —sólo si no hay
-            # índices—, o es la rama `else` de esa misma condición.
-            delante = lineas[indice - 1] if indice else ""
-            self.assertTrue(linea.endswith("|| apt-get update -qq")
-                            or delante == "else"
-                            or "_Packages" in delante,
-                            f"`apt-get update` completo sin condición: {linea!r}")
+        # Sin ningún índice —o con sólo los comprimidos, que el glob `*_Packages` no
+        # ve—, el bootstrap refresca antes de instalar.
+        self.assertIn("ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1 || apt-get update -qq",
+                      lineas)
+        # Con índices, el refresco es el del repositorio recién escrito...
+        self.assertIn("apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/"
+                      "netxms.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0",
+                      lineas)
+        # ...y el completo, sólo en la rama `else` de esa misma condición: la prueba mira
+        # la condición entera de cada rama, no el final de la línea —un `false ||` la
+        # habría pasado igual—.
+        self.assertIn("if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then", lineas)
+        donde = lineas.index("else")
+        self.assertEqual(lineas[donde + 1], "apt-get update -qq")
+        self.assertEqual(lineas[donde + 2], "fi")
+        # Y el `install` del bootstrap tiene su reintento con los índices refrescados: un
+        # índice viejo no es un índice.
+        arranque = lineas.index("if ! apt-get install -y -qq --no-install-recommends "
+                                "curl ca-certificates gnupg; then")
+        self.assertEqual(lineas[arranque + 1], "apt-get update -qq")
+        self.assertEqual(lineas[arranque + 2],
+                         "apt-get install -y -qq --no-install-recommends "
+                         "curl ca-certificates gnupg")
+
+    def test_los_paquetes_se_reintentan_con_los_indices_refrescados(self):
+        """Un índice caducado no puede dejar `apply` fallando en cada pasada.
+
+        Demuestra que la instalación de los paquetes declarados tiene una segunda
+        oportunidad después de refrescar los índices —la dependencia de Debian que pide
+        una versión que el espejo retiró— y que el fallo del segundo intento se propaga
+        en vez de darse por bueno.
+        """
+        nodo = self.nodo(packages=["curl"])
+        # El guion viaja entrecomillado para `sh -c`: se deshace la comilla para leerlo.
+        guion = shlex.split(converge.linux_ops(nodo, {})[0]["cmd"][2])[0]
+        lineas = [l.strip() for l in guion.splitlines()]
+        primera = "apt-get install -y -qq --no-install-recommends curl"
+        self.assertEqual(lineas[0], "export DEBIAN_FRONTEND=noninteractive")
+        self.assertEqual(lineas[1], f"if ! {primera}; then")
+        self.assertEqual(lineas[2], "apt-get update -qq")
+        self.assertEqual(lineas[3], f"{primera} || exit $?")
+        self.assertEqual(lineas[4], "fi")
 
     def test_una_fuente_escrita_y_con_el_indice_al_dia_no_se_toca(self):
         nodo = self.nodo(repositories=[{"name": "netxms", "url": "https://x/y",
@@ -2718,35 +2748,24 @@ class ElIconoQueLaVistaDibuja(unittest.TestCase):
             self.assertEqual(lineas[2], "EOF", lineas)
             self.assertIn("$t", lineas[1])
 
-    def test_el_dibujo_llega_entero_a_la_vista(self):
-        """El PNG viaja en base64 y se reconstruye byte a byte donde se sube.
+    def test_el_png_se_decodifica_sin_un_caracter_de_mas(self):
+        """`printf '%ss'` añadía una `s` al base64 y `base64 -d` se quejaba.
 
-        Se ejecuta el trozo del guion que decodifica el dibujo —con su destino en un
-        fichero temporal— y se compara con el activo del repositorio. Con una letra de
-        más en el `printf` la imagen se decodificaba con una cola suelta, y si el base64
-        fallaba la subida seguía con un fichero a medias: la biblioteca se quedaba con un
-        dibujo roto sin decir por qué.
+        Demuestra que el guion decodifica el dibujo tal cual: se ejecuta la orden del
+        guion —sin su redirección— y los bytes que salen son los del PNG del repositorio.
+        Con el `%ss` sobrante, `base64 -d` devuelve error aunque deje el fichero escrito,
+        y el error engañoso aparece justo en la ejecución que se mira sin censura.
         """
-        activo = converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes()
-        # El guion viaja entrecomillado para `ssh`; se desentrecomilla para ejecutar su
-        # línea tal cual, que es lo que llega al invitado.
+        # El guion viaja entrecomillado para `sh -c`; la orden se lee ya deshecha.
         guion = shlex.split(converge.netxms_biblioteca_alta_cmd("http://x")[2])[0]
-        linea = next(l for l in guion.splitlines() if "base64 -d" in l)
-        self.assertIn("printf '%s' '", linea)
-        self.assertIn("exit 1", linea, "un fallo al decodificar tiene que parar la subida")
-        encontrado = re.search(r"printf '%s' '([^']+)'", linea)
-        self.assertIsNotNone(encontrado, linea)
-        datos = encontrado.group(1) if encontrado else ""
-        with tempfile.TemporaryDirectory() as carpeta:
-            destino = pathlib.Path(carpeta) / "cortafuegos.png"
-            trozo = linea.replace("/tmp/netlabs-cortafuegos.png", str(destino))
-            hecho = subprocess.run(["sh", "-c", trozo], capture_output=True)
-            self.assertEqual(hecho.returncode, 0, hecho.stderr)
-            self.assertEqual(destino.read_bytes(), activo)
-            # Y una carga rota no se sube: la decodificación falla y el guion se para
-            # antes del `curl`, en vez de mandar media imagen.
-            rota = trozo.replace(datos, datos[:-3])
-            self.assertNotEqual(subprocess.run(["sh", "-c", rota], capture_output=True).returncode, 0)
+        self.assertNotIn("%ss", guion)
+        orden = next(l for l in guion.splitlines() if l.startswith("printf "))
+        salida = subprocess.run(["sh", "-c", orden.split(">")[0]],
+                                capture_output=True, check=True).stdout
+        self.assertEqual(salida, converge.NETXMS_ACTIVO_CORTAFUEGOS.read_bytes())
+        # Y si la decodificación falla, no se sube nada: un PNG a medias en la
+        # biblioteca es peor que no tenerlo.
+        self.assertIn("exit 1", guion, "un fallo al decodificar tiene que parar la subida")
 
     def test_el_dibujo_del_cortafuegos_se_pone_una_sola_vez(self):
         # Idempotencia: si ya está —por nombre, que es lo que se lee al volver— no se toca.

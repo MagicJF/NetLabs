@@ -1962,6 +1962,7 @@ def _repo_script(repo: dict) -> str:
     faltan = "! command -v curl >/dev/null 2>&1"
     if repo.get("key"):
         faltan += " || ! command -v gpg >/dev/null 2>&1"
+    instala = "apt-get install -y -qq --no-install-recommends curl ca-certificates gnupg"
     lineas = [
         "set -e",
         "install -d /etc/apt/keyrings",
@@ -1971,7 +1972,15 @@ def _repo_script(repo: dict) -> str:
         # `update` completos por equipo sin mirar si el primero ya había servido.
         f"if {faltan}; then",
         "  ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1 || apt-get update -qq",
-        "  apt-get install -y -qq --no-install-recommends curl ca-certificates gnupg",
+        # Pero tener un índice no es que siga sirviendo: el espejo retira versiones, y la
+        # que pide la instalación deja de estar aunque su fichero siga ahí. Se reintenta
+        # una vez con los índices ya refrescados —el que los necesita paga ese `update`
+        # una sola vez— y, si el segundo intento también falla, `set -e` para `apply` con
+        # el error de verdad en vez de repetir la misma instalación en cada pasada.
+        f"  if ! {instala}; then",
+        "    apt-get update -qq",
+        f"    {instala}",
+        "  fi",
         "fi",
     ]
     if repo.get("key"):
@@ -2014,7 +2023,9 @@ def _repo_script(repo: dict) -> str:
     # todo el mundo: refrescar Debian entero otra vez duplicaba el trabajo más caro del
     # invitado —cuatro fuentes, decenas de megabytes de metadatos— por cada equipo. Sólo
     # se pide el índice completo cuando el invitado no tiene ninguno, que es la primera
-    # vez en un contenedor recién creado y entonces sí hace falta.
+    # vez en un contenedor recién creado y entonces sí hace falta. Si el índice está pero
+    # ya no sirve, quien lo paga es la instalación de los paquetes, que lo refresca al
+    # fallar: aquí no se puede saber si está caducado sin pedirlo primero.
     lineas.append(
         "if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then\n"
         f"  apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/{repo['name']}.list"
@@ -2228,7 +2239,16 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
         ops.append({
             "cmd": _sh(
                 "export DEBIAN_FRONTEND=noninteractive\n"
-                f"apt-get install -y -qq --no-install-recommends {lista} || exit $?\n"
+                # La ruta rápida no refresca los índices: el del repositorio que se acaba
+                # de escribir ya se refrescó en su guion. Pero un paquete declarado puede
+                # arrastrar una dependencia de Debian que ese índice viejo ya no tiene
+                # —el espejo la retiró—, y la instalación falla sin que nada esté mal
+                # escrito. Se refresca todo y se reintenta una vez; el fallo del segundo
+                # intento se propaga, que es el que ya no se arregla reintentando.
+                f"if ! apt-get install -y -qq --no-install-recommends {lista}; then\n"
+                "  apt-get update -qq\n"
+                f"  apt-get install -y -qq --no-install-recommends {lista} || exit $?\n"
+                "fi\n"
                 f"for p in {lista}; do\n"
                 # La petición puede traer la versión fijada (`curl=8.14.1-2`); `dpkg-query`
                 # sólo conoce el nombre, así que se le pregunta por `nombre`, no por la

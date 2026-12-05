@@ -141,6 +141,19 @@
     netxms_biblioteca: "{{ interior.stdout | default('[]', true) | from_json }}"
   when: netxms_biblioteca_plan.escribir
 
+# La relectura pasa por la misma comprobación que la primera lectura: el alta puede
+# contestar que sí y la biblioteca volver vacía —una imagen que la vista no guardó, un
+# cuerpo que se perdió por el camino—, y con `[]` el plan dice que el dibujo no está y
+# vuelve a ponerlo en cada pasada, sin que nada lo diga. Una biblioteca vacía no es una
+# biblioteca sin cortafuegos: es una lectura que no sirve.
+- name: netxms · la biblioteca releída no puede venir vacía
+  ansible.builtin.fail:
+    msg: >-
+      La vista no devolvió ninguna imagen al releer su biblioteca ({{ netxms_api }}
+      /image-library) después de poner el dibujo del cortafuegos. Sin ella no se sabe con
+      qué dibujo va cada equipo, y suponerlo sería dibujar mal en silencio.
+  when: netxms_biblioteca_plan.escribir and netxms_biblioteca | length == 0
+
 # --- escribir la diferencia ------------------------------------------------
 - name: netxms · la diferencia entre lo declarado y lo que la vista ya tiene
   block:

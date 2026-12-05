@@ -1287,6 +1287,15 @@ def _plano_anidado(lab: dict) -> str:
     for region in regiones:
         if region.sintetica:
             continue
+        if _es_pasillo_de_dos(region):
+            # Un pasillo /30 no escribe cabecera: sus direcciones van pegadas al cable, y
+            # ésas —no un título ni un segundo renglón que no se dibujan— son las cajas que
+            # un cable no puede tachar. Se registran con la misma geometría con la que
+            # `_area` las escribe, que es la única forma de que el trazado las evite.
+            for texto, x, y in _rotulos_del_pasillo(region, region.servicios):
+                ancho = len(texto) * 10.5 * 0.52
+                rotulos.append((x, y - 10.5 * 0.8, x + ancho, y + 10.5 * 0.25))
+            continue
         x0, y0 = region.x + 16, region.y + 21
         rotulos.append((x0, y0 - 12.5 * 0.8, x0 + len(region.titulo) * 12.5 * 0.52,
                         y0 + 12.5 * 0.25))
@@ -2810,6 +2819,34 @@ def rango_corto(rango: str, cidr: str) -> str:
     return str(rango)
 
 
+def _es_pasillo_de_dos(caja: "Caja") -> bool:
+    """¿El área se dibuja como el cable de un /30, en vez de como una red?
+
+    Un área sin equipos y de dos direcciones no es un sitio: es el cable que las une. Una
+    red vacía de otro tamaño sigue siendo un sitio sin nadie todavía, y ésa se dibuja como
+    área: quitarle la caja diría que es un enlace.
+    """
+    cidr = getattr(caja, "cidr", None)
+    return bool(getattr(caja, "pasillo", False)) and cidr is not None and cidr.prefixlen >= 30
+
+
+def _rotulos_del_pasillo(caja: "Caja",
+                         servicios: list[str] | None = None) -> list[tuple[str, float, float]]:
+    """Las direcciones que un pasillo escribe junto a su cable, con su sitio exacto.
+
+    Se devuelven en vez de dibujarse aquí porque las lee también el registro de
+    obstáculos del trazado: un rótulo que el trazado no conoce es un cable que lo tacha.
+    Y van pegadas a la cabecera y apartadas de la línea —arriba la subred, abajo lo que
+    la red reparte—: un texto centrado sobre el cable se lee mal, y en un pasillo el
+    cable es justo lo que hay que ver.
+    """
+    centro = caja.y + caja.alto / 2
+    x = caja.x + 16
+    salida = [(caja.subred, x, centro - 7)] if caja.subred else []
+    salida += [(linea, x, centro + 16 + i * 14) for i, linea in enumerate(servicios or [])]
+    return salida
+
+
 def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -> str:
     """Una red: área translúcida con su nombre, su subred y quién le da puerta.
 
@@ -2851,28 +2888,23 @@ def _area(caja: Caja, servicios: list[str] | None = None, suave: bool = False) -
                       f'{_esc(linea)}</text>')
     if getattr(caja, "sintetica", False):
         return ""
-    if (getattr(caja, "pasillo", False) and getattr(caja, "cidr", None) is not None
-            and caja.cidr.prefixlen >= 30):
-        # Un área sin equipos y de dos direcciones —un /30— no es un sitio: es el cable
-        # que las une. Una red vacía de otro tamaño sigue siendo un sitio sin nadie
-        # todavía, y ésa se dibuja como área: quitarle la caja diría que es un enlace.
-        # Dibujarle la caja dice «aquí vive alguien» y compite con la DMZ y con la sede,
-        # que sí son sitios. Se dibuja el cable, con su prefijo escrito al lado; la marca
-        # del área se queda —el plano y la vista la leen—, pero sin rectángulo.
+    if _es_pasillo_de_dos(caja):
+        # Se dibuja el cable, con sus direcciones escritas al lado; la marca del área se
+        # queda —el plano y la vista la leen—, pero sin rectángulo. Y lo que la red
+        # reparte se escribe aquí también: un pasillo sin caja no es un pasillo sin
+        # datos, y dejarlos fuera dibujaba un cable que no decía qué repartía.
         centro = caja.y + caja.alto / 2
-        medio = caja.x + caja.ancho / 2
         trazos = [
             textos[0],
             f'<line x1="{caja.x + 6:.1f}" y1="{centro:.1f}" '
             f'x2="{caja.x + caja.ancho - 6:.1f}" y2="{centro:.1f}" '
             f'stroke="{RED_TRAZO}" stroke-width="1.5" stroke-dasharray="7 5"/>',
         ]
-        if caja.subred:
+        for texto, x, y in _rotulos_del_pasillo(caja, servicios):
             trazos.append(
-                f'<text x="{medio:.1f}" y="{centro + 4:.1f}" text-anchor="middle" '
-                f'font-family="{FUENTE}" font-size="10.5" fill="{TENUE}" '
-                f'paint-order="stroke" stroke="#ffffff" stroke-width="3">'
-                f'{_esc(caja.subred)}</text>')
+                f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FUENTE}" font-size="10.5" '
+                f'fill="{TENUE}" paint-order="stroke" stroke="#ffffff" stroke-width="3">'
+                f'{_esc(texto)}</text>')
         return "".join(trazos)
     if getattr(caja, "nube", False):
         return _silueta_nube(caja) + "".join(textos)
