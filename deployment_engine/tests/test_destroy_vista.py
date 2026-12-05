@@ -313,11 +313,36 @@ class LasLecturasDeFichasSeCallanSiempre(unittest.TestCase):
         return salida
 
     def test_la_relectura_del_destroy_se_calla_siempre(self):
-        relectura = [t for t in self.tareas_de("netxms_retirar.yml")
+        # La relectura vive en `netxms_vestigios.yml`, que es lo que repite el destroy
+        # hasta que la vista deja de acordarse de lo borrado.
+        relectura = [t for t in self.tareas_de("netxms_vestigios.yml")
                      if "netxms_fichas_tras" in (t.get("ansible.builtin.set_fact") or {})]
         self.assertEqual(1, len(relectura), "el destroy no relee las fichas: la prueba no prueba nada")
         self.assertIs(True, relectura[0].get("no_log"),
                       "la relectura de fichas se imprime si el log va sin censura")
+
+    def test_el_destroy_relee_hasta_que_la_vista_deja_de_acordarse(self):
+        """El API contesta el borrado antes de olvidarlo: una sola lectura miente.
+
+        Medido: 24 equipos, 7 subredes y el mapa retirados, y la relectura inmediata
+        devolvía los 30 objetos; minutos después, esos números contestaban 404. La
+        lectura va en un bucle acotado (`netxms_relectura_pasadas`) y el corte —no
+        releer ni esperar cuando ya no queda nada— vive dentro de la pasada, porque en
+        un `loop` el `when` del que incluye se resuelve para todas las vueltas antes de
+        ejecutar lo incluido.
+        """
+        bucles = [t for t in self.tareas_de("netxms_retirar.yml")
+                  if (t.get("include_tasks") or "").endswith("netxms_vestigios.yml")]
+        self.assertEqual(1, len(bucles), "el destroy no relee la vista tras la retirada")
+        self.assertIn("netxms_relectura_pasadas", str(bucles[0].get("loop")),
+                      "la relectura no tiene tope: se lee una vez o para siempre")
+
+        pasadas = [t for t in self.tareas_de("netxms_vestigios.yml") if t.get("block")]
+        self.assertEqual(1, len(pasadas), "la relectura no va en una pasada con corte")
+        self.assertIn("netxms_vestigios", str(pasadas[0].get("when")),
+                      "la pasada no se salta cuando la vista ya está limpia")
+        esperas = [t for t in pasadas[0]["block"] if (t.get("ansible.builtin.pause") or {})]
+        self.assertEqual(1, len(esperas), "no hay espera acotada entre relecturas")
 
     def test_la_puerta_de_la_tanda_se_calla_aunque_el_log_vaya_sin_censura(self):
         tandas = self.tareas_de("netxms_fichas_tanda.yml")
