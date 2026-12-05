@@ -3435,13 +3435,15 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
     `vivas` son las direcciones que hoy tiene algún invitado del clúster, y `propias` las
     de los invitados de **este** laboratorio. Un equipo con el mismo nombre y una
     dirección viva que no es de este laboratorio es de **otro** laboratorio en marcha, y
-    no se toca; uno que apunta a una dirección de este laboratorio que no es la suya es
-    un resto de este y se borra. Uno que apunta a una dirección que hoy no tiene nadie
-    **no se borra**: compartir nombre y que la dirección esté libre no demuestra a quién
-    pertenece —el homónimo de un laboratorio ya destruido deja exactamente eso— y su
-    histórico no se retira por si acaso; sale como pendiente y lo retira una persona.
-    Lo que va en `propias` son las direcciones de los invitados del laboratorio, no las
-    de sus equipos: así se distingue «suya y con otra máquina» de «de nadie».
+    no se toca aunque su registro lleve nuestra marca. Con una dirección de este
+    laboratorio, o con una que ya no tiene nadie, decide la marca que el motor escribe al
+    dar de alta: con ella el registro es un resto de este laboratorio —la máquina que fue
+    antes de que el plano lo moviera de red, o el homónimo de una pasada anterior— y se
+    retira; sin ella no hay prueba de quién lo creó —el asignador reutiliza vmids y
+    direcciones, y el homónimo de un laboratorio ya destruido deja lo mismo—, así que no
+    se borra: sale como pendiente y lo retira una persona. Lo que va en `propias` son las
+    direcciones de los invitados del laboratorio, no las de sus equipos: así se distingue
+    «suya y con otra máquina» de «de nadie» a la hora de decir cuál de las dos se informa.
 
     Un equipo que ya está como debe no produce ninguna llamada —eso es lo que hace que
     el segundo `apply` no escriba— y uno que ya está con otras credenciales sale como
@@ -3526,12 +3528,13 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
 
         # Los que llevan el mismo nombre y no son este equipo: o son restos de este
         # laboratorio —una máquina suya que ya no es la que dicen—, o son de otro
-        # laboratorio. Compartir nombre no basta para saberlo: sólo se retira lo que se
-        # puede demostrar de aquí, es decir, un objeto con la marca de este laboratorio
-        # que apunta a una dirección que hoy tiene un invitado suyo. Un objeto que apunta
-        # a una dirección que ya no tiene nadie puede ser el histórico de un laboratorio
-        # destruido, y eso no se borra (AGENTS.md §3.6): se dice y lo retira una persona
-        # si es un resto.
+        # laboratorio. Compartir nombre no basta para saberlo: se retira lo que se puede
+        # demostrar de aquí, y lo que lo demuestra es **la marca** que el motor escribe
+        # al dar de alta. Con ella, el registro es de este laboratorio aunque su
+        # dirección no la tenga hoy ningún invitado: es el resto de una pasada anterior
+        # —el equipo que fue antes de que el plano lo moviera de red— y se retira. Sin
+        # la marca no hay prueba y no se toca (AGENTS.md §3.6): se dice, y lo retira una
+        # persona si resulta ser un resto.
         for sobrante in candidatos:
             if sobrante is objeto:
                 continue
@@ -3539,7 +3542,16 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
             ficha = leidos.get(int(sobrante["id"])) or {}
             suya_de_aqui = (marca_de(node)
                             and marca_de(node) in str(ficha.get("comments") or ""))
-            if suya_de_aqui and suya in direcciones_del_lab:
+            # Con la marca de este laboratorio y una dirección que ya no tiene ningún
+            # invitado del clúster, el registro es un resto de este mismo laboratorio: el
+            # equipo que fue antes de que el plano lo moviera a otra red. Antes sólo se
+            # retiraba si la dirección era hoy de un invitado suyo, así que los restos de
+            # una pasada anterior se quedaban: dos equipos con el mismo nombre en la
+            # vista, uno de ellos en rojo y sin aparato detrás, y el mapa enseñando los
+            # dos. La marca es la prueba de quién lo puso; que la dirección esté libre es
+            # la prueba de que ya no representa a nadie.
+            resto_de_aqui = suya_de_aqui and suya not in vivas_set
+            if suya_de_aqui and (suya in direcciones_del_lab or resto_de_aqui):
                 borrados.append({
                     "cmd": netxms_borrar_cmd(api, sobrante["id"]),
                     "cuerpo": "",
