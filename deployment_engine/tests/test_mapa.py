@@ -894,6 +894,32 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         sin = mapa.contenido(lab, svg, objetos)
         self.assertTrue(all(e["interface1"] == 0 for e in sin["links"]))
 
+    def test_el_cable_a_un_invitado_linux_se_ata_a_su_eth(self):
+        """El invitado llama `eth0` a su primera tarjeta y el plano la rotula `p1`.
+
+        Buscar `ether1` en un nodo final daba 0 y el cable quedaba sin atar: la vista lo
+        dibuja pero no puede sondearlo. Medido en `j`: los cinco cables a nodos finales,
+        sin atar, con el invitado contestando.
+        """
+        lab = laboratorio()
+        svg = plano.plano(lab, "topologia")
+        objetos = con_vista_toda(lab)
+        por_rol = {n["role"]: n for n in lab["nodes"]}
+        finales = {"workstation", "server"}
+        interfaces = {rol: {f"ether{n}": 900 + n for n in range(1, 9)} for rol in objetos}
+        for rol, nodo in por_rol.items():
+            if nodo["type"] in finales:
+                interfaces[rol] = {"eth0": 700 + len(rol), "lo": 1}
+        contenido = mapa.contenido(lab, svg, objetos, interfaces)
+        atados = []
+        for enlace, cable in zip(contenido["links"], lab["links"]):
+            for punta, nodo, numero in ((cable["a"], por_rol[cable["a"]["node"]], "interface1"),
+                                        (cable["z"], por_rol[cable["z"]["node"]], "interface2")):
+                if nodo["type"] in finales:
+                    self.assertGreater(enlace[numero], 0, f"{nodo['role']} quedó sin atar")
+                    atados.append(nodo["role"])
+        self.assertTrue(atados, "el laboratorio de la prueba no tiene nodos finales")
+
     def test_cambiar_el_nombre_o_la_interfaz_de_un_cable_hace_reescribir_el_mapa(self):
         """Lo que se lee en el mapa cuenta: si no, el nombre no llegaría nunca a la vista."""
         lab = laboratorio()
