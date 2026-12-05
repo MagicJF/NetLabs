@@ -1044,6 +1044,23 @@ class ElLectorDeCablesLeeLosPuentes(unittest.TestCase):
         self.assertEqual(3, len(cables[0][1]))
         self.assertEqual(((0.0, 0.0), (10.0, 0.0)), cables[0][1][0])
 
+    def test_el_lector_mide_rectas_codos_y_puentes(self):
+        """Las tres formas con que se dibuja un cable entregan sus tramos.
+
+        Demuestra que la colocación de los rótulos ve a los demás cables sea cual
+        sea su trazo: si un `line`, un `polyline` o el `path` de un cable con puente
+        se quedaran fuera, el rótulo se colocaría sobre una línea que nadie mira.
+        """
+        recta = '<line x1="0.0" y1="0.0" x2="10.0" y2="0.0"/>'
+        codo = '<polyline points="0.0,0.0 10.0,0.0 10.0,5.0"/>'
+        puente = '<path d="M0.0,0.0 L10.0,0.0 A4.5,4.5 0 0 1 19.0,0.0 L19.0,5.0"/>'
+        self.assertEqual([((0.0, 0.0), (10.0, 0.0))], plano._tramos_del_dibujo(recta))
+        self.assertEqual([((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 5.0))],
+                         plano._tramos_del_dibujo(codo))
+        self.assertEqual([((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (19.0, 0.0)),
+                          ((19.0, 0.0), (19.0, 5.0))],
+                         plano._tramos_del_dibujo(puente))
+
 
 class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
     """Dos cables que se cruzan no se empalman: el de arriba salta con un arco.
@@ -1190,32 +1207,31 @@ class TestLosCablesSeCruzanConPuentecito(unittest.TestCase):
             self.assertEqual(1, len(trazos), "un cable quedó con dos trazos")
 
 
-class TestLosRotulosDeBocaNoLosTachaSuCable(unittest.TestCase):
-    """El nombre de una boca se lee aunque su cable pase al lado."""
+class TestLosRotulosDeBocaNoLosTachaUnCable(unittest.TestCase):
+    """El nombre de una boca se lee aunque un cable pase al lado."""
 
-    def test_ningun_cable_recto_vertical_parte_un_rotulo_de_boca(self):
-        """Un cable recto vertical no atraviesa el rótulo de una boca.
+    def test_ningun_cable_tacha_un_rotulo_de_boca(self):
+        """Ningún cable —ni el propio ni el de al lado— parte el nombre de una boca.
 
         El rótulo se escribe al lado del cable, y con un margen fijo una palabra
-        ancha (`ether2`) quedaba partida justo por el cable recto que la nombraba
-        —el enlace vertical entre un router y su switch—. Se mide la caja de cada
-        rótulo contra cada cable recto vertical del plano: baja por la misma
-        coordenada en todo su largo, así que cualquier cruce es una letra tapada.
+        ancha (`ether2`) quedaba partida justo por el cable que la nombraba. Con los
+        cables en recta (ADR 0056), el que tacha casi siempre es OTRO: el hermano que
+        baja en paralelo, o la diagonal que pasa por el hueco de la derecha. Se mide
+        la caja de cada rótulo contra todos los tramos del plano —rectas, codos y
+        puentes—, no sólo contra las verticales: un `p3` atravesado por una diagonal
+        se lee como un `p8`, y el plano deja de decir qué boca es cuál.
         """
         for lab in todos_los_laboratorios():
             svg = plano.plano(laboratorio(lab), "topologia")
-            verticales = [((float(x1), float(y1)), (float(x2), float(y2)))
-                          for x1, y1, x2, y2 in re.findall(
-                              r'<g class="cable"[^>]*><line x1="([\d.-]+)" y1="([\d.-]+)" '
-                              r'x2="([\d.-]+)" y2="([\d.-]+)"', svg)
-                          if abs(float(x1) - float(x2)) < 0.5]
+            tramos = [tramo for _, unos in tramos_de_los_cables(svg) for tramo in unos]
             rotulos = cajas_de_los_rotulos(svg, cuerpo=9)
-            for tramo in verticales:
+            self.assertTrue(rotulos, f"{lab}: el plano no escribe ningún rótulo de boca")
+            for tramo in tramos:
                 for x0, y0, x1, y1, texto in rotulos:
                     with self.subTest(laboratorio=lab, rotulo=texto):
                         self.assertIsNone(
                             recorte(tramo, (x0, y0, x1, y1)),
-                            f"un cable recto vertical tacha el rótulo {texto!r}")
+                            f"un cable tacha el rótulo {texto!r}")
 
 
 class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):

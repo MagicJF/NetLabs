@@ -1723,16 +1723,22 @@ def _plano_anidado(lab: dict) -> str:
                                           raiz.banda_salidas)[1]
                         for enlace in enlaces_de_salida]
 
+    # Los tramos de todos los cables dibujados. Los rótulos de boca se colocan
+    # después contra ellos: un rótulo que se aparta de los nombres pero se queda sobre
+    # el cable de al lado sigue sin poder leerse.
+    trazos_de_los_cables: list = []
     for rol_a, puerto_a, rol_z, puerto_z in cables:
         # El cable lleva sus dos puntas y sus dos puertos en atributos `data-*`: es lo que
         # permite al mapa de la vista atar cada cable al puerto del que sale —y nombrarlo
         # como se llama en el laboratorio— sin recalcular nada por su cuenta.
+        dibujo = cable_entre(rol_a, puerto_a, rol_z, puerto_z)
         piezas.append(
             f'<g class="cable" data-a="{_esc(rol_a)}" '
             f'data-pa="{ordinal_de.get((rol_a, puerto_a), puerto_a)}" '
             f'data-z="{_esc(rol_z)}" data-pz="{ordinal_de.get((rol_z, puerto_z), puerto_z)}">'
-            f"{cable_entre(rol_a, puerto_a, rol_z, puerto_z)}</g>"
+            f"{dibujo}</g>"
         )
+        trazos_de_los_cables.extend(_tramos_del_dibujo(dibujo))
 
     # Los rótulos de boca se colocan al final, ya con todo lo demás escrito: contra los
     # nombres de los equipos, los rótulos de las áreas y los de las otras bocas. Con
@@ -1750,12 +1756,29 @@ def _plano_anidado(lab: dict) -> str:
                                                 lados[rol], tipos[rol], deslices[rol])
     for rotulo in rotulos_de_boca:
         x, y, numero, arriba = rotulo
-        for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44):
-            if not any(_se_tocan(_caja_del_rotulo(x, y + paso, numero, arriba), caja)
-                       for caja in ya_escrito):
-                y += paso
-                break
-        rotulo[1] = y
+        texto = numero if isinstance(numero, str) else f"p{numero}"
+        ancho = len(texto) * 9 * 0.52
+        # Primero se prueba a lo largo del carril, del sitio natural hacia ambos lados;
+        # y luego al otro lado del cable. Un cable hermano que baja en paralelo deja el
+        # hueco de la derecha demasiado estrecho, y el rótulo se metía en él: escrito a
+        # la izquierda se lee sin apartarlo de su boca.
+        huecos = [(0.0, paso) for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44)]
+        huecos += [(-ancho - 9, paso)
+                   for paso in (0, -11, 11, -22, 22, -33, 33, -44, 44)]
+        for dx, paso in huecos:
+            caja = _caja_del_rotulo(x + dx, y + paso, numero, arriba)
+            if any(_se_tocan(caja, otra) for otra in ya_escrito):
+                continue
+            # Tampoco un cable: la caja del rótulo puede estar libre de textos y aun
+            # así quedar partida por una línea, que es lo que lo hace ilegible. Cuenta
+            # también el propio cuando el hueco se busca a lo largo de su carril: un
+            # rótulo que se aparta de un nombre y se mete en su cable sigue sin leerse.
+            if any(_cruza(tramo, caja) for tramo in trazos_de_los_cables):
+                continue
+            x += dx
+            y += paso
+            break
+        rotulo[0], rotulo[1] = x, y
         ya_escrito.append(_caja_del_rotulo(x, y, numero, arriba))
     if rotulos_de_boca:
         piezas.append("".join(_puerto(x, y, numero, arriba=arriba)
@@ -1768,7 +1791,7 @@ def _plano_anidado(lab: dict) -> str:
     ocupado_por_salidas: list[tuple[float, float, float, float]] = []
     for enlace in enlaces_de_salida:
         dibujo, ocupada = _enlace_de_salida(enlace, nube_del_exterior, raiz,
-                                           raiz.banda_salidas)
+                                           raiz.banda_salidas, trazos_de_los_cables)
         piezas.append(dibujo)
         ocupado_por_salidas.append(ocupada)
 
@@ -1975,6 +1998,26 @@ def _caja_del_rotulo(x: float, y: float, numero, arriba: bool) -> tuple:
     x0 = x + 6
     y0 = y + (-3 if arriba else 4)
     return (x0, y0 - 9 * 0.8, x0 + len(texto) * 9 * 0.52, y0 + 9 * 0.25)
+
+
+def _sitio_del_puerto(x: float, y: float, numero,
+                      ajenos=()) -> tuple[float, float]:
+    """Dónde escribir un rótulo de boca sin que lo tache un cable ajeno.
+
+    El rótulo nace a un lado de su boca; si otro cable pasa justo por ahí, se prueba a
+    lo largo y al otro lado del cable, que es donde una línea paralela deja hueco. Sin
+    esto, el puerto de una salida a Internet quedaba partido por el cable del router de
+    al lado y se leía como otro número.
+    """
+    texto = numero if isinstance(numero, str) else f"p{numero}"
+    ancho = len(texto) * 9 * 0.52
+    huecos = [(0.0, paso) for paso in (0, -11, 11, -22, 22, -33, 33)]
+    huecos += [(-ancho - 9, paso) for paso in (0, -11, 11, -22, 22)]
+    for dx, paso in huecos:
+        caja = _caja_del_rotulo(x + dx, y + paso, numero, True)
+        if not any(_cruza(tramo, caja) for tramo in ajenos):
+            return x + dx, y + paso
+    return x, y
 
 
 def _puerto(x: float, y: float, numero, arriba: bool = True) -> str:
@@ -2223,7 +2266,7 @@ def _salidas_a_internet(lab: dict, raiz: Region, nube: Region | None,
 
 
 def _enlace_de_salida(enlace: dict, nube: Region | None, raiz: Region,
-                      banda: float) -> tuple[str, tuple]:
+                      banda: float, ajenos=()) -> tuple[str, tuple]:
     """El enlace de una salida: la pata discontinua, su rótulo y la caja que ocupa.
 
     Una salida (`exit: true`) no es un área del plano —dentro de ella no hay nada que
@@ -2261,8 +2304,10 @@ def _enlace_de_salida(enlace: dict, nube: Region | None, raiz: Region,
          f'data-alto="{caja[3]:.1f}">'),
         _codo(pata, discontinua=True),
         # El puerto es de quien sale: va sobre el tramo vertical propio, por encima del
-        # carril, para no caer bajo el rótulo de su propia salida.
-        _puerto(enlace["salida_x"], carril - 4, enlace["puerto"]),
+        # carril, para no caer bajo el rótulo de su propia salida. Se aparta, además, de
+        # los cables ya dibujados: el de al lado baja justo por donde iría el número.
+        _puerto(*_sitio_del_puerto(enlace["salida_x"], carril - 4, enlace["puerto"],
+                                   ajenos), enlace["puerto"]),
         (f'<text x="{centro:.1f}" y="{y + 11:.1f}" text-anchor="middle" '
          f'font-family="{FUENTE}" font-size="12.5" font-weight="650" fill="{EQUIPO_TRAZO}" '
          f'paint-order="stroke" stroke="#ffffff" stroke-width="3.2">{_esc(titulo)}</text>'),
@@ -2406,6 +2451,35 @@ def _puntos_del_trazo(trazo: re.Match) -> list[tuple[float, float]]:
                 for par in trazo.group(1).split()]
     return [(float(trazo.group(2)), float(trazo.group(3))),
             (float(trazo.group(4)), float(trazo.group(5)))]
+
+
+def _tramos_del_dibujo(dibujo: str):
+    """Los tramos rectos que dibuja un cable, sea `line`, `polyline` o `path`.
+
+    La colocación de los rótulos de boca necesita saber por dónde pasan los DEMÁS
+    cables: un rótulo que se aparta de los nombres pero se queda sobre otro cable
+    sigue sin poder leerse. Se mide lo dibujado —también el `path` de un cable con
+    puentes— y no lo que se quiso dibujar, para que ningún trazo quede fuera de la
+    cuenta.
+    """
+    tramos = []
+    for recorrido in re.findall(r'points="([^"]*)"', dibujo):
+        puntos = [tuple(float(v) for v in par.split(",")) for par in recorrido.split()]
+        tramos += list(zip(puntos, puntos[1:]))
+    for x1, y1, x2, y2 in re.findall(
+            r'<line x1="([\d.eE+-]+)" y1="([\d.eE+-]+)" '
+            r'x2="([\d.eE+-]+)" y2="([\d.eE+-]+)"', dibujo):
+        tramos.append(((float(x1), float(y1)), (float(x2), float(y2))))
+    for trazo in re.findall(r'<path d="([^"]*)"', dibujo):
+        puntos = []
+        for orden, cuerpo in re.findall(r"([MLA])([^MLA]*)", trazo):
+            numeros = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", cuerpo)]
+            if orden in ("M", "L"):
+                puntos.append((numeros[0], numeros[1]))
+            elif len(numeros) >= 2:
+                puntos.append((numeros[-2], numeros[-1]))
+        tramos += list(zip(puntos, puntos[1:]))
+    return tramos
 
 
 def _puentes_de_cables(piezas: list[str]) -> list[str]:
