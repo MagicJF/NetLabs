@@ -28,8 +28,8 @@ from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
                       LabError, PROTOCOLOS_DE_FILTRO, ROS_SECRET, SNMP_V3_AUTENTICACION,
-                      SNMP_V3_CIFRADO, TYPES, estado_de_bocas, lab_from_comment,
-                      normalizar)
+                      SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES, estado_de_bocas,
+                      lab_from_comment, normalizar)
 
 import mapa
 import plano
@@ -4350,7 +4350,9 @@ def _puntas_cableadas(lab: dict, nodes: list | None, censo: list | None,
     Una punta cuyo equipo no es de los que la vista mira (`nodes`, que son los que tienen
     dirección de observación) no entra: su boca no es asunto del motor, ni va a aparecer
     por esperar. Las demás entran todas, resueltas o no, para que quien llama pueda decir
-    cuáles faltan en vez de perderlas en silencio.
+    cuáles faltan en vez de perderlas en silencio — y con la cuarta pieza, si esa boca es
+    de las que la vista **puede** descubrir: la de un invitado Linux sin agente no la va a
+    publicar nadie, y esperarla sería esperar para siempre a algo que no viene.
     """
     por_equipo = netxms_interfaces_de(nodes or [], censo, fichas, interfaces)
     # El aparato se resuelve con el laboratorio **normalizado** —`por_defecto` es quien pone
@@ -4371,7 +4373,11 @@ def _puntas_cableadas(lab: dict, nodes: list | None, censo: list | None,
             if not nodo:
                 continue
             numero = mapa.interfaz_de(por_equipo, nodo, extremo.get("port"))
-            salida.append((rol, extremo.get("port"), int(numero or 0)))
+            # Un aparato de red publica sus bocas por SNMP; un invitado Linux, sólo si el
+            # laboratorio le declara el agente. Sin agente, la vista no verá esa boca nunca.
+            descubrible = (nodo.get("type") in TIPOS_DE_RED
+                           or _la_vista_mira_por_dentro(nodo))
+            salida.append((rol, extremo.get("port"), int(numero or 0), descubrible))
     return salida
 
 
@@ -4387,7 +4393,7 @@ def netxms_bocas_de(lab: dict, nodes: list | None, censo: list | None,
     Sólo éstas: una boca que ningún cable toca no la ha declarado nadie, y su estado
     esperado no es asunto del motor.
     """
-    return sorted({numero for _, _, numero in
+    return sorted({numero for _, _, numero, _ in
                    _puntas_cableadas(lab, nodes, censo, fichas, interfaces) if numero})
 
 
@@ -4400,10 +4406,15 @@ def netxms_bocas_pendientes_de(lab: dict, nodes: list | None, censo: list | None
     verde con esa boca sin su estado esperado y no había forma de saber cuál faltaba. Aquí
     se nombran (`equipo:puerto`) para que quien espera pueda volver a mirar y, si el tope se
     agota, decir qué boca no apareció en vez de callarla.
+
+    Sólo las que la vista **puede** descubrir: la boca de un invitado Linux al que el
+    laboratorio no le declara el agente no la publica nadie, y contarla aquí haría fallar un
+    `apply` correcto por una interfaz que no va a llegar nunca.
     """
     return [f"{rol}:{_nombre_de_punta(puerto)}"
-            for rol, puerto, numero in
-            _puntas_cableadas(lab, nodes, censo, fichas, interfaces) if not numero]
+            for rol, puerto, numero, descubrible in
+            _puntas_cableadas(lab, nodes, censo, fichas, interfaces)
+            if not numero and descubrible]
 
 
 def _nombre_de_punta(puerto) -> str:

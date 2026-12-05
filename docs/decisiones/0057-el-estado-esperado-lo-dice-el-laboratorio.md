@@ -34,6 +34,15 @@ la que el mapa ata cada cable a su boca (`tools/mapa.py`, `interfaz_de`), inclui
 invitado Linux, cuya primera tarjeta se llama `eth0` y no `ether1`. Se reutiliza en vez de
 escribir una segunda que pudiera discrepar.
 
+**Se espera a las bocas, pero no a las que no van a llegar.** La vista descubre las
+interfaces de un equipo *después* de darlo de alta, así que una boca puede faltar en la
+primera lectura; por eso se vuelve a mirar con un tope, y agotado se dice qué punta no
+apareció. Pero sólo se esperan las bocas que la vista **puede** publicar: las de un aparato
+de red, por SNMP, y las de un invitado Linux sólo si el laboratorio le enciende el agente
+(`configure.agente`). La de un nodo que únicamente se mira por ICMP no la publica nadie, y
+contarla como pendiente hacía fallar un `apply` correcto por una interfaz que no iba a
+aparecer nunca: es confundir «no la veo todavía» con «no la va a ver nadie».
+
 ## La alternativa descartada
 
 **Dejar que la vista lo aprenda y corregirlo a mano cuando salga rojo.** Es lo que se

@@ -3043,7 +3043,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
     NODOS = [
         {"role": "rta1", "name": "rta1", "type": "router", "model": "hEX",
          "mgmt_address": "10.30.0.101"},
-        {"role": "wsp1", "name": "wsp1", "type": "workstation", "mgmt_address": "10.30.0.102"},
+        {"role": "wsp1", "name": "wsp1", "type": "workstation", "mgmt_address": "10.30.0.102",
+         "configure": {"agente": {"enabled": True}}},
     ]
     CENSO = [
         {"id": 420, "name": "rta1", "ipAddress": {"address": "10.30.0.101"}},
@@ -3154,6 +3155,23 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         sin_wsp = [n for n in self.NODOS if n["role"] != "wsp1"]
         self.assertEqual(converge.netxms_bocas_pendientes_de(lab, sin_wsp, self.CENSO,
                                                              self.FICHAS, self.INTERFACES), [])
+
+    def test_la_boca_de_un_invitado_sin_agente_no_se_espera(self):
+        """Sin agente, la vista no publica las bocas de un invitado Linux: nunca llegarían.
+
+        Esperarlas hacía fallar un `apply` correcto por una interfaz que nadie va a
+        descubrir —un nodo que sólo se mira por ICMP—, que es confundir «no la veo todavía»
+        con «no la va a ver nadie».
+        """
+        lab = {"links": [
+            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        ]}
+        sin_agente = [{**n, "configure": {}} for n in self.NODOS]
+        fichas = [{"id": 420, "class": "Node", "children": [436, 438]},
+                  {"id": 421, "class": "Node", "children": []}]
+        self.assertEqual(converge.netxms_bocas_pendientes_de(lab, sin_agente, self.CENSO,
+                                                             fichas, self.INTERFACES),
+                         ["rta1:ether2"])
 
     def test_sin_bocas_no_se_entra_siquiera(self):
         self.assertEqual(converge.netxms_boca_espera_cmd("http://x/v1", [])[2], ":")
