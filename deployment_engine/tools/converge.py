@@ -3431,22 +3431,19 @@ def netxms_ops(nodes: list[dict], encontrados: list | None, detalles: list | Non
     `vivas` son las direcciones que hoy tiene algún invitado del clúster, y `propias` las
     de los invitados de **este** laboratorio. Un equipo con el mismo nombre y una
     dirección viva que no es de este laboratorio es de **otro** laboratorio en marcha, y
-    no se toca; uno que apunta a una dirección de este laboratorio que no es la suya es
-    un resto de este y se borra. Uno que apunta a una dirección que hoy no tiene nadie
-    **no se borra**: compartir nombre y que la dirección esté libre no demuestra a quién
-    pertenece —el homónimo de un laboratorio ya destruido deja exactamente eso— y su
-    histórico no se retira por si acaso; sale como pendiente y lo retira una persona.
-    Lo que va en `propias` son las direcciones de los invitados del laboratorio, no las
-    de sus equipos: así se distingue «suya y con otra máquina» de «de nadie».
+    no se toca aunque su registro lleve nuestra marca. Con una dirección de este
+    laboratorio, o con una que ya no tiene nadie, decide la marca que el motor escribe al
+    dar de alta: con ella el registro es un resto de este laboratorio —la máquina que fue
+    antes de que el plano lo moviera de red, o el homónimo de una pasada anterior— y se
+    retira; sin ella no hay prueba de quién lo creó —el asignador reutiliza vmids y
+    direcciones, y el homónimo de un laboratorio ya destruido deja lo mismo—, así que no
+    se borra: sale como pendiente y lo retira una persona. Lo que va en `propias` son las
+    direcciones de los invitados del laboratorio, no las de sus equipos: así se distingue
+    «suya y con otra máquina» de «de nadie» a la hora de decir cuál de las dos se informa.
 
     Un equipo que ya está como debe no produce ninguna llamada —eso es lo que hace que
     el segundo `apply` no escriba— y uno que ya está con otras credenciales sale como
     pendiente, porque el API de esta versión sólo las acepta al crear el equipo.
-
-    Un equipo con el mismo nombre que el del plan pero que no es ése —otra dirección— se
-    retira si su registro lleva la marca de este laboratorio; la dirección, con marca, no
-    decide: un resto de una pasada anterior apunta a una que ya no tiene nadie y aun así
-    es de aquí. Sin marca no se retira nada: se informa, y decide una persona.
 
     La identidad con la que la vista **sondea** un equipo va aparte y sí se corrige: se
     le dice en el alta y, si el equipo ya estaba registrado con otra —o sondéandose en
