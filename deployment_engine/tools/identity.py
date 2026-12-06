@@ -18,7 +18,7 @@ import copy
 import ipaddress
 import re
 
-from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO
+from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO, designador_de_boca
 
 # Los tipos de nodo son un vocabulario cerrado; cada uno puede hacer una cosa.
 # `network device` (router, switch) nace con la pata de gestión; `end node`
@@ -392,18 +392,22 @@ def nombre_de_routeros(node: dict, port) -> str:
     return str(port) if _ficha(node) is not None else f"ether{port}"
 
 
-def _rango_de_pata(node: dict, port) -> int:
-    """El ordinal de la boca entre las cableadas, que es lo que cabe en el puente.
+def _designador_de_pata(node: dict, port) -> str:
+    """La boca tal y como entra en el nombre de un puente: su número de PANEL.
 
     El nombre de un puente de Linux tiene 15 caracteres, así que lleva la letra del
-    laboratorio y las dos puntas por su ordinal (`f_swa1p9_wsp1p1`, `f_swa110_wsp111`),
-    no por el nombre de la boca. Para un equipo sin modelo el ordinal es su número de
-    puerto y queda como hoy.
+    laboratorio y las dos puntas por su boca (`f_swc1e3_wsp1e1`, `k_rte1s1_swc1s1`),
+    no por un ordinal nuestro: `e3` es la boca de cobre 3 del panel y `s1` la jaula 1,
+    las mismas que uno señala con el dedo en el aparato. Antes se usaba el ordinal entre
+    las cableadas, y un `sfp-sfpplus1` cableado salía como `p2` o `p8` —un puerto que
+    en el aparato es otro—. Para un equipo sin modelo la boca es su número de puerto.
     """
-    bocas = [boca for boca, _ in patas_declaradas(node)]
-    if port not in bocas:
+    if port not in [boca for boca, _ in patas_declaradas(node)]:
         raise LabError(f"la boca {port!r} de {node.get('role')!r} no está cableada")
-    return bocas.index(port) + 1
+    if _ficha(node) is None:
+        numero = int(port)
+        return f"e{numero}" if numero <= 9 else str(numero)
+    return designador_de_boca(str(port))
 
 
 
@@ -2817,20 +2821,17 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     }
 
 
-def _endpoint(role: str, port: int) -> str:
-    """La punta de un cable: `rte1p1` (puerto de una cifra) o `rte110` (de dos).
+def _endpoint(role: str, designador: str) -> str:
+    """La punta de un cable: el rol y la boca tal y como la numera el panel (`rte1s1`).
 
     El nombre del puente tiene que caber en los 15 caracteres de un nombre de interfaz de
-    Linux, así que la punta no puede pasar de seis. Con la `p` de separador un puerto de
-    dos cifras mediría siete (`rol`+`p`+`puerto`) y las dos puntas más letra y separadores
-    no cabrían; por eso la `p` se cae **justo cuando el puerto ocupa dos cifras**, y el
-    puerto de una cifra no cambia (`rte1p1`), así que ningún laboratorio ya desplegado
-    migra por esto. El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función y
-    el ordinal), así que lo que viene detrás es el puerto y no hay duda al leerlo: en
-    `rte110` el equipo es lo de cuatro letras y el puerto, 10; nunca un puerto 0 tras un
-    equipo de cinco.
+    Linux, así que la punta no puede pasar de seis: el rol mide SIEMPRE cuatro (dos de
+    tipo, una de función y el ordinal) y la boca viene detrás en dos (`e3`, `s1`) o, si
+    tiene dos cifras, en dos sin letra (`13`), que es el mismo trato que ya tenían las
+    bocas de cobre a partir de la 10. La boca la elige `_designador_de_pata` —el número
+    del panel, no el ordinal del cableado—, así que la punta dice un puerto que existe.
     """
-    return f"{role}p{port}" if port <= 9 else f"{role}{port}"
+    return f"{role}{designador}"
 
 
 def _nombre_de_salida(letra: str, red: str) -> str:
@@ -2871,10 +2872,34 @@ def cables(lab: dict) -> dict:
     per_port = {}
     links = []
     exits = []
+    # Una boca, un designador: dos bocas del mismo aparato no pueden compartir el nombre
+    # de su punta. Pasa cuando el panel pasa de nueve —la jaula 10 y el cobre 10 se
+    # llaman las dos `10`— y se dice aquí, con las dos bocas, en vez de dejar que dos
+    # cables pidan el mismo puente (el segundo `add` fallaría a mitad del despliegue).
+    designadores: dict[str, dict[str, str]] = {}
+
+    def _punta(role: str, port) -> str:
+        designador = _designador_de_pata(by_role[role], port)
+        if len(designador) > 2:
+            raise LabError(
+                f"la boca {port!r} de {role!r} no cabe en el nombre de un puente: su "
+                f"punta sería {designador!r} y el puente tiene 15 caracteres. Una boca "
+                "de tres cifras o un canal de jaula QSFP+ no caben en esta nomenclatura"
+            )
+        de_este = designadores.setdefault(role, {})
+        if designador in de_este and de_este[designador] != port:
+            raise LabError(
+                f"las bocas {de_este[designador]!r} y {port!r} de {role!r} se llaman "
+                f"igual en un puente ({designador!r}): con dos cifras la boca pierde su "
+                "letra. Cablea una de las dos por otra boca"
+            )
+        de_este[designador] = port
+        return _endpoint(role, designador)
+
     for link in lab["links"]:
         a, z = link["a"], link["z"]
-        ea = _endpoint(a["node"], _rango_de_pata(by_role[a["node"]], a["port"]))
-        ez = _endpoint(z["node"], _rango_de_pata(by_role[z["node"]], z["port"]))
+        ea = _punta(a["node"], a["port"])
+        ez = _punta(z["node"], z["port"])
         name = f"{letra}_{ea}_{ez}"
         if len(name) > 15:
             raise LabError(
@@ -2886,7 +2911,12 @@ def cables(lab: dict) -> dict:
         per_port.setdefault(z["node"], {})[z["port"]] = name
         # `space` es el CIDR de la red que el cable transporta, no su nombre: es
         # lo que otro laboratorio puede leer del comentario para no pisarlo.
-        links.append({"name": name, "a": ea, "z": ez, "space": cidrs[red]})
+        # `a_boca`/`z_boca` son la boca como la nombra el aparato (`sfp-sfpplus1`):
+        # la documentación las enseña junto a la punta para que la nomenclatura del
+        # puente no haya que traducirla a mano.
+        links.append({"name": name, "a": ea, "z": ez, "space": cidrs[red],
+                      "a_boca": nombre_de_routeros(by_role[a["node"]], a["port"]),
+                      "z_boca": nombre_de_routeros(by_role[z["node"]], z["port"])})
 
     # Las bocas sin cable: un aparato real las tiene y las enseña caídas. Se cuelgan de
     # un puente ciego —uno POR EQUIPO, no uno compartido— para que RouterOS las muestre
@@ -3601,10 +3631,15 @@ def render_docs(lab: dict, env: dict) -> str:
             f"{' · ' + node['model'] if tiene_modelo(node) else ''} | {node['stage']} | "
             f"{patas_txt} | {address} | {res} |"
         )
-    lines += ["", "### Cables", "", "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
+    lines += ["", "### Cables", "",
+              "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
     los_cables = cables(lab)
     for cable in los_cables["links"]:
-        lines.append(f"| `{cable['name']}` | `{cable['a']}` | `{cable['z']}` | `{cable['space']}` |")
+        # La punta y, entre paréntesis, la boca como la nombra el aparato: el puente dice
+        # `rte1s1` y el aparato `sfp-sfpplus1`, y sin las dos el lector tiene que
+        # traducir a mano cuál es cuál.
+        lines.append(f"| `{cable['name']}` | `{cable['a']}` ({cable['a_boca']}) | "
+                     f"`{cable['z']}` ({cable['z_boca']}) | `{cable['space']}` |")
     areas = sorted({area for node in lab["nodes"] for area in (node.get("configure") or {})})
     if areas:
         lines += ["", "Configured areas: " + ", ".join(f"`{a}`" for a in areas) + "."]

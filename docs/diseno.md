@@ -657,12 +657,13 @@ une exactamente dos puertos y transporta lo que le metan. No tiene dirección, n
 ni DHCP, ni VLAN: si tuviera cualquiera de esas cosas, sería un conmutador, y el motor no crea
 conmutadores.
 
-**El nombre del cable lleva la letra del laboratorio y sus dos puntas.** Se nombra
-`<letra>_<equipo><puerto>_<equipo><puerto>`, y cada equipo por su rol:
+**El nombre del cable lleva la letra del laboratorio y sus dos bocas.** Se nombra
+`<letra>_<equipo><boca>_<equipo><boca>`, y cada equipo por su rol y cada boca por el
+número que tiene en su panel:
 
 ```
-c_rte1p1_swc1p1     laboratorio `c`: el router de borde 1 -> el switch de núcleo 1
-b_rte1p2_wsp2p1     laboratorio `b`: el router de borde 1 -> el segundo puesto
+c_rte1e1_swc1e1     laboratorio `c`: router de borde 1, boca ether1 -> switch de núcleo 1, boca 1
+k_rte1s1_swc1s1     laboratorio `k`: la jaula SFP+ 1 del router -> la jaula SFP+ 1 del switch
 ```
 
 **La letra es la del nombre del laboratorio** (`c_enrutar_y_conmutar`) y es lo que hace
@@ -672,15 +673,19 @@ el tope de 15 caracteres de un nombre de interfaz en Linux** (`IFNAMSIZ` es 16, 
 nulo final). El nombre del cable dice qué une sin consultar la declaración: es la mitad
 de la documentación.
 
-**Por qué la punta mide seis.** El rol mide siempre cuatro caracteres (dos de tipo, una de
-función y el ordinal), y el puerto viene detrás, así que la punta se lee sin ambigüedad:
-`rte110` es `rte1` y el puerto 10, nunca `rte11` y el 0. La `p` de separador se cae **sólo
-cuando el puerto ocupa dos cifras** (`rte1p9` con una, `rte110` con dos), que es lo que
-mantiene la punta en seis y deja el tope de 15 como está; el puerto de una cifra no cambia,
-así que nada ya desplegado migra por esto. De ahí que **un equipo no pueda tener más de 99
-puertos cableados**. El límite se dice: al pedir el puerto 100 el motor se para con un
-mensaje, en vez de dejar que la API de Proxmox acepte el nombre y el puente falle después,
-al levantarlo.
+**La boca es la del panel, no un ordinal nuestro.** El cobre va numerado 1..N en el
+plástico, así que `ether3` es `e3`; las jaulas no llevan número impreso y se nombran como
+las nombra RouterOS, así que `sfp-sfpplus1` es `s1` y `sfp28-2` es `x2`. La letra es la de
+la familia en RouterOS —`e` de ether, `s` de sfp, `x` de sfp28—, no una abreviatura de
+«puerto»: una jaula también es un puerto y no se llama `e`. Un cable a la
+segunda boca *cableada* de un aparato ya no se llama `p2` porque sea la segunda con cable:
+antes eso señalaba un puerto que en el aparato es otro (`p2` era `ether2`, caído, mientras
+el cable estaba en `sfp-sfpplus1`). El número de dos cifras pierde su letra (`13`), que es
+lo mismo que ya pasaba con las bocas de cobre a partir de la 10, y de ahí que **un equipo
+no pueda tener más de 99 puertos cableados**. El límite se dice: al pedir el puerto 100 el
+motor se para con un mensaje, en vez de dejar que la API de Proxmox acepte el nombre y el
+puente falle después, al levantarlo. Un canal de una jaula QSFP+ necesita tres caracteres
+(`q11`) y con dos roles de cuatro no cabe: el motor lo dice y no inventa una abreviatura.
 
 **El comentario del puente dice de quién es.** Como el cable no puede llevar CIDR, su marca vive
 en el comentario: `netlabs lab=<lab> space=<cidr> cable=<nombre>`. Es lo que permite a `destroy`

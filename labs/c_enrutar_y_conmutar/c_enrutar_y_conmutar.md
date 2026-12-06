@@ -58,10 +58,10 @@ Address spaces: `10.46.0.0/16`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `c_rte1p1_swc1p1` | `rte1p1` | `swc1p1` | `10.46.1.0/24` |
-| `c_swc1p2_swa1p1` | `swc1p2` | `swa1p1` | `10.46.1.0/24` |
-| `c_swa1p2_wsp1p1` | `swa1p2` | `wsp1p1` | `10.46.1.0/24` |
-| `c_swa1p3_wsp2p1` | `swa1p3` | `wsp2p1` | `10.46.1.0/24` |
+| `c_rte1e1_swc1e1` | `rte1e1` (ether1) | `swc1e1` (ether1) | `10.46.1.0/24` |
+| `c_swc1e2_swa1e1` | `swc1e2` (ether2) | `swa1e1` (ether1) | `10.46.1.0/24` |
+| `c_swa1e2_wsp1e1` | `swa1e2` (ether2) | `wsp1e1` (ether1) | `10.46.1.0/24` |
+| `c_swa1e3_wsp2e1` | `swa1e3` (ether3) | `wsp2e1` (ether1) | `10.46.1.0/24` |
 
 Configured areas: `addresses`, `dhcp_server`, `services`, `snmp`, `users`.
 

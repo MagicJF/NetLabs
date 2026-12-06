@@ -22,6 +22,8 @@
 
 from __future__ import annotations
 
+import re
+
 # Las clases de puerto que el catálogo admite. Un tipo fuera de aquí es una errata, no
 # una boca: se rechaza al validar la declaración.
 TIPOS_DE_PUERTO = {"rj45", "sfp", "sfp+", "sfp28", "qsfp+"}
@@ -37,6 +39,70 @@ def _ethernet(cuantas: int) -> list[dict]:
 def _serie(prefijo: str, cuantas: int, tipo: str) -> list[dict]:
     """Una serie de bocas de fibra con el nombre real de RouterOS."""
     return [{"name": f"{prefijo}{i}", "type": tipo} for i in range(1, cuantas + 1)]
+
+
+# Cómo se nombra una boca FUERA de la ficha: en el panel del aparato y en el nombre de
+# un puente de Linux. Las dos cosas se derivan del nombre de RouterOS, que es el que el
+# aparato usa de verdad, y no de un ordinal nuestro: el cobre va numerado 1..N en el
+# plástico —`ether3` es la boca 3 del panel— y las jaulas no llevan número impreso, así
+# que se nombran como las nombra RouterOS (`sfp-sfpplus1` es la jaula 1). El ordinal
+# entre las bocas cableadas no se usa para nada: decir `p2` de un `sfp-sfpplus1` porque
+# es la segunda boca con cable inventaba un puerto 2 que en el aparato es otro. La letra
+# es la de la familia en RouterOS (`e` de ether, `s` de sfp, `x` de sfp28), no una
+# abreviatura de «puerto»: una jaula también es un puerto y no es una `e`.
+_FAMILIAS = (
+    (re.compile(r"^sfp-sfpplus(\d+)$"), "sfp+", "s"),
+    (re.compile(r"^sfpplus(\d+)$"), "sfp+", "s"),
+    (re.compile(r"^sfp28-(\d+)$"), "sfp28", "x"),
+    (re.compile(r"^sfp(\d+)$"), "sfp", "s"),
+    (re.compile(r"^ether(\d+)$"), "rj45", "e"),
+)
+_QSFP = re.compile(r"^qsfpplus(\d+)-(\d+)$")
+
+
+def rotulo_de_boca(nombre: str) -> str:
+    """Cómo se lee esa boca en el panel: `3`, `SFP+1`, `SFP28-2`, `QSFP+1-3`.
+
+    Es lo que se dicta por teléfono al que va a cablear y lo que se escribe en la
+    documentación del laboratorio. Para el cobre es el número del plástico; para una
+    jaula, familia y número, que es como la llama RouterOS y como la rotulan sus fichas.
+    """
+    for patron, familia, _corta in _FAMILIAS:
+        casado = patron.match(nombre)
+        if casado:
+            numero = casado.group(1)
+            if familia == "rj45":
+                return numero
+            if familia == "sfp28":
+                return f"SFP28-{numero}"
+            return f"{familia.upper()}{numero}"
+    casado = _QSFP.match(nombre)
+    if casado:
+        return f"QSFP+{casado.group(1)}-{casado.group(2)}"
+    raise ValueError(f"la boca {nombre!r} no tiene rótulo conocido: no es de ninguna familia")
+
+
+def designador_de_boca(nombre: str) -> str:
+    """La boca en el nombre de un puente: `e3` (cobre) o `s1` (jaula), nunca el ordinal.
+
+    Dos caracteres como mucho, que es lo que deja el nombre de 15 con dos roles de
+    cuatro: `k_rte1s1_swc1s1` se lee como «la jaula 1 del router contra la jaula 1 del
+    switch», y `k_swc1e2_wsp2e1` como la boca de cobre 2 contra la 1. La letra es la de
+    la familia en RouterOS —`e` de ether, `s` de sfp, `x` de sfp28—, así que la punta se
+    lee como el nombre de la interfaz, sólo que corto. Un número de dos cifras pierde la
+    letra (`e10` no cabe) y queda el número solo, igual que ya pasaba con el cobre.
+    """
+    for patron, _familia, corta in _FAMILIAS:
+        casado = patron.match(nombre)
+        if casado:
+            numero = int(casado.group(1))
+            return f"{corta}{numero}" if numero <= 9 else str(numero)
+    casado = _QSFP.match(nombre)
+    if casado:
+        # Un canal de una jaula QSFP+ necesita tres caracteres (`q11`) y el puente no
+        # los tiene: se dice con el designador largo y `cables()` se para con el aviso.
+        return f"q{casado.group(1)}{casado.group(2)}"
+    raise ValueError(f"la boca {nombre!r} no tiene designador conocido: no es de ninguna familia")
 
 
 # El catálogo: identificador -> familia, clase y la lista ORDENADA de sus bocas. El

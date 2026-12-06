@@ -159,31 +159,31 @@ Address spaces: `10.50.0.0/16`, `10.60.0.0/16`, `198.51.100.0/24`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `f_swc3p1_rtp1p1` | `swc3p1` | `rtp1p1` | `198.51.100.0/24` |
-| `f_swc3p2_rte1p3` | `swc3p2` | `rte1p3` | `198.51.100.0/24` |
-| `f_swc3p3_rte2p3` | `swc3p3` | `rte2p3` | `198.51.100.0/24` |
-| `f_rte1p1_swc1p1` | `rte1p1` | `swc1p1` | `10.50.0.0/16` |
-| `f_swc1p2_rta1p1` | `swc1p2` | `rta1p1` | `10.50.0.0/16` |
-| `f_swc1p3_rta2p1` | `swc1p3` | `rta2p1` | `10.50.0.0/16` |
-| `f_rte2p1_swc2p1` | `rte2p1` | `swc2p1` | `10.60.0.0/16` |
-| `f_swc2p2_rta3p1` | `swc2p2` | `rta3p1` | `10.60.0.0/16` |
-| `f_swc2p3_rta4p1` | `swc2p3` | `rta4p1` | `10.60.0.0/16` |
-| `f_rta1p2_swa1p4` | `rta1p2` | `swa1p4` | `10.50.55.0/24` |
-| `f_swa1p1_wsp1p1` | `swa1p1` | `wsp1p1` | `10.50.55.0/24` |
-| `f_swa1p2_wsp2p1` | `swa1p2` | `wsp2p1` | `10.50.55.0/24` |
-| `f_swa1p3_svs1p1` | `swa1p3` | `svs1p1` | `10.50.55.0/24` |
-| `f_rta2p2_swa2p4` | `rta2p2` | `swa2p4` | `10.50.66.0/24` |
-| `f_swa2p1_wsp3p1` | `swa2p1` | `wsp3p1` | `10.50.66.0/24` |
-| `f_swa2p2_wsp4p1` | `swa2p2` | `wsp4p1` | `10.50.66.0/24` |
-| `f_swa2p3_svs2p1` | `swa2p3` | `svs2p1` | `10.50.66.0/24` |
-| `f_rta3p2_swa3p4` | `rta3p2` | `swa3p4` | `10.60.55.0/24` |
-| `f_swa3p1_wsp5p1` | `swa3p1` | `wsp5p1` | `10.60.55.0/24` |
-| `f_swa3p2_wsp6p1` | `swa3p2` | `wsp6p1` | `10.60.55.0/24` |
-| `f_swa3p3_svs3p1` | `swa3p3` | `svs3p1` | `10.60.55.0/24` |
-| `f_rta4p2_swa4p4` | `rta4p2` | `swa4p4` | `10.60.66.0/24` |
-| `f_swa4p1_wsp7p1` | `swa4p1` | `wsp7p1` | `10.60.66.0/24` |
-| `f_swa4p2_wsp8p1` | `swa4p2` | `wsp8p1` | `10.60.66.0/24` |
-| `f_swa4p3_svs4p1` | `swa4p3` | `svs4p1` | `10.60.66.0/24` |
+| `f_swc3e1_rtp1e1` | `swc3e1` (ether1) | `rtp1e1` (ether1) | `198.51.100.0/24` |
+| `f_swc3s1_rte1s1` | `swc3s1` (sfp-sfpplus1) | `rte1s1` (sfp1) | `198.51.100.0/24` |
+| `f_swc3s2_rte2s1` | `swc3s2` (sfp-sfpplus2) | `rte2s1` (sfp1) | `198.51.100.0/24` |
+| `f_rte1e1_swc1e1` | `rte1e1` (ether1) | `swc1e1` (ether1) | `10.50.0.0/16` |
+| `f_swc1s1_rta1e1` | `swc1s1` (sfp-sfpplus1) | `rta1e1` (ether1) | `10.50.0.0/16` |
+| `f_swc1s2_rta2e1` | `swc1s2` (sfp-sfpplus2) | `rta2e1` (ether1) | `10.50.0.0/16` |
+| `f_rte2e1_swc2e1` | `rte2e1` (ether1) | `swc2e1` (ether1) | `10.60.0.0/16` |
+| `f_swc2s1_rta3e1` | `swc2s1` (sfp-sfpplus1) | `rta3e1` (ether1) | `10.60.0.0/16` |
+| `f_swc2s2_rta4e1` | `swc2s2` (sfp-sfpplus2) | `rta4e1` (ether1) | `10.60.0.0/16` |
+| `f_rta1e2_swa1s1` | `rta1e2` (ether2) | `swa1s1` (sfp-sfpplus1) | `10.50.55.0/24` |
+| `f_swa1e1_wsp1e1` | `swa1e1` (ether1) | `wsp1e1` (ether1) | `10.50.55.0/24` |
+| `f_swa1e2_wsp2e1` | `swa1e2` (ether2) | `wsp2e1` (ether1) | `10.50.55.0/24` |
+| `f_swa1e3_svs1e1` | `swa1e3` (ether3) | `svs1e1` (ether1) | `10.50.55.0/24` |
+| `f_rta2e2_swa2s1` | `rta2e2` (ether2) | `swa2s1` (sfp-sfpplus1) | `10.50.66.0/24` |
+| `f_swa2e1_wsp3e1` | `swa2e1` (ether1) | `wsp3e1` (ether1) | `10.50.66.0/24` |
+| `f_swa2e2_wsp4e1` | `swa2e2` (ether2) | `wsp4e1` (ether1) | `10.50.66.0/24` |
+| `f_swa2e3_svs2e1` | `swa2e3` (ether3) | `svs2e1` (ether1) | `10.50.66.0/24` |
+| `f_rta3e2_swa3s1` | `rta3e2` (ether2) | `swa3s1` (sfp-sfpplus1) | `10.60.55.0/24` |
+| `f_swa3e1_wsp5e1` | `swa3e1` (ether1) | `wsp5e1` (ether1) | `10.60.55.0/24` |
+| `f_swa3e2_wsp6e1` | `swa3e2` (ether2) | `wsp6e1` (ether1) | `10.60.55.0/24` |
+| `f_swa3e3_svs3e1` | `swa3e3` (ether3) | `svs3e1` (ether1) | `10.60.55.0/24` |
+| `f_rta4e2_swa4s1` | `rta4e2` (ether2) | `swa4s1` (sfp-sfpplus1) | `10.60.66.0/24` |
+| `f_swa4e1_wsp7e1` | `swa4e1` (ether1) | `wsp7e1` (ether1) | `10.60.66.0/24` |
+| `f_swa4e2_wsp8e1` | `swa4e2` (ether2) | `wsp8e1` (ether1) | `10.60.66.0/24` |
+| `f_swa4e3_svs4e1` | `swa4e3` (ether3) | `svs4e1` (ether1) | `10.60.66.0/24` |
 
 Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, `services`, `snmp`, `users`.
 

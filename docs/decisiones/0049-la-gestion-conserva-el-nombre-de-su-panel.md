@@ -51,3 +51,10 @@ de una boca es el suyo en todas partes.
 
 **Marcarla sólo en el plano y no en el aparato**: la vista, que es lo que mira quien administra, no
 lo vería. El `comment` es barato, idempotente y se lee donde hace falta.
+
+## Nota
+
+La marca se escribe **sin tilde** (`gestion`). El `comment` viaja por SNMP como cadena de
+octetos, sin juego de caracteres, y quien la lee la decodifica como puede: NetXMS enseñaba
+`gestiÃ³n` —UTF-8 leído como latin-1— en la columna Alias, que es justo donde se mira. En
+ASCII llega igual a todas partes. Medido en `k_small_business` el 6-dic-2026.

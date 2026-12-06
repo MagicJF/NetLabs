@@ -97,18 +97,18 @@ Address spaces: `198.19.0.0/24`, `10.92.0.0/16`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `j_swc2p1_rtp1p1` | `swc2p1` | `rtp1p1` | `198.19.0.0/24` |
-| `j_swc2p2_rte1p1` | `swc2p2` | `rte1p1` | `198.19.0.0/24` |
-| `j_rte1p2_swc1p1` | `rte1p2` | `swc1p1` | `10.92.0.0/16` |
-| `j_swc1p3_rta2p1` | `swc1p3` | `rta2p1` | `10.92.0.0/16` |
-| `j_swc1p2_rta1p1` | `swc1p2` | `rta1p1` | `10.92.0.0/16` |
-| `j_rta1p2_swa1p1` | `rta1p2` | `swa1p1` | `10.92.55.0/24` |
-| `j_swa1p4_svd1p1` | `swa1p4` | `svd1p1` | `10.92.55.0/24` |
-| `j_swa1p2_wsp1p1` | `swa1p2` | `wsp1p1` | `10.92.55.0/24` |
-| `j_swa1p3_svs1p1` | `swa1p3` | `svs1p1` | `10.92.55.0/24` |
-| `j_rta2p2_swa2p1` | `rta2p2` | `swa2p1` | `10.92.66.0/24` |
-| `j_swa2p2_wsp2p1` | `swa2p2` | `wsp2p1` | `10.92.66.0/24` |
-| `j_swa2p3_svs2p1` | `swa2p3` | `svs2p1` | `10.92.66.0/24` |
+| `j_swc2e1_rtp1e1` | `swc2e1` (ether1) | `rtp1e1` (ether1) | `198.19.0.0/24` |
+| `j_swc2e2_rte1e1` | `swc2e2` (ether2) | `rte1e1` (ether1) | `198.19.0.0/24` |
+| `j_rte1e2_swc1e1` | `rte1e2` (ether2) | `swc1e1` (ether1) | `10.92.0.0/16` |
+| `j_swc1e4_rta2e1` | `swc1e4` (ether4) | `rta2e1` (ether1) | `10.92.0.0/16` |
+| `j_swc1e3_rta1e1` | `swc1e3` (ether3) | `rta1e1` (ether1) | `10.92.0.0/16` |
+| `j_rta1e2_swa1e1` | `rta1e2` (ether2) | `swa1e1` (ether1) | `10.92.55.0/24` |
+| `j_swa1e4_svd1e1` | `swa1e4` (ether4) | `svd1e1` (ether1) | `10.92.55.0/24` |
+| `j_swa1e2_wsp1e1` | `swa1e2` (ether2) | `wsp1e1` (ether1) | `10.92.55.0/24` |
+| `j_swa1e3_svs1e1` | `swa1e3` (ether3) | `svs1e1` (ether1) | `10.92.55.0/24` |
+| `j_rta2e2_swa2e1` | `rta2e2` (ether2) | `swa2e1` (ether1) | `10.92.66.0/24` |
+| `j_swa2e2_wsp2e1` | `swa2e2` (ether2) | `wsp2e1` (ether1) | `10.92.66.0/24` |
+| `j_swa2e3_svs2e1` | `swa2e3` (ether3) | `svs2e1` (ether1) | `10.92.66.0/24` |
 
 Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `files`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
 

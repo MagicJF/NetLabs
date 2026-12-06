@@ -52,8 +52,8 @@ Address spaces: `10.44.0.0/16`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `b_rte1p1_wsp1p1` | `rte1p1` | `wsp1p1` | `10.44.1.0/24` |
-| `b_rte1p2_wsp2p1` | `rte1p2` | `wsp2p1` | `10.44.2.0/24` |
+| `b_rte1e1_wsp1e1` | `rte1e1` (ether1) | `wsp1e1` (ether1) | `10.44.1.0/24` |
+| `b_rte1e2_wsp2e1` | `rte1e2` (ether2) | `wsp2e1` (ether1) | `10.44.2.0/24` |
 
 Configured areas: `addresses`, `dhcp_server`, `services`, `snmp`, `users`.
 

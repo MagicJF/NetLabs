@@ -77,15 +77,20 @@ control no la usa. El porqué completo está en `docs/decisiones/0003`.
 7. **No se configura fuera de las áreas que el laboratorio declara.** Dentro de un área, lo que sobra
    se quita; fuera, no se entra. Sin esta frontera, el motor se convierte en un `ssh` con esteroides.
 8. **El hipervisor no conmuta: un puente es un cable tonto.** Un `bridge` de Proxmox une exactamente
-   dos puertos y se llama por la letra del laboratorio y sus dos puntas,
-   `<letra>_<equipo>p<puerto>_<equipo>p<puerto>` (por ejemplo `c_rte1p1_swc1p1`, 15 caracteres como
+   dos puertos y se llama por la letra del laboratorio y sus dos bocas,
+   `<letra>_<equipo><boca>_<equipo><boca>` (por ejemplo `c_rte1e1_swc1e1`, 15 caracteres como
    tope). No lleva CIDR, ni puerta, ni MAC, ni DHCP, ni VLAN: esas cosas son del puerto, no del
    cable. Si un laboratorio necesita conmutar, se declara un nodo `switch` (un RouterOS) y se cablea
    como cualquier otro equipo. El nombre de cada equipo es su rol —dos letras de tipo, una de función
    y el ordinal— y ese mismo nombre es el del invitado, el de su hostname y el de la punta de cada
-   cable que lo toca: un nombre, no tres. La punta mide seis caracteres, así que el cable cabe en los
-   15 de un nombre de interfaz de Linux porque **el puerto es de una cifra**: nueve puertos cableados
-   por equipo, y al agotarse el motor lo dice en vez de reventar al levantar el puente.
+   cable que lo toca: un nombre, no tres. La boca se nombra como la numera el **panel** —`e3` es la
+   boca `ether3`, `s1` la jaula SFP+ 1, `x2` el SFP28 2: la letra es la de la familia en RouterOS,
+   no una abreviatura de «puerto»— y nunca por su ordinal entre las cableadas, que señala un puerto
+   que el aparato no tiene; con dos cifras la letra cae (`13`), así que caben hasta 99 bocas
+   cableadas y el canal de una jaula QSFP+ no cabe: el motor lo dice.
+   **La última boca de cobre lleva el cable de gestión** y no es una boca libre ni se cablea a la
+   red del laboratorio; se queda para siempre, porque es la única puerta por la que se habla al
+   aparato antes de tener red.
 
 ## 4. Quién pone los números
 

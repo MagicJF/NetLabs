@@ -142,14 +142,14 @@ Address spaces: `10.110.0.0/16`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `k_rte1p2_swc1p8` | `rte1p2` | `swc1p8` | `10.110.10.0/24` |
-| `k_swc1p1_wsp1p1` | `swc1p1` | `wsp1p1` | `10.110.10.0/24` |
-| `k_swc1p2_wsp2p1` | `swc1p2` | `wsp2p1` | `10.110.10.0/24` |
-| `k_swc1p3_wsp3p1` | `swc1p3` | `wsp3p1` | `10.110.10.0/24` |
-| `k_swc1p4_wsp4p1` | `swc1p4` | `wsp4p1` | `10.110.10.0/24` |
-| `k_swc1p5_wsp5p1` | `swc1p5` | `wsp5p1` | `10.110.10.0/24` |
-| `k_swc1p6_wsp6p1` | `swc1p6` | `wsp6p1` | `10.110.10.0/24` |
-| `k_swc1p7_svs1p1` | `swc1p7` | `svs1p1` | `10.110.10.0/24` |
+| `k_rte1s1_swc1s1` | `rte1s1` (sfp-sfpplus1) | `swc1s1` (sfp-sfpplus1) | `10.110.10.0/24` |
+| `k_swc1e1_wsp1e1` | `swc1e1` (ether1) | `wsp1e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e2_wsp2e1` | `swc1e2` (ether2) | `wsp2e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e3_wsp3e1` | `swc1e3` (ether3) | `wsp3e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e4_wsp4e1` | `swc1e4` (ether4) | `wsp4e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e5_wsp5e1` | `swc1e5` (ether5) | `wsp5e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e6_wsp6e1` | `swc1e6` (ether6) | `wsp6e1` (ether1) | `10.110.10.0/24` |
+| `k_swc1e7_svs1e1` | `swc1e7` (ether7) | `svs1e1` (ether1) | `10.110.10.0/24` |
 
 Configured areas: `addresses`, `agente`, `dhcp_server`, `directories`, `dns`, `files`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
 
@@ -318,6 +318,19 @@ $ bash -c 'exec 3<>/dev/tcp/127.0.0.1/445'  → port 445 listening
 `k_small_business` — 9 devices, 8 cables and 2 areas — with the subnet
 `10.110.10.0/24` marked as belonging to this lab, so the next `apply` or `destroy`
 recognises its own work instead of guessing.
+
+Two things you will see in the console that are not faults of the plan:
+
+- **`/interface bridge host print` on `swc1` lists seventeen addresses for eight cables.**
+  Nine of them are the switch's own ports (RouterOS marks them `local`), and the rest are
+  the **host end of each guest's virtual NIC**: `tap105i3` = `C6:AC:17:A8:9D:0C`,
+  `tap104i8` = `12:B7:43:85:AC:EF`, measured on the hypervisor. They are IPv6 link-local
+  frames from the node itself and they age out in about ten minutes; the view's L2
+  contrast only counts neighbours that are lab devices, so it never takes them for
+  cabling that nobody declared.
+- **NetXMS shows the `rte1` peer of `sfp-sfpplus1` as `10.30.0.105`**, its management
+  address, even though the frame on that cable comes from `10.110.10.1`: the console
+  labels the node, not the wire. The cable is right; the label belongs to the device.
 
 What the checks did **not** prove, and I am not claiming: nothing here tests a failure
 (there is nothing that can fail yet — no rule, no filter). The first lab that adds a

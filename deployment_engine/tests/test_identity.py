@@ -129,10 +129,9 @@ class ElNombreCabeConDosCifras(unittest.TestCase):
     """El nombre del puente cabe en 15 aunque un puerto tenga dos cifras (ADR 0034 / §3.9).
 
     El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función, el ordinal), así
-    que lo que sigue es el puerto y se lee sin ambigüedad: `rte110` es `rte1` y el puerto
-    10. La `p` de separador se cae sólo cuando el puerto ocupa dos cifras (`rte1p9` con
-    una, `rte110` con dos), que es lo que mantiene la punta en seis caracteres y el nombre
-    en 15 —y deja el puerto de una cifra como estaba, para que nada migre—.
+    que lo que sigue es la boca y se lee sin ambigüedad: `rte110` es `rte1` y la boca 10.
+    Con una cifra la boca lleva su letra (`rte1e9`), y con dos la pierde (`rte110`), que
+    es lo que mantiene la punta en seis caracteres y el nombre en 15.
     """
 
     def _lab(self):
@@ -159,10 +158,9 @@ class ElNombreCabeConDosCifras(unittest.TestCase):
         self.assertEqual(len(nombres), 10)
         for nombre in nombres:
             self.assertLessEqual(len(nombre), 15)
-        # La punta de la décima pata es de dos cifras y se lee sin `p`: `rte110`. La de
-        # una cifra conserva la `p` (`rte1p1`): el cambio no toca lo desplegado.
+        # La boca 10 se lee sin letra: `rte110`. La de una cifra la lleva (`rte1e1`).
         self.assertIn("x_rte110_swa110", nombres)
-        self.assertIn("x_rte1p1_swa1p1", nombres)
+        self.assertIn("x_rte1e1_swa1e1", nombres)
 
 
 class ElPlan(unittest.TestCase):
@@ -236,8 +234,8 @@ class ElPlan(unittest.TestCase):
     def test_plan_marca_los_puentes_con_el_laboratorio(self):
         plan = identity.plan(mundo(), laboratorio(), entorno())
         self.assertEqual({s["bridge"]: s["comment"] for s in plan["steps"] if s["op"] == "bridge_ensure"},
-                         {"b_rte1p1_wsp1p1": "netlabs lab=b_router_dos_puestos space=10.44.1.0/24 cable=b_rte1p1_wsp1p1",
-                          "b_rte1p2_wsp2p1": "netlabs lab=b_router_dos_puestos space=10.44.2.0/24 cable=b_rte1p2_wsp2p1"})
+                         {"b_rte1e1_wsp1e1": "netlabs lab=b_router_dos_puestos space=10.44.1.0/24 cable=b_rte1e1_wsp1e1",
+                          "b_rte1e2_wsp2e1": "netlabs lab=b_router_dos_puestos space=10.44.2.0/24 cable=b_rte1e2_wsp2e1"})
 
     def test_un_puente_es_un_cable_entre_dos_puntas_y_nada_mas(self):
         # El nombre del puente son sus dos puntas, y el puente no lleva ni CIDR,
@@ -245,7 +243,7 @@ class ElPlan(unittest.TestCase):
         # switch, y el motor no crea switches.
         plan = identity.plan(mundo(), laboratorio(), entorno())
         puentes = [s for s in plan["steps"] if s["op"] == "bridge_ensure"]
-        self.assertEqual([s["bridge"] for s in puentes], ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
+        self.assertEqual([s["bridge"] for s in puentes], ["b_rte1e1_wsp1e1", "b_rte1e2_wsp2e1"])
         for step in puentes:
             # Ni `cidr`, ni `gateway`, ni `mac`: el puente es el cable y nada más.
             self.assertEqual(set(step), {"op", "bridge", "comment"})
@@ -265,7 +263,7 @@ class ElPlan(unittest.TestCase):
         cables_uno = {s["bridge"] for s in primero["steps"] if s["op"] == "bridge_ensure"}
         cables_otros = {s["bridge"] for s in segundo["steps"] if s["op"] == "bridge_ensure"}
         self.assertEqual(cables_uno & cables_otros, set())
-        self.assertIn("d_rte1p1_wsp1p1", cables_otros)
+        self.assertIn("d_rte1e1_wsp1e1", cables_otros)
 
     def test_el_router_nace_con_la_pata_de_gestion_la_ultima(self):
         plan = identity.plan(mundo(), laboratorio(), entorno())
@@ -481,7 +479,7 @@ class ElPlan(unittest.TestCase):
         self.assertEqual(rte1["name"], "rte1")
         self.assertEqual(rte1["description"], "netlabs lab=b_router_dos_puestos role=rte1")
         self.assertEqual([i["bridge"] for i in rte1["interfaces"] if i["network"]],
-                         ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
+                         ["b_rte1e1_wsp1e1", "b_rte1e2_wsp2e1"])
 
 
 class LaSalidaDeUnaSede(unittest.TestCase):
@@ -755,19 +753,19 @@ class Rechazos(unittest.TestCase):
     def test_rechaza_pisar_el_espacio_de_otro_laboratorio_vivo(self):
         # El cable del otro laboratorio no lleva CIDR en el puente: el espacio
         # viaja en el comentario, que es lo único que se puede leer de un cable.
-        puentes = [{"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1p1_wsp1p1"}]
+        puentes = [{"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1e1_wsp1e1"}]
         with self.assertRaisesRegex(identity.LabError, "se pisa con el de 'otro'"):
             identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
 
     def test_retira_un_cable_marcado_que_ya_no_se_declara(self):
         # La diferencia va en los dos sentidos también para los cables: un puente
         # con la marca de este laboratorio que ya no une nada es basura suya.
-        puentes = [{"iface": "b_rte1p9_wsp1p9", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=b_router_dos_puestos space=10.44.9.0/24 cable=b_rte1p9_wsp1p9"}]
+        puentes = [{"iface": "b_rte1e9_wsp1e9", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=b_router_dos_puestos space=10.44.9.0/24 cable=b_rte1e9_wsp1e9"}]
         plan = identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
         retiros = [s for s in plan["steps"] if s["op"] == "bridge_destroy"]
-        self.assertEqual([s["bridge"] for s in retiros], ["b_rte1p9_wsp1p9"])
+        self.assertEqual([s["bridge"] for s in retiros], ["b_rte1e9_wsp1e9"])
 
     def test_no_toca_un_puente_sin_marca_aunque_sobre(self):
         # Un puente sin marca no es de este laboratorio: puede ser del hipervisor
@@ -777,7 +775,7 @@ class Rechazos(unittest.TestCase):
         self.assertEqual([s for s in plan["steps"] if s["op"] == "bridge_destroy"], [])
 
     def test_rechaza_un_puente_ajeno_con_el_mismo_nombre(self):
-        puentes = [{"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None, "comments": ""}]
+        puentes = [{"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None, "comments": ""}]
         with self.assertRaisesRegex(identity.LabError, "no es suyo"):
             identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
 
@@ -895,8 +893,8 @@ class LaPuertaDeLosVerbosQueBorran(unittest.TestCase):
     laboratorio o rutas de la red de gestión.
     """
 
-    PUENTE_AJENO = {"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1p1_wsp1p1"}
+    PUENTE_AJENO = {"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1e1_wsp1e1"}
 
     def test_un_espacio_que_pisa_el_de_otro_laboratorio_vivo_se_rechaza_sin_pasar_por_el_plan(self):
         with self.assertRaisesRegex(identity.LabError, "se pisa con el de 'otro'"):
@@ -1613,7 +1611,7 @@ class LaSalidaALaRedPublica(unittest.TestCase):
 
     def test_la_salida_no_es_un_cable_y_da_puente_y_puerta(self):
         los_cables = identity.cables(self.lab())
-        self.assertEqual([c["name"] for c in los_cables["links"]], ["x_rte1p1_wsp1p1"])
+        self.assertEqual([c["name"] for c in los_cables["links"]], ["x_rte1e1_wsp1e1"])
         self.assertEqual(los_cables["exits"],
                          [{"name": "x_salida", "red": "salida", "space": "172.30.10.0/24",
                            "address": "172.30.10.1", "netmask": "255.255.255.0"}])
@@ -1863,13 +1861,13 @@ class LaSalidaALaRedPublica(unittest.TestCase):
     def test_una_salida_que_choca_con_un_cable_se_rechaza(self):
         """Un nombre de red con forma de par de puntas no puede robarle el puente a un cable.
 
-        La red `rte1p1_wsp1p1` produce el puente `x_rte1p1_wsp1p1`, igual que el cable
+        La red `rte1e1_wsp1e1` produce el puente `x_rte1e1_wsp1e1`, igual que el cable
         entre esos dos puertos: el plan pediría crear el mismo puente dos veces y la
         segunda petición fallaría a mitad del despliegue.
         """
         lab = self.lab()
-        lab["networks"][1]["name"] = "rte1p1_wsp1p1"
-        lab["nodes"][0]["networks"][1] = "rte1p1_wsp1p1"
+        lab["networks"][1]["name"] = "rte1e1_wsp1e1"
+        lab["nodes"][0]["networks"][1] = "rte1e1_wsp1e1"
         with self.assertRaises(identity.LabError) as ctx:
             identity.cables(lab)
         self.assertIn("ya es el nombre de un cable", str(ctx.exception))
