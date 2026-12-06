@@ -336,7 +336,7 @@ Two things you will see in the console that are not faults of the plan:
 
 ADR 0058 changed how a bridge is named: its ends are now the panel ports (`e3`, `s1`)
 instead of the ordinals among the cables, so the uplink stopped being called
-`k_rte1p2_swc1p8` — `ether2` and `ether8`, neither of which carries the uplink — and became
+`k_rte1p2_swc1p8` — suggesting `ether2` and `ether8`, neither the uplink — and became
 `k_rte1s1_swc1s1`. The buttons exist for a reason, so it was deployed before it was
 believed:
 
@@ -348,9 +348,20 @@ second apply, same file       ok=435  changed=0   failed=0
 The 48 changes were eight bridges and nine cards. Each guest was stopped, its card
 moved to the new bridge and started again — **no disk touched, no guest recreated, no
 address renumbered**: the six desks kept the leases they had (`.21`…`.26`) and the
-server kept `10.110.10.11`. Measured afterwards, from the router: `ping` to `wsp1`,
-`svs1` and the door answers 3/3; on the switch, `ether1`…`ether7` and `sfp-sfpplus1` are
-up, `sfp-sfpplus2` —the free cage— is down, and the management leg is still `ether8`.
+server kept `10.110.10.11`. Measured afterwards, from the router and from the switch —
+the commands, and the answers they gave:
+
+```
+from rte1:  /ping 10.110.10.21 count=3   →  3/3    (wsp1)
+            /ping 10.110.10.11 count=3   →  3/3    (svs1)
+            /ping 172.30.60.1  count=3   →  3/3    (the door)
+from swc1:  /interface print             →  ether1…ether7 and sfp-sfpplus1 running,
+                                            sfp-sfpplus2 —the free cage— not running,
+                                            ether8 running: still the management leg
+```
+
+That session is not kept in the repository: these are the commands to repeat, not a log
+to open.
 
 What it cost: a stop-and-start per guest, in sequence, and the old bridges retired by
 their mark once empty. What it did **not** cost: a single re-created container, or a
@@ -382,8 +393,8 @@ PATCH /v1/objects/2171 {"alias": "gestion"}   -> 200, alias='gestion'
 console after a reload                        -> still 'gestiÃ³n' in the Alias column
 ```
 
-so the engine does not touch it and the view catches up on its own within the hour. When
-there is no hour to wait, the console polls on command: right-click the node → Poll →
-Configuration. What the engine owns is the word on the device; what the console says
-about that word is its poll's business.
-
+so the engine does not touch it: the console catches up at its next configuration poll,
+which is the `3600` above — the poll was not sat out to time it, the interval is the
+reason. When there is no hour to wait, the console polls on command: right-click the node
+→ Poll → Configuration. What the engine owns is the word on the device; what the console
+says about that word is its poll's business.
