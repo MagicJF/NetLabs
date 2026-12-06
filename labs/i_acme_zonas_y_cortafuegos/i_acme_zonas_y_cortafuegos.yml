@@ -445,45 +445,29 @@ nodes:
     after: [fwi2]
     networks: {ether1: nucleo, ether2: nucleo, ether3: nucleo}
 
-links:
+cables:
   # La sede hacia dentro: primero el perímetro, después el switch. Nunca al revés: el
   # cable no sabe de política, y quien la aplica tiene que estar en medio.
-  - a: {node: swc2, port: ether1}
-    z: {node: rtp1, port: ether1}
-  - a: {node: swc2, port: ether2}
-    z: {node: rte1, port: ether1}
-  - a: {node: rte1, port: ether2}
-    z: {node: fwe1, port: ether1}
-  - a: {node: swc1, port: ether2}
-    z: {node: rta1, port: ether1}
-  - a: {node: swc1, port: ether3}
-    z: {node: rta2, port: ether1}
+  - swc2:ether1 -> rtp1:ether1
+  - swc2:ether2 -> rte1:ether1
+  - rte1:ether2 -> fwe1:ether1
+  - swc1:ether2 -> rta1:ether1
+  - swc1:ether3 -> rta2:ether1
   # La DMZ: los dos cortafuegos y la web, todos al mismo switch. Es el tramo que
   # comparten para lo que se enseña —la web—, y ahí se ven por la propia red.
-  - a: {node: fwe1, port: ether3}
-    z: {node: swd1, port: ether1}
-  - a: {node: fwi2, port: ether1}
-    z: {node: swd1, port: ether2}
+  - fwe1:ether3 -> swd1:ether1
+  - fwi2:ether1 -> swd1:ether2
   # Y el paso: un cable directo entre los dos cortafuegos, fuera del switch de la DMZ.
   # Por ahí cruza lo de la sede, así que el servidor expuesto no lo ve ni puede
   # hacerse pasar por quien lo cruza.
-  - a: {node: fwe1, port: ether2}
-    z: {node: fwi2, port: ether3}
+  - fwe1:ether2 -> fwi2:ether3
   # Y la sede cuelga del cortafuegos INTERIOR, no del exterior.
-  - a: {node: fwi2, port: ether2}
-    z: {node: swc1, port: ether1}
-  - a: {node: swd1, port: ether3}
-    z: {node: svd1, port: 1}
+  - fwi2:ether2 -> swc1:ether1
+  - swd1:ether3 -> svd1:1
   # Los departamentos.
-  - a: {node: rta1, port: ether2}
-    z: {node: swa1, port: ether1}
-  - a: {node: swa1, port: ether2}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: ether3}
-    z: {node: svs1, port: 1}
-  - a: {node: rta2, port: ether2}
-    z: {node: swa2, port: ether1}
-  - a: {node: swa2, port: ether2}
-    z: {node: wsp2, port: 1}
-  - a: {node: swa2, port: ether3}
-    z: {node: svs2, port: 1}
+  - rta1:ether2 -> swa1:ether1
+  - swa1:ether2 -> wsp1:1
+  - swa1:ether3 -> svs1:1
+  - rta2:ether2 -> swa2:ether1
+  - swa2:ether2 -> wsp2:1
+  - swa2:ether3 -> svs2:1

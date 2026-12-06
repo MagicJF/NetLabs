@@ -324,57 +324,32 @@ nodes:
     networks: [tk_marketing]
     reserve: 10.40.77.50
 
-links:
+cables:
   # Internet: el proveedor y su switch; no hay cable directo entre routers.
-  - a: {node: swc3, port: 1}
-    z: {node: rtp1, port: 1}
-  - a: {node: swc3, port: 2}
-    z: {node: rte1, port: 1}
-  - a: {node: swc3, port: 3}
-    z: {node: rte2, port: 1}
+  - swc3:1 -> rtp1:1
+  - swc3:2 -> rte1:1
+  - swc3:3 -> rte2:1
   # La red de cada sede, con su switch en medio.
-  - a: {node: rte1, port: 2}
-    z: {node: swc1, port: 1}
-  - a: {node: swc1, port: 2}
-    z: {node: rta1, port: 1}
-  - a: {node: swc1, port: 3}
-    z: {node: rta2, port: 1}
-  - a: {node: swc1, port: 4}
-    z: {node: rta3, port: 1}
-  - a: {node: rte2, port: 2}
-    z: {node: swc2, port: 1}
-  - a: {node: swc2, port: 2}
-    z: {node: rta4, port: 1}
-  - a: {node: swc2, port: 3}
-    z: {node: rta5, port: 1}
-  - a: {node: swc2, port: 4}
-    z: {node: rta6, port: 1}
+  - rte1:2 -> swc1:1
+  - swc1:2 -> rta1:1
+  - swc1:3 -> rta2:1
+  - swc1:4 -> rta3:1
+  - rte2:2 -> swc2:1
+  - swc2:2 -> rta4:1
+  - swc2:3 -> rta5:1
+  - swc2:4 -> rta6:1
   # Cada departamento: router, switch de acceso y clientes.
-  - a: {node: rta1, port: 2}
-    z: {node: swa1, port: 1}
-  - a: {node: swa1, port: 2}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: 3}
-    z: {node: wsp2, port: 1}
-  - a: {node: rta2, port: 2}
-    z: {node: swa2, port: 1}
-  - a: {node: swa2, port: 2}
-    z: {node: wsp3, port: 1}
-  - a: {node: swa2, port: 3}
-    z: {node: svs1, port: 1}
-  - a: {node: rta3, port: 2}
-    z: {node: swa3, port: 1}
-  - a: {node: swa3, port: 2}
-    z: {node: wsp4, port: 1}
-  - a: {node: rta4, port: 2}
-    z: {node: swa4, port: 1}
-  - a: {node: swa4, port: 2}
-    z: {node: wsp5, port: 1}
-  - a: {node: rta5, port: 2}
-    z: {node: swa5, port: 1}
-  - a: {node: swa5, port: 2}
-    z: {node: wsp6, port: 1}
-  - a: {node: rta6, port: 2}
-    z: {node: swa6, port: 1}
-  - a: {node: swa6, port: 2}
-    z: {node: wsp7, port: 1}
+  - rta1:2 -> swa1:1
+  - swa1:2 -> wsp1:1
+  - swa1:3 -> wsp2:1
+  - rta2:2 -> swa2:1
+  - swa2:2 -> wsp3:1
+  - swa2:3 -> svs1:1
+  - rta3:2 -> swa3:1
+  - swa3:2 -> wsp4:1
+  - rta4:2 -> swa4:1
+  - swa4:2 -> wsp5:1
+  - rta5:2 -> swa5:1
+  - swa5:2 -> wsp6:1
+  - rta6:2 -> swa6:1
+  - swa6:2 -> wsp7:1

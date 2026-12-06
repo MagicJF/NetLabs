@@ -149,12 +149,12 @@ class ElNombreCabeConDosCifras(unittest.TestCase):
                 {"role": "swa1", "type": "switch", "stage": 1, "networks": patas,
                  "resources": {"cores": 1, "memory": 256, "disk": 1}},
             ],
-            "links": [{"a": {"node": "rte1", "port": i}, "z": {"node": "swa1", "port": i}}
+            "cables": [f"rte1:{i} -> swa1:{i}"
                       for i in range(1, 11)],
         }
 
     def test_un_puerto_de_dos_cifras_no_rompe_el_nombre(self):
-        nombres = [c["name"] for c in identity.cables(self._lab())["links"]]
+        nombres = [c["name"] for c in identity.cables(self._lab())["cables"]]
         self.assertEqual(len(nombres), 10)
         for nombre in nombres:
             self.assertLessEqual(len(nombre), 15)
@@ -372,10 +372,10 @@ class ElPlan(unittest.TestCase):
                 {"role": "wsp1", "type": "workstation", "stage": 3, "after": ["swc1"],
                  "networks": ["lan1", "lan2"], "address": "dhcp", "reserve": "10.50.2.50"},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "wsp1", "port": 1}},
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "swc1", "port": 1}},
-                {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 2}},
+            "cables": [
+                "rte1:1 -> wsp1:1",
+                "rte1:2 -> swc1:1",
+                "swc1:2 -> wsp1:2",
             ],
         }
         plan = identity.plan(mundo(), lab, entorno())
@@ -603,7 +603,7 @@ class ElVocabularioDeLosEquipos(unittest.TestCase):
                 if nodo["role"] == de:
                     nodo["role"] = a
                 nodo["after"] = [a if rol == de else rol for rol in nodo.get("after") or []]
-            for cable in lab["links"]:
+            for cable in lab["cables"]:
                 for punta in ("a", "z"):
                     if cable[punta]["node"] == de:
                         cable[punta]["node"] = a
@@ -632,7 +632,7 @@ class ElCortafuegosEsUnRouterDeUnaSolaResponsabilidad(unittest.TestCase):
             if nodo["role"] == de:
                 nodo["role"] = a
             nodo["after"] = [a if rol == de else rol for rol in nodo.get("after") or []]
-        for cable in lab["links"]:
+        for cable in lab["cables"]:
             for punta in ("a", "z"):
                 if cable[punta]["node"] == de:
                     cable[punta]["node"] = a
@@ -720,7 +720,7 @@ class Rechazos(unittest.TestCase):
         # sin raíz: se rechaza antes de dibujar nada.
         (lambda l: l["networks"][1].update(address=l["networks"][0]["address"]), "repite el CIDR"),
         # Un puerto de más de dos cifras no cabe en los 15 caracteres del nombre del cable.
-        (lambda l: l["links"][0]["a"].update(port=100), "un entero de 1 a 99"),
+        (lambda l: l["cables"][0]["a"].update(port=100), "un entero de 1 a 99"),
     ]
 
     def test_rechaza_lo_que_no_entiende(self):
@@ -783,13 +783,13 @@ class Rechazos(unittest.TestCase):
         # Un puerto declarado sin cable no es una red: es un olvido. El plan lo
         # dice en vez de dejar la interfaz colgando de un puente que no existe.
         lab = copy.deepcopy(laboratorio())
-        lab["links"] = lab["links"][:1]
+        lab["cables"] = lab["cables"][:1]
         with self.assertRaisesRegex(identity.LabError, "no está en ningún cable"):
             identity.plan(mundo(), lab, entorno())
 
     def test_rechaza_un_cable_que_mezcla_dos_redes(self):
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["z"] = {"node": "wsp2", "port": 1}
+        lab["cables"][0]["z"] = {"node": "wsp2", "port": 1}
         with self.assertRaisesRegex(identity.LabError, "misma red"):
             identity.plan(mundo(), lab, entorno())
 
@@ -935,8 +935,8 @@ class Rechazos(unittest.TestCase):
                 n["networks"] = ["lan1", "lan1"]
             if n["role"] == "swc1":
                 n["networks"]["ether3"] = "lan1"
-        despues["links"].append({"a": {"node": "wsp1", "port": 2},
-                                 "z": {"node": "swc1", "port": "ether3"}})
+        despues["cables"].append({"a": {"node": "wsp1", "port": 2},
+                                  "z": {"node": "swc1", "port": "ether3"}})
         plan = identity.plan(mundo(invitados=viejos), despues, entorno())
         paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
         linea = paso["redes"][f"net{cableada['index']}"]
@@ -1357,7 +1357,7 @@ class Documentacion(unittest.TestCase):
             return svg.count('stroke="#94a3b8"')
 
         self.assertEqual(conexiones(topologia), 2)  # rte1: una pata a lan1 y otra a lan2
-        self.assertEqual(conexiones(cableado), len(lab["links"]))
+        self.assertEqual(conexiones(cableado), len(lab["cables"]))
 
         # La clase la dice el símbolo, plano y de línea: el router es el círculo con las
         # cuatro flechas y el switch la caja con las flechas cruzadas. Un laboratorio sin
@@ -1406,7 +1406,7 @@ class Documentacion(unittest.TestCase):
                     "networks": ["lan"]},
                    {"role": "wsp1", "type": "workstation", "stage": 3, "after": ["swa1"],
                     "networks": ["lan"], "address": "dhcp"}],
-               "links": []}
+               "cables": []}
         svg = plano.plano(lab, "topologia")
 
         cajas = [tuple(float(v) for v in c) for c in re.findall(
@@ -1445,8 +1445,8 @@ class Documentacion(unittest.TestCase):
                           "networks": ["lan", "lan"]},
                          {"role": "h", "type": "workstation", "stage": 3, "after": ["s"],
                           "networks": ["lan"], "address": "dhcp"}],
-               "links": [{"a": {"node": "r", "port": 1}, "z": {"node": "s", "port": 1}},
-                         {"a": {"node": "s", "port": 2}, "z": {"node": "h", "port": 1}}]}
+               "cables": ["r:1 -> s:1",
+                         "s:2 -> h:1"]}
         svg = plano.plano(lab, "cableado")
         # Un cable, una línea; y cada punta con su puerto, junto al equipo que lo ocupa.
         self.assertEqual(svg.count('stroke="#94a3b8"'), 2)
@@ -1759,7 +1759,7 @@ class LaSalidaALaRedPublica(unittest.TestCase):
                  "resources": {"cores": 1, "memory": 256, "disk": 1},
                  "networks": ["lan"], "address": "dhcp"},
             ],
-            "links": [{"a": {"node": "rte1", "port": 1}, "z": {"node": "wsp1", "port": 1}}],
+            "cables": ["rte1:1 -> wsp1:1"],
         }
 
     @staticmethod
@@ -1772,7 +1772,7 @@ class LaSalidaALaRedPublica(unittest.TestCase):
 
     def test_la_salida_no_es_un_cable_y_da_puente_y_puerta(self):
         los_cables = identity.cables(self.lab())
-        self.assertEqual([c["name"] for c in los_cables["links"]], ["x_rte1e1_wsp1e1"])
+        self.assertEqual([c["name"] for c in los_cables["cables"]], ["x_rte1e1_wsp1e1"])
         self.assertEqual(los_cables["exits"],
                          [{"name": "x_salida", "red": "salida", "space": "172.30.10.0/24",
                            "address": "172.30.10.1", "netmask": "255.255.255.0"}])
@@ -1791,9 +1791,9 @@ class LaSalidaALaRedPublica(unittest.TestCase):
 
     def test_un_cable_sobre_una_salida_se_rechaza(self):
         lab = self.con_dos_routers()
-        lab["links"].append({"a": {"node": "rte1", "port": 2}, "z": {"node": "rte2", "port": 1}})
+        lab["cables"].append("rte1:2 -> rte2:1")
         with self.assertRaises(identity.LabError) as ctx:
-            identity._validate_links(lab)
+            identity._validate_links(identity.normalizar(lab))
         self.assertIn("una salida tiene una sola punta", str(ctx.exception))
 
     def test_una_salida_fuera_del_espacio_del_entorno_se_rechaza(self):
@@ -2439,6 +2439,66 @@ class ElVocabularioDeLaPublicacion(unittest.TestCase):
                          "to": "10.82.10.10", "chain": "dstnat"})
 
 
+class ElCableSeEscribeComoSeLee(unittest.TestCase):
+    """Un cable es una línea: `equipo:boca -> equipo:boca`, de izquierda a derecha.
+
+    La línea se parte en dos puntas y nada más; que el equipo exista, que la boca exista
+    en su aparato y que las dos puntas estén en la misma red lo sigue diciendo
+    `_validate_links`. Lo que se prueba aquí es que el troceado no adivina: un cable mal
+    escrito se explica con el formato que se espera.
+    """
+
+    def test_una_linea_da_las_dos_puntas(self):
+        cables = identity._cables_de_texto(["swc1:ether1 -> wsp1:1"])
+        self.assertEqual(cables, [{"a": {"node": "swc1", "port": "ether1"},
+                                   "z": {"node": "wsp1", "port": 1}}])
+
+    def test_la_boca_de_un_puesto_es_un_numero_y_la_del_aparato_su_nombre(self):
+        cables = identity._cables_de_texto(["rte1:sfp-sfpplus1 -> swc1:sfp-sfpplus1",
+                                            "swc1:ether3 -> wsp2:1"])
+        self.assertEqual([c["a"]["port"] for c in cables], ["sfp-sfpplus1", "ether3"])
+        self.assertEqual([c["z"]["port"] for c in cables], ["sfp-sfpplus1", 1])
+        self.assertIsInstance(cables[1]["z"]["port"], int)
+
+    def test_los_espacios_de_alrededor_no_cuentan(self):
+        cables = identity._cables_de_texto(["  swc1:ether1    ->   wsp1:1  "])
+        self.assertEqual(cables[0]["a"], {"node": "swc1", "port": "ether1"})
+        self.assertEqual(cables[0]["z"], {"node": "wsp1", "port": 1})
+
+    def test_un_cable_sin_flecha_se_explica(self):
+        with self.assertRaisesRegex(identity.LabError, "no dice sus dos puntas con una flecha"):
+            identity._cables_de_texto(["swc1:ether1 wsp1:1"])
+
+    def test_un_cable_con_dos_flechas_se_explica(self):
+        with self.assertRaisesRegex(identity.LabError, "no dice sus dos puntas con una flecha"):
+            identity._cables_de_texto(["swc1:ether1 -> wsp1:1 -> svs1:1"])
+
+    def test_una_punta_sin_boca_se_explica(self):
+        with self.assertRaisesRegex(identity.LabError, "la punta derecha del cable 2"):
+            identity._cables_de_texto(["swc1:ether1 -> wsp1:1", "swc1:ether2 -> wsp2"])
+
+    def test_una_punta_con_dos_dos_puntos_se_explica(self):
+        with self.assertRaisesRegex(identity.LabError, "se escribe `equipo:boca`"):
+            identity._cables_de_texto(["swc1:ether1:2 -> wsp1:1"])
+
+    def test_un_cable_que_yaml_parte_en_un_mapa_se_explica(self):
+        # `swc1: ether1` —con espacio— es un mapa para YAML, no un texto: el error lo
+        # dice con el formato en vez de dejar que parezca un cable raro.
+        with self.assertRaisesRegex(identity.LabError, "sin espacio después de los dos puntos"):
+            identity._cables_de_texto([{"swc1": "ether1 -> wsp1:1"}])
+
+    def test_sin_cables_no_hay_laboratorio(self):
+        with self.assertRaisesRegex(identity.LabError, "'cables' tiene que ser una lista"):
+            identity._cables_de_texto([])
+
+    def test_el_formato_viejo_se_nombra_en_el_error(self):
+        lab = copy.deepcopy(laboratorio("b_router_dos_puestos"))
+        lab["links"] = [{"a": {"node": "rte1", "port": 1}, "z": {"node": "wsp1", "port": 1}}]
+        lab.pop("cables")
+        with self.assertRaisesRegex(identity.LabError, "los cables van en 'cables'"):
+            identity.validate(lab, entorno())
+
+
 class ElOrdenLoDiceElCable(unittest.TestCase):
     """Lo que el cable sabe del orden de arranque, sin preguntarlo (ADR 0047)."""
 
@@ -2463,9 +2523,9 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
                 {"role": "wsp1", "type": "workstation", "networks": ["lan"], "address": "dhcp",
                  "resources": {"cores": 1, "memory": 256, "disk": 1}},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "swc1", "port": 1}},
-                {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
+            "cables": [
+                "rte1:2 -> swc1:1",
+                "swc1:2 -> wsp1:1",
             ],
         }
 
@@ -2491,15 +2551,15 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "wsp1.*swc1.*no puede arrancar antes"):
             identity.validate(lab, entorno())
 
-    def test_un_cable_con_una_punta_que_no_es_texto_se_explica_y_no_revienta(self):
-        """`node` tiene que ser el nombre del equipo: una lista no sirve de clave.
+    def test_un_cable_con_una_punta_sin_equipo_se_explica_y_no_revienta(self):
+        """Una punta sin `equipo:boca` se explica con el formato que se espera.
 
-        Antes de decirlo, `orden_de_arranque` la usaba como clave del diccionario de
-        roles y reventaba con un `TypeError` que no dice qué corregir.
+        Antes de decirlo, el troceado dejaba una punta vacía y lo que se leía era un
+        fallo de la derivación en vez de qué escribir.
         """
         lab = self._lab()
-        lab["links"][0]["a"]["node"] = ["rte1"]
-        with self.assertRaisesRegex(identity.LabError, "la punta 'a' del cable 1 es"):
+        lab["cables"][0] = "rte1 -> swc1:ether1"
+        with self.assertRaisesRegex(identity.LabError, "la punta izquierda del cable 1"):
             identity.validate(lab, entorno())
 
     def test_un_rol_que_no_es_texto_se_explica_y_no_revienta(self):
@@ -2514,13 +2574,13 @@ class ElOrdenLoDiceElCable(unittest.TestCase):
         with self.assertRaisesRegex(identity.LabError, "tiene que ser texto"):
             identity.validate(lab, entorno())
 
-    def test_un_cable_al_que_le_falta_un_lado_se_explica_y_no_revienta(self):
-        """Un cable sin `z` no tiene dos puntas: lo dice `_validate_links`, no un `KeyError`.
+    def test_un_cable_al_que_le_falta_una_punta_se_explica_y_no_revienta(self):
+        """Un cable sin su segunda punta se dice con el formato, no con un `KeyError`.
 
         La forma del cable se comprueba antes de derivar el orden, que es lo que lee
         las dos puntas.
         """
         lab = self._lab()
-        lab["links"][0].pop("z")
-        with self.assertRaisesRegex(identity.LabError, "necesita exactamente 'a' y 'z'"):
+        lab["cables"][0] = "rte1:1"
+        with self.assertRaisesRegex(identity.LabError, "no dice sus dos puntas con una flecha"):
             identity.validate(lab, entorno())

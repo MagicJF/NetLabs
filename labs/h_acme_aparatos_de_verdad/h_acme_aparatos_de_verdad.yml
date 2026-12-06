@@ -407,60 +407,35 @@ nodes:
     networks: [tk_ingenieria]
     address: 10.81.66.10/24
 
-links:
+cables:
   # Cada punta dice la BOCA de su aparato, no un número, y todas son de cobre: ni una
   # jaula (`sfp*`) lleva cable en este laboratorio. Un cable a una boca que el aparato
   # no tiene es un error de validación.
   # Internet: el proveedor y su switch; no hay cable directo entre routers.
-  - a: {node: swc3, port: ether1}
-    z: {node: rtp1, port: ether1}
-  - a: {node: swc3, port: ether2}
-    z: {node: rte1, port: ether1}
-  - a: {node: swc3, port: ether3}
-    z: {node: rte2, port: ether1}
+  - swc3:ether1 -> rtp1:ether1
+  - swc3:ether2 -> rte1:ether1
+  - swc3:ether3 -> rte2:ether1
   # La red de cada sede, con su switch en medio.
-  - a: {node: rte1, port: ether2}
-    z: {node: swc1, port: ether1}
-  - a: {node: swc1, port: ether2}
-    z: {node: rta1, port: ether1}
-  - a: {node: swc1, port: ether3}
-    z: {node: rta2, port: ether1}
-  - a: {node: rte2, port: ether2}
-    z: {node: swc2, port: ether1}
-  - a: {node: swc2, port: ether2}
-    z: {node: rta3, port: ether1}
-  - a: {node: swc2, port: ether3}
-    z: {node: rta4, port: ether1}
+  - rte1:ether2 -> swc1:ether1
+  - swc1:ether2 -> rta1:ether1
+  - swc1:ether3 -> rta2:ether1
+  - rte2:ether2 -> swc2:ether1
+  - swc2:ether2 -> rta3:ether1
+  - swc2:ether3 -> rta4:ether1
   # Cada departamento: router, switch de acceso, dos puestos y un servidor.
-  - a: {node: rta1, port: ether2}
-    z: {node: swa1, port: ether1}
-  - a: {node: swa1, port: ether2}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: ether3}
-    z: {node: wsp2, port: 1}
-  - a: {node: swa1, port: ether4}
-    z: {node: svs1, port: 1}
-  - a: {node: rta2, port: ether2}
-    z: {node: swa2, port: ether1}
-  - a: {node: swa2, port: ether2}
-    z: {node: wsp3, port: 1}
-  - a: {node: swa2, port: ether3}
-    z: {node: wsp4, port: 1}
-  - a: {node: swa2, port: ether4}
-    z: {node: svs2, port: 1}
-  - a: {node: rta3, port: ether2}
-    z: {node: swa3, port: ether1}
-  - a: {node: swa3, port: ether2}
-    z: {node: wsp5, port: 1}
-  - a: {node: swa3, port: ether3}
-    z: {node: wsp6, port: 1}
-  - a: {node: swa3, port: ether4}
-    z: {node: svs3, port: 1}
-  - a: {node: rta4, port: ether2}
-    z: {node: swa4, port: ether1}
-  - a: {node: swa4, port: ether2}
-    z: {node: wsp7, port: 1}
-  - a: {node: swa4, port: ether3}
-    z: {node: wsp8, port: 1}
-  - a: {node: swa4, port: ether4}
-    z: {node: svs4, port: 1}
+  - rta1:ether2 -> swa1:ether1
+  - swa1:ether2 -> wsp1:1
+  - swa1:ether3 -> wsp2:1
+  - swa1:ether4 -> svs1:1
+  - rta2:ether2 -> swa2:ether1
+  - swa2:ether2 -> wsp3:1
+  - swa2:ether3 -> wsp4:1
+  - swa2:ether4 -> svs2:1
+  - rta3:ether2 -> swa3:ether1
+  - swa3:ether2 -> wsp5:1
+  - swa3:ether3 -> wsp6:1
+  - swa3:ether4 -> svs3:1
+  - rta4:ether2 -> swa4:ether1
+  - swa4:ether2 -> wsp7:1
+  - swa4:ether3 -> wsp8:1
+  - swa4:ether4 -> svs4:1

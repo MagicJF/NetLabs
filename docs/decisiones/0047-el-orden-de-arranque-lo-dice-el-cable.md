@@ -3,7 +3,7 @@
 ## Qué se decidió
 
 `stage` y `after` dejan de escribirse donde el cable ya responde: en un nodo final. El motor
-deriva su etapa y sus esperas de `lab["links"]`, con una regla sola:
+deriva su etapa y sus esperas de `lab["cables"]` (por entonces, `links`), con una regla sola:
 
 - **Quién da la red**: cuando un cable une un equipo de red con un nodo final, el nodo final
   recibe su dirección de ese equipo. Su `after` lo nombra y su `stage` es una más.
@@ -16,7 +16,7 @@ deriva su etapa y sus esperas de `lab["links"]`, con una regla sola:
 ## Por qué
 
 Porque el orden era la última cosa que cada ficha declaraba dos veces: la misma relación que ya
-está en `links` —quién cuelga de quién— escrita otra vez en cada nodo, con la posibilidad de
+está en `cables` —quién cuelga de quién, una línea por cable— escrita otra vez en cada nodo, con la posibilidad de
 contradecirla. Un puesto espera al router que le da DHCP porque **el cable lo une a él**, no porque
 alguien lo recordara al escribir la ficha.
 

@@ -112,7 +112,7 @@ class LaHuellaDelMapaPorElFiltro(unittest.TestCase):
         "networks": [{"name": "lan1", "address": "10.20.0.0/24"}],
         "nodes": [{"role": "rte1", "name": "rte1", "type": "router",
                    "mgmt_address": "10.20.0.11", "networks": ["lan1"]}],
-        "links": [],
+        "cables": [],
     }
     NODOS = LAB["nodes"]
     CENSO = [{"id": 100, "name": "rte1", "ipAddress": {"address": "10.20.0.11"}}]

@@ -186,10 +186,10 @@ class TestPlanoAnidado(unittest.TestCase):
                 {"role": "pst2", "type": "workstation", "networks": ["lan2"]},
                 {"role": "pst3", "type": "workstation", "networks": ["lan3"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte1", "port": 3}, "z": {"node": "pst2", "port": 1}},
-                {"a": {"node": "rte1", "port": 4}, "z": {"node": "pst3", "port": 1}},
+            "cables": [
+                "rte1:2 -> pst1:1",
+                "rte1:3 -> pst2:1",
+                "rte1:4 -> pst3:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -264,10 +264,10 @@ class TestPlanoAnidado(unittest.TestCase):
                 {"role": "pst2", "type": "workstation", "networks": ["tk"]},
                 {"role": "pst3", "type": "workstation", "networks": ["bs"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte2", "port": 2}, "z": {"node": "pst2", "port": 1}},
-                {"a": {"node": "rte3", "port": 2}, "z": {"node": "pst3", "port": 1}},
+            "cables": [
+                "rte1:2 -> pst1:1",
+                "rte2:2 -> pst2:1",
+                "rte3:2 -> pst3:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -315,13 +315,13 @@ class TestPlanoAnidado(unittest.TestCase):
                 {"role": "pst2", "type": "workstation", "networks": ["tk"]},
                 {"role": "pst3", "type": "workstation", "networks": ["bs"]},
             ],
-            "links": [
-                {"a": {"node": "swc3", "port": 1}, "z": {"node": "rte1", "port": 1}},
-                {"a": {"node": "swc3", "port": 2}, "z": {"node": "rte2", "port": 1}},
-                {"a": {"node": "swc3", "port": 3}, "z": {"node": "rte3", "port": 1}},
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte2", "port": 2}, "z": {"node": "pst2", "port": 1}},
-                {"a": {"node": "rte3", "port": 2}, "z": {"node": "pst3", "port": 1}},
+            "cables": [
+                "swc3:1 -> rte1:1",
+                "swc3:2 -> rte2:1",
+                "swc3:3 -> rte3:1",
+                "rte1:2 -> pst1:1",
+                "rte2:2 -> pst2:1",
+                "rte3:2 -> pst3:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -409,11 +409,11 @@ class TestPlanoAnidado(unittest.TestCase):
                 {"role": "pst1", "type": "workstation", "networks": ["izq"]},
                 {"role": "pst2", "type": "workstation", "networks": ["der"]},
             ],
-            "links": [
-                {"a": {"node": "swc3", "port": 1}, "z": {"node": "rte1", "port": 1}},
-                {"a": {"node": "swc3", "port": 2}, "z": {"node": "rte2", "port": 1}},
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte2", "port": 2}, "z": {"node": "pst2", "port": 1}},
+            "cables": [
+                "swc3:1 -> rte1:1",
+                "swc3:2 -> rte2:1",
+                "rte1:2 -> pst1:1",
+                "rte2:2 -> pst2:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -1473,8 +1473,8 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 {"role": "rte1", "type": "router", "networks": ["sede", "salida"]},
                 {"role": "pst1", "type": "workstation", "networks": ["sede"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+            "cables": [
+                "rte1:1 -> pst1:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -1532,9 +1532,9 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 {"role": "pst1", "type": "workstation", "networks": ["uno"]},
                 {"role": "pst2", "type": "workstation", "networks": ["dos"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte2", "port": 1}, "z": {"node": "pst2", "port": 1}},
+            "cables": [
+                "rte1:1 -> pst1:1",
+                "rte2:1 -> pst2:1",
             ],
         }
         raiz, _, _, _, _ = montar(lab)
@@ -1592,9 +1592,9 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 {"role": "wsp1", "type": "workstation", "networks": ["lan"]},
                 {"role": "rte2", "type": "router", "networks": ["salida"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "swc3", "port": 1}},
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
+            "cables": [
+                "rte1:1 -> swc3:1",
+                "rte1:2 -> wsp1:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -1640,8 +1640,8 @@ class LasSalidasDeCadaSede(unittest.TestCase):
                 {"role": "rte2", "type": "router", "model": "hEX",
                  "networks": {"ether1": "salida"}},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": "ether1"}, "z": {"node": "wsp1", "port": 1}},
+            "cables": [
+                "rte1:ether1 -> wsp1:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -1737,7 +1737,7 @@ class CadaCableRotulaSusDosBocas(unittest.TestCase):
         rotulos = re.findall(r'font-size="9" fill="%s"' % re.escape(plano.TENUE), svg)
         # Cada cable rotula sus dos puntas; cada salida a internet, su pata única.
         salidas = [red for red in lab["networks"] if red.get("exit")]
-        self.assertEqual(len(rotulos), 2 * len(lab["links"]) + len(salidas),
+        self.assertEqual(len(rotulos), 2 * len(lab["cables"]) + len(salidas),
                          "el plano rotula bocas que no son las de un cable dibujado")
 
 

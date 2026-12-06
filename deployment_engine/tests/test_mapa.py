@@ -189,7 +189,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         elemento_de = {e["objectId"]: e["id"] for e in contenido["elements"]
                        if e["type"] == mapa.ELEMENTO_OBJETO}
         esperados = set()
-        for cable in lab["links"]:
+        for cable in lab["cables"]:
             una, otra = cable["a"]["node"], cable["z"]["node"]
             if una in objetos and otra in objetos:
                 esperados.add(tuple(sorted((elemento_de[objetos[una]], elemento_de[objetos[otra]]))))
@@ -674,13 +674,13 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 {"role": "pst2", "type": "workstation", "networks": ["tk"]},
                 {"role": "pst3", "type": "workstation", "networks": ["bs"]},
             ],
-            "links": [
-                {"a": {"node": "swc3", "port": 1}, "z": {"node": "rte1", "port": 1}},
-                {"a": {"node": "swc3", "port": 2}, "z": {"node": "rte2", "port": 1}},
-                {"a": {"node": "swc3", "port": 3}, "z": {"node": "rte3", "port": 1}},
-                {"a": {"node": "rte1", "port": 2}, "z": {"node": "pst1", "port": 1}},
-                {"a": {"node": "rte2", "port": 2}, "z": {"node": "pst2", "port": 1}},
-                {"a": {"node": "rte3", "port": 2}, "z": {"node": "pst3", "port": 1}},
+            "cables": [
+                "swc3:1 -> rte1:1",
+                "swc3:2 -> rte2:1",
+                "swc3:3 -> rte3:1",
+                "rte1:2 -> pst1:1",
+                "rte2:2 -> pst2:1",
+                "rte3:2 -> pst3:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -724,8 +724,8 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 {"role": "rte1", "type": "router", "networks": ["sede", "salida"]},
                 {"role": "pst1", "type": "workstation", "networks": ["sede"]},
             ],
-            "links": [
-                {"a": {"node": "rte1", "port": 1}, "z": {"node": "pst1", "port": 1}},
+            "cables": [
+                "rte1:1 -> pst1:1",
             ],
         }
         svg = plano.plano(lab, "topologia")
@@ -857,7 +857,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
             nombres = identity.cables(lab)["per_port"]
             # Sólo los cables que unen dos equipos que la vista conoce: uno que salga de un
             # equipo sin objeto detrás no se puede dibujar, y el mapa lo deja fuera.
-            en_la_vista = [c for c in lab["links"]
+            en_la_vista = [c for c in lab["cables"]
                            if c["a"]["node"] in objetos and c["z"]["node"] in objetos]
             self.assertEqual(len(contenido["links"]), len(en_la_vista), nombre)
             por_rol = {n["role"]: n for n in lab["nodes"]}
@@ -887,7 +887,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         objetos = con_vista(lab)
         interfaces = {rol: {f"ether{n}": 900 + n for n in range(1, 9)} for rol in objetos}
         contenido = mapa.contenido(lab, svg, objetos, interfaces)
-        for enlace, cable in zip(contenido["links"], lab["links"]):
+        for enlace, cable in zip(contenido["links"], lab["cables"]):
             self.assertEqual(enlace["interface1"], 900 + int(cable["a"]["port"]))
             self.assertEqual(enlace["interface2"], 900 + int(cable["z"]["port"]))
         # Y sin interfaces descubiertas el mapa se dibuja igual, pero sin atar.
@@ -912,7 +912,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
                 interfaces[rol] = {"eth0": 700 + len(rol), "lo": 1}
         contenido = mapa.contenido(lab, svg, objetos, interfaces)
         atados = []
-        for enlace, cable in zip(contenido["links"], lab["links"]):
+        for enlace, cable in zip(contenido["links"], lab["cables"]):
             for punta, nodo, numero in ((cable["a"], por_rol[cable["a"]["node"]], "interface1"),
                                         (cable["z"], por_rol[cable["z"]["node"]], "interface2")):
                 if nodo["type"] in finales:
@@ -977,7 +977,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         objetos = con_vista(lab)
         interfaces = {rol: {f"ether{n}": 900 + n for n in range(1, 9)} for rol in objetos}
         contenido = mapa.contenido(lab, svg, objetos, interfaces)
-        for enlace, cable in zip(contenido["links"], lab["links"]):
+        for enlace, cable in zip(contenido["links"], lab["cables"]):
             self.assertEqual(enlace["connectorName1"], f"e{cable['a']['port']}")
             self.assertEqual(enlace["connectorName2"], f"e{cable['z']['port']}")
             self.assertEqual(enlace["interface1"],

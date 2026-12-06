@@ -101,7 +101,7 @@ AREAS = {
 NXAGENTE_CONF = "/etc/nxagentd.conf"
 NXAGENTE_SERVICIO = "netxms-agent"
 
-LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "links", "por_defecto"}
+LAB_KEYS = {"lab", "kind", "address_spaces", "networks", "nodes", "cables", "por_defecto"}
 # Un laboratorio de control no dibuja una topología: declara el servicio que
 # observa el resto. Su único nodo vive en la red de gestión y no tiene cables.
 KINDS = {"topology", "control"}
@@ -967,7 +967,7 @@ def orden_de_arranque(lab: dict) -> dict:
     by_role = {n["role"]: n for n in (lab.get("nodes") or [])
                if isinstance(n, dict) and isinstance(n.get("role"), str)}
     proveedores = {role: set() for role in by_role}
-    for link in lab.get("links") or []:
+    for link in lab.get("cables") or []:
         a, z = _punta(link, "a"), _punta(link, "z")
         if a not in by_role or z not in by_role:
             continue
@@ -992,7 +992,7 @@ def _validate_orden(lab: dict) -> None:
     """Un nodo no arranca antes que el equipo de red que le da la dirección."""
     by_role = {n["role"]: n for n in lab["nodes"]
                if isinstance(n, dict) and isinstance(n.get("role"), str)}
-    for link in lab.get("links") or []:
+    for link in lab.get("cables") or []:
         a, z = _punta(link, "a"), _punta(link, "z")
         for proveedor, deudor in ((a, z), (z, a)):
             if proveedor not in by_role or deudor not in by_role:
@@ -1007,6 +1007,63 @@ def _validate_orden(lab: dict) -> None:
                 )
 
 
+def _cables_de_texto(declarados) -> list:
+    """Los cables escritos como se leen: `equipo:boca -> equipo:boca` (una línea por cable).
+
+    La línea dice el cable de izquierda a derecha —qué boca de qué equipo con qué boca de
+    qué equipo— y se lee como se lee el cable. Cada cable se declara **una vez**: no se
+    repite el mismo cable en los dos equipos, que serían dos verdades esperando a
+    contradecirse.
+
+    Aquí sólo se parte el texto. Que el equipo exista, que la boca exista en su aparato y
+    que la boca esté declarada en `networks` lo comprueba `_validate_links`, que es quien
+    tiene los nodos delante: así el error de un cable mal escrito es el que dice qué
+    formato se espera, y el de un cable bien escrito pero imposible dice qué sobra.
+    """
+    if not isinstance(declarados, list) or not declarados:
+        raise LabError(
+            "'cables' tiene que ser una lista con al menos un cable, uno por línea: "
+            "`equipo:boca -> equipo:boca`"
+        )
+    cables = []
+    for i, linea in enumerate(declarados, 1):
+        if not isinstance(linea, str):
+            # YAML parte en un mapa una línea con dos puntos y espacio (`equipo: boca`):
+            # el error lo dice en vez de dejar que parezca un cable raro.
+            raise LabError(
+                f"el cable {i} se escribe en una línea de texto —`equipo:boca -> "
+                f"equipo:boca`— sin espacio después de los dos puntos, y hay {linea!r}"
+            )
+        if linea.count("->") != 1:
+            raise LabError(
+                f"el cable {i} ({linea!r}) no dice sus dos puntas con una flecha: "
+                "se escribe `equipo:boca -> equipo:boca`"
+            )
+        izquierda, derecha = (parte.strip() for parte in linea.split("->"))
+        cables.append({"a": _punta_de_texto(izquierda, i, "izquierda"),
+                       "z": _punta_de_texto(derecha, i, "derecha")})
+    return cables
+
+
+def _punta_de_texto(texto: str, cable: int, lado: str) -> dict:
+    """Una punta de la línea (`equipo:boca`) como `{node, port}`.
+
+    La boca se queda como la escribió quien declaró: una cifra es un número —un puesto no
+    tiene nombre de boca, tiene tarjetas numeradas— y el nombre de una boca de aparato
+    (`ether1`, `sfp-sfpplus1`) se queda en texto, que es como lo llama RouterOS.
+    """
+    partes = texto.split(":")
+    if len(partes) != 2 or not partes[0].strip() or not partes[1].strip():
+        raise LabError(
+            f"la punta {lado} del cable {cable} ({texto!r}) se escribe `equipo:boca`: "
+            "el nombre del equipo, dos puntos y la boca"
+        )
+    equipo, boca = partes[0].strip(), partes[1].strip()
+    if boca.isdigit():
+        return {"node": equipo, "port": int(boca)}
+    return {"node": equipo, "port": boca}
+
+
 def normalizar(lab: dict) -> dict:
     """El laboratorio con lo derivable ya derivado, sin tocar lo declarado.
 
@@ -1018,6 +1075,14 @@ def normalizar(lab: dict) -> dict:
     """
     if not isinstance(lab, dict):
         return lab
+    # Los cables se declaran como se leen —una línea por cable— y aquí pasan a la forma
+    # con la que trabaja el motor: dos puntas con nombre y boca. Se hace antes de nada
+    # porque el cableado decide el orden de arranque, y un cable mal escrito tiene que
+    # leerse como tal, no como un fallo de la derivación.
+    if any(isinstance(c, str) for c in (lab.get("cables") or [])):
+        con_cables = dict(lab)
+        con_cables["cables"] = _cables_de_texto(lab.get("cables"))
+        lab = con_cables
     defectos = lab.get("por_defecto") or {}
     nodos = lab.get("nodes")
     if not isinstance(nodos, list):
@@ -1061,6 +1126,13 @@ def validate(lab: dict, env: dict) -> None:
         raise LabError("la declaración tiene que ser un mapa YAML")
     unknown = set(lab) - LAB_KEYS
     if unknown:
+        # El formato viejo —una lista de dos puntas por cable— se nombra en el error: quien
+        # llegue con un laboratorio de antes tiene que saber qué escribir ahora.
+        if "links" in unknown:
+            raise LabError(
+                "'links' ya no se declara: los cables van en 'cables', uno por línea y de "
+                "izquierda a derecha (`equipo:boca -> equipo:boca`)"
+            )
         raise LabError(
             f"clave desconocida en la declaración: {', '.join(sorted(unknown))}. "
             f"Se admite: {', '.join(sorted(LAB_KEYS))}"
@@ -1277,7 +1349,7 @@ def _validate_control(lab: dict, env: dict) -> None:
             f"el nombre del laboratorio de control {name!r} no vale: una letra y un "
             "título que se lee, en minúsculas y con guion bajo"
         )
-    for key in ("address_spaces", "networks", "links"):
+    for key in ("address_spaces", "networks", "cables"):
         if key in lab:
             raise LabError(
                 f"el laboratorio de control {name!r} no declara '{key}': no dibuja una "
@@ -1378,10 +1450,10 @@ def _validate_links(lab: dict) -> None:
     `rte110`)—. De ahí que un equipo no pueda tener más de 99 puertos cableados, y
     que se diga aquí.
     """
-    links = lab.get("links")
+    links = lab.get("cables")
     if not isinstance(links, list) or not links:
         raise LabError(
-            "'links' tiene que ser una lista con al menos un cable: "
+            "'cables' tiene que ser una lista con al menos un cable: "
             "cada cable une dos puertos y se convierte en un puente"
         )
     by_role = {n["role"]: n for n in lab["nodes"]
@@ -1389,28 +1461,14 @@ def _validate_links(lab: dict) -> None:
     # Una salida no es un cable: no se une a nada de dentro (se usa más abajo).
     salidas = {n["name"] for n in lab["networks"] if n.get("exit")}
     used = set()
-    for i, link in enumerate(links):
-        if not isinstance(link, dict):
-            raise LabError(f"el cable {i + 1} tiene que ser un mapa con 'a' y 'z'")
-        extra = set(link) - LINK_KEYS
-        if extra:
-            raise LabError(f"clave desconocida en el cable {i + 1}: {', '.join(sorted(extra))}")
-        if set(link) != LINK_KEYS:
-            raise LabError(f"el cable {i + 1} necesita exactamente 'a' y 'z' (las dos puntas)")
+    for i, link in enumerate(links, 1):
         ends = []
         for end in ("a", "z"):
             body = link[end]
-            if not isinstance(body, dict) or set(body) != END_KEYS:
-                raise LabError(f"la punta {end!r} del cable {i + 1} es {{node, port}}")
-            if not isinstance(body["node"], str):
-                raise LabError(
-                    f"la punta {end!r} del cable {i + 1} es {{node, port}}, con 'node' el "
-                    f"nombre del equipo: {body['node']!r} no lo es"
-                )
             node = by_role.get(body["node"])
             if node is None:
                 raise LabError(
-                    f"el cable {i + 1} cita el nodo {body['node']!r}, que no está declarado"
+                    f"el cable {i} cita el nodo {body['node']!r}, que no está declarado"
                 )
             port = body["port"]
             if tiene_modelo(node):
@@ -1420,12 +1478,12 @@ def _validate_links(lab: dict) -> None:
                 bocas = {b["name"] for b in bocas_de(node)}
                 if not isinstance(port, str) or port not in bocas:
                     raise LabError(
-                        f"el cable {i + 1} pide la boca {port!r} de {body['node']!r}, que no "
+                        f"el cable {i} pide la boca {port!r} de {body['node']!r}, que no "
                         f"existe en su aparato: sus bocas son {', '.join(sorted(bocas))}"
                     )
                 if port not in (node.get("networks") or {}):
                     raise LabError(
-                        f"el cable {i + 1} usa la boca {port!r} de {body['node']!r}, que no "
+                        f"el cable {i} usa la boca {port!r} de {body['node']!r}, que no "
                         "está declarada en 'networks': sólo las bocas declaradas llevan cable"
                     )
             else:
@@ -1438,7 +1496,7 @@ def _validate_links(lab: dict) -> None:
                 if port > len(node["networks"]):
                     raise LabError(
                         f"el nodo {body['node']!r} declara {len(node['networks'])} puerto(s) "
-                        f"y el cable {i + 1} pide el puerto {port}"
+                        f"y el cable {i} pide el puerto {port}"
                     )
             key = (body["node"], port)
             if key in used:
@@ -1452,13 +1510,13 @@ def _validate_links(lab: dict) -> None:
         red_z = red_de_pata(ends[1][0], ends[1][1])
         if red_a in salidas or red_z in salidas:
             raise LabError(
-                f"el cable {i + 1} usa {red_a if red_a in salidas else red_z!r}, que es una "
+                f"el cable {i} usa {red_a if red_a in salidas else red_z!r}, que es una "
                 "salida a la red pública: una salida tiene una sola punta —el router que se "
                 "asoma— y no se cablea"
             )
         if red_a != red_z:
             raise LabError(
-                f"el cable {i + 1} une {ends[0][0]['role']!r} {etiqueta_de_pata(ends[0][0], ends[0][1])} "
+                f"el cable {i} une {ends[0][0]['role']!r} {etiqueta_de_pata(ends[0][0], ends[0][1])} "
                 f"({red_a}) con {ends[1][0]['role']!r} {etiqueta_de_pata(ends[1][0], ends[1][1])} "
                 f"({red_z}): las dos puntas tienen que "
                 "estar en la misma red; si quieres unir dos redes, eso es un router, no un cable"
@@ -2545,7 +2603,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     # letra del laboratorio y sus dos puntas, así que dos laboratorios con la misma
     # topología no chocan en el mismo hipervisor.
     los_cables = (cables(lab) if not control
-                  else {"per_port": {}, "links": [], "exits": [], "ciegos": {}})
+                  else {"per_port": {}, "cables": [], "exits": [], "ciegos": {}})
     nodes = []
     effects = []
     steps = []
@@ -2607,7 +2665,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
 
     # Un puente es un cable: ni dirección, ni puerta, ni MAC. Sólo su nombre y
     # su marca, para que el motor sepa que es suyo y pueda retirarlo.
-    for cable in los_cables["links"]:
+    for cable in los_cables["cables"]:
         bridge = cable["name"]
         comment = f"netlabs lab={name} space={cable['space']} cable={bridge}"
         exists = next((b for b in bridges if b.get("iface") == bridge), None)
@@ -2678,7 +2736,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     # La otra mitad de la diferencia, también para los cables: un puente que
     # lleva la marca de este laboratorio y ya no se declara es basura suya y se
     # retira. Uno sin marca no se toca: puede ser de otro o del propio hipervisor.
-    declarados = ({c["name"] for c in los_cables["links"]}
+    declarados = ({c["name"] for c in los_cables["cables"]}
                   | {s["name"] for s in los_cables["exits"]}
                   | set(los_cables["ciegos"].values()))
     for bridge in bridges:
@@ -2879,7 +2937,7 @@ def cables(lab: dict) -> dict:
     El nombre empieza por la letra del laboratorio y sigue con sus dos puntas, así
     que dos laboratorios con la misma topología en el mismo hipervisor no comparten
     un solo puente. Devuelve `{equipo: {puerto: nombre}}` para que cada interfaz
-    sepa qué puente lleva, y `links` con la lista ordenada para crear los puentes.
+    sepa qué puente lleva, y `cables` con la lista ordenada para crear los puentes.
 
     Una red con `exit: true` no es un cable: tiene una sola punta y no une dos
     puertos, así que no transporta nada dentro del laboratorio. Es la salida a la
@@ -2887,6 +2945,7 @@ def cables(lab: dict) -> dict:
     primera dirección de su tramo del lado del hipervisor, que es la puerta que ve
     el router. Van en `exits`, y ocupan su puerto como cualquier otra pata.
     """
+    lab = normalizar(lab)
     letra = lab["lab"][0]
     by_role = {n["role"]: n for n in lab["nodes"]
                if isinstance(n, dict) and isinstance(n.get("role"), str)}
@@ -2919,7 +2978,7 @@ def cables(lab: dict) -> dict:
         de_este[designador] = port
         return _endpoint(role, designador)
 
-    for link in lab["links"]:
+    for link in lab["cables"]:
         a, z = link["a"], link["z"]
         ea = _punta(a["node"], a["port"])
         ez = _punta(z["node"], z["port"])
@@ -2990,7 +3049,7 @@ def cables(lab: dict) -> dict:
                 )
             exits.append({"name": puente, "red": red, "space": cidrs[red],
                           "address": str(tramo[1]), "netmask": str(tramo.netmask)})
-    return {"per_port": per_port, "links": links, "exits": exits, "ciegos": puentes_ciegos}
+    return {"per_port": per_port, "cables": links, "exits": exits, "ciegos": puentes_ciegos}
 
 
 def _reservar_direcciones(nodes: list[dict]) -> None:
@@ -3751,7 +3810,7 @@ def render_docs(lab: dict, env: dict) -> str:
     lines += ["", "### Cables", "",
               "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
     los_cables = cables(lab)
-    for cable in los_cables["links"]:
+    for cable in los_cables["cables"]:
         # La punta y, entre paréntesis, la boca como la nombra el aparato: el puente dice
         # `rte1s1` y el aparato `sfp-sfpplus1`, y sin las dos el lector tiene que
         # traducir a mano cuál es cuál.

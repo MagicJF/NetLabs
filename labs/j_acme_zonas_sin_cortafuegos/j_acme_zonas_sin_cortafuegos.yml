@@ -230,28 +230,16 @@ nodes:
     networks: [ingenieria]
     address: 10.92.66.10/24
 
-links:
-  - a: {node: swc2, port: ether1}
-    z: {node: rtp1, port: ether1}
-  - a: {node: swc2, port: ether2}
-    z: {node: rte1, port: ether1}
-  - a: {node: rte1, port: ether2}
-    z: {node: swc1, port: ether1}
-  - a: {node: swc1, port: ether4}
-    z: {node: rta2, port: ether1}
-  - a: {node: swc1, port: ether3}
-    z: {node: rta1, port: ether1}
-  - a: {node: rta1, port: ether2}
-    z: {node: swa1, port: ether1}
-  - a: {node: swa1, port: ether4}
-    z: {node: svd1, port: 1}
-  - a: {node: swa1, port: ether2}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: ether3}
-    z: {node: svs1, port: 1}
-  - a: {node: rta2, port: ether2}
-    z: {node: swa2, port: ether1}
-  - a: {node: swa2, port: ether2}
-    z: {node: wsp2, port: 1}
-  - a: {node: swa2, port: ether3}
-    z: {node: svs2, port: 1}
+cables:
+  - swc2:ether1 -> rtp1:ether1
+  - swc2:ether2 -> rte1:ether1
+  - rte1:ether2 -> swc1:ether1
+  - swc1:ether4 -> rta2:ether1
+  - swc1:ether3 -> rta1:ether1
+  - rta1:ether2 -> swa1:ether1
+  - swa1:ether4 -> svd1:1
+  - swa1:ether2 -> wsp1:1
+  - swa1:ether3 -> svs1:1
+  - rta2:ether2 -> swa2:ether1
+  - swa2:ether2 -> wsp2:1
+  - swa2:ether3 -> svs2:1

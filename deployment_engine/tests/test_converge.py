@@ -3168,8 +3168,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
     ]
 
     def test_solo_las_bocas_que_un_cable_declara(self):
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         bocas = converge.netxms_bocas_de(lab, self.NODOS, self.CENSO, self.FICHAS,
                                          self.INTERFACES)
@@ -3186,8 +3186,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         lab = {"por_defecto": {"router": {"model": "hEX"}}, "nodes": [
             {"role": "rta1", "name": "rta1", "type": "router"},
             {"role": "wsp1", "name": "wsp1", "type": "workstation"},
-        ], "links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        ], "cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         del_plan = [{k: v for k, v in n.items() if k != "model"} for n in self.NODOS]
         bocas = converge.netxms_bocas_de(lab, del_plan, self.CENSO, self.FICHAS,
@@ -3195,7 +3195,7 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         self.assertEqual(bocas, [437, 502])
 
     def test_sin_enlaces_no_hay_bocas_que_esperar(self):
-        self.assertEqual(converge.netxms_bocas_de({"links": []}, self.NODOS, self.CENSO,
+        self.assertEqual(converge.netxms_bocas_de({"cables": []}, self.NODOS, self.CENSO,
                                                   self.FICHAS, self.INTERFACES), [])
 
     def test_el_guion_escribe_solo_la_diferencia_y_lo_declara(self):
@@ -3232,8 +3232,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         """
         fichas = [{"id": 420, "class": "Node", "children": [436, 438]},
                   {"id": 421, "class": "Node", "children": [501]}]
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         self.assertEqual(converge.netxms_bocas_de(lab, self.NODOS, self.CENSO, fichas,
                                                   self.INTERFACES), [])
@@ -3242,8 +3242,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
                          ["rta1:ether2", "wsp1:p1"])
 
     def test_sin_puntas_pendientes_la_espera_no_tiene_nada_que_nombrar(self):
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         self.assertEqual(converge.netxms_bocas_pendientes_de(lab, self.NODOS, self.CENSO,
                                                              self.FICHAS, self.INTERFACES), [])
@@ -3254,8 +3254,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         La vista sólo mira los equipos que el plan le da con dirección; esperar la boca de
         otro sería esperar para siempre a una interfaz que nadie va a descubrir.
         """
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         sin_wsp = [n for n in self.NODOS if n["role"] != "wsp1"]
         self.assertEqual(converge.netxms_bocas_pendientes_de(lab, sin_wsp, self.CENSO,
@@ -3268,8 +3268,8 @@ class LasBocasCableadasSeEsperanArriba(unittest.TestCase):
         descubrir —un nodo que sólo se mira por ICMP—, que es confundir «no la veo todavía»
         con «no la va a ver nadie».
         """
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": "ether2"}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:ether2 -> wsp1:1",
         ]}
         sin_agente = [{**n, "configure": {}} for n in self.NODOS]
         fichas = [{"id": 420, "class": "Node", "children": [436, 438]},
@@ -3321,10 +3321,10 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
         {"id": 602, "class": "Interface", "name": "unknown"},
         {"id": 999, "class": "Interface", "name": "ether9"},  # de otro laboratorio
     ]
-    LAB = {"links": [
-        {"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}},
-        {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
-        {"a": {"node": "swc1", "port": 3}, "z": {"node": "wsp2", "port": 1}},
+    LAB = {"cables": [
+        "rta1:1 -> swc1:1",
+        "swc1:2 -> wsp1:1",
+        "swc1:3 -> wsp2:1",
     ]}
     # Lo que la vista ha aprendido del puente: rta1 con swc1, y swc1 con wsp1 (FDB). El cable
     # swc1-wsp2 no lo ha visto (nadie lo declara aún como visto).
@@ -3375,7 +3375,7 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
     def test_un_cable_cuya_punta_no_esta_en_la_vista_no_se_le_achaca_a_la_vista(self):
         # Un equipo que la vista aún no conoce no puede dejar rastro en el puente: su ausencia
         # ya se dice en `fuera_de_la_vista`, así que el cable no se le achaca al descubrimiento.
-        lab = {"links": [{"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}}]}
+        lab = {"cables": ["rta1:1 -> swc1:1"]}
         nodos = [n for n in self.NODOS if n["role"] in ("rta1", "swc1")]
         censo = [o for o in self.CENSO if o["name"] != "swc1"]
         c = converge.netxms_topologia_contraste(
@@ -3388,9 +3388,9 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
         # La declaración permite unir los mismos dos switches por varios puertos de la misma
         # red. Son dos cables, no uno: si la vista sólo ve uno, el otro sigue faltando y el
         # contraste no puede dar por bueno el par.
-        lab = {"links": [
-            {"a": {"node": "swc1", "port": 1}, "z": {"node": "rta1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "rta1", "port": 2}},
+        lab = {"cables": [
+            "swc1:1 -> rta1:1",
+            "swc1:2 -> rta1:2",
         ]}
         detalles = [d for d in self.VISTOS if d["id"] in (436, 501)]
         c = self.con_vista(detalles=detalles, lab=lab)
@@ -3402,9 +3402,9 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
     def test_dos_cables_paralelos_que_la_vista_ve_se_confirman_los_dos(self):
         # La vista ve cada cable por el par de interfaces que une: dos cables entre los mismos
         # equipos son dos enlaces distintos, y el contraste los cuenta como dos.
-        lab = {"links": [
-            {"a": {"node": "swc1", "port": 1}, "z": {"node": "rta1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "rta1", "port": 2}},
+        lab = {"cables": [
+            "swc1:1 -> rta1:1",
+            "swc1:2 -> rta1:2",
         ]}
         detalles = [
             {"id": 436, "peerNodeId": 421, "peerInterfaceId": 501, "peerDiscoveryProtocol": 1},
@@ -3427,7 +3427,7 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
             {"id": 436, "peerNodeId": 421, "peerInterfaceId": 501, "peerDiscoveryProtocol": 1},
             {"id": 437, "peerNodeId": 421, "peerInterfaceId": 502, "peerDiscoveryProtocol": 2},
         ]
-        c = self.con_vista(detalles=detalles, lab={"links": []})
+        c = self.con_vista(detalles=detalles, lab={"cables": []})
         self.assertEqual(c["cables_vistos"], 2)
         self.assertEqual(c["sobran"], [
             {"cable": ["rta1", "swc1"], "soporte": "FDB"},
@@ -3457,9 +3457,9 @@ class ElContrasteDeLaTopologiaDeCapa2(unittest.TestCase):
         self.assertEqual(c["sobran"], [])
 
     def test_cuando_la_vista_y_el_plano_dicen_lo_mismo_no_hay_discrepancia(self):
-        lab = {"links": [
-            {"a": {"node": "rta1", "port": 1}, "z": {"node": "swc1", "port": 1}},
-            {"a": {"node": "swc1", "port": 2}, "z": {"node": "wsp1", "port": 1}},
+        lab = {"cables": [
+            "rta1:1 -> swc1:1",
+            "swc1:2 -> wsp1:1",
         ]}
         c = self.con_vista(lab=lab)
         self.assertEqual(c["confirmados"], [["rta1", "swc1"], ["swc1", "wsp1"]])
@@ -3522,7 +3522,7 @@ class LaCuentaDelMapa(unittest.TestCase):
             {"role": "rte1", "name": "rte1", "type": "router", "networks": ["lan1"]},
             {"role": "rta1", "name": "rta1", "type": "router", "networks": ["lan1"]},
         ],
-        "links": [{"a": {"node": "rte1", "port": 1}, "z": {"node": "rta1", "port": 1}}],
+        "cables": ["rte1:1 -> rta1:1"],
     }
     SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">'
            '<g data-area="Núcleo" data-x="10" data-y="10" data-ancho="180" data-alto="120" '
@@ -3565,7 +3565,7 @@ class ElMapaQueAlguienAjusta(unittest.TestCase):
             {"role": "rta1", "name": "rta1", "type": "router", "mgmt_address": "10.20.0.12",
              "networks": ["lan1"]},
         ],
-        "links": [{"a": {"node": "rte1", "port": 1}, "z": {"node": "rta1", "port": 1}}],
+        "cables": ["rte1:1 -> rta1:1"],
     }
     NODOS = LAB["nodes"]
     CENSO = [

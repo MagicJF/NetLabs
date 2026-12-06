@@ -548,7 +548,7 @@ def contenido(lab: dict, svg: str, objetos: dict, interfaces: dict | None = None
     enlaces, trazos = [], []
     import identity  # noqa: PLC0415  (los módulos viven en tools/)
     nodo_de = {n["role"]: n for n in lab["nodes"]}
-    for cable in lab.get("links") or []:
+    for cable in lab.get("cables") or []:
         una, punta_a = cable["a"]["node"], cable["a"]["port"]
         otra, punta_z = cable["z"]["node"], cable["z"]["port"]
         if una not in elemento_de or otra not in elemento_de:
