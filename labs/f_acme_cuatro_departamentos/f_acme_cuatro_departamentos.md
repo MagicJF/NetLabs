@@ -193,9 +193,9 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
 
 - **La pata de gestión conserva el nombre de su panel y se marca.** Un equipo de red nace con una
   pata por red declarada más la de gestión, **siempre la última de cobre**; el motor **no la
-  renombra**: se llama como el panel la rotula (`ether8`) y lleva `gestion` en su `comment`, que es
-  lo que la vista enseña en la columna Alias. Un nombre, no dos, y sigue dicho de dónde es cada
-  cable (ADR 0049). Antes se renombraba a `mgmt` (ADR 0032, sustituida); devolverla a su nombre
+  renombra**: se llama como el panel la rotula (`ether8`) y lleva `e8 gestion` en su `comment` —el
+  designador de la boca y, detrás, la marca—, que es lo que la vista enseña en la columna Alias. Un
+  nombre, no dos, y sigue dicho de dónde es cada cable (ADR 0049 y 0060). Antes se renombraba a `mgmt` (ADR 0032, sustituida); devolverla a su nombre
   tampoco corta el acceso: la dirección cuelga de la interfaz, no de su nombre.
 - **El recuadro de cada boca enseña el `ifIndex` del equipo, no el número de la boca.** El cliente
   de la vista dibuja el número que el servidor pone como *puerto físico* de la interfaz, y para un
@@ -208,6 +208,7 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
   crea el motor y RouterOS no la deja apagar (responde 400: no es un recurso escribible), así que su
   posición en el orden no es cosa que el motor decida. El campo `port_numbering_scheme` por nodo
   sólo **reparte los recuadros** (arriba-abajo o izquierda-derecha), no cambia el número dibujado.
-  No hay palanca limpia; lo que queda es que el nombre de cada boca —el de su panel— diga lo que
-  el recuadro no dice (ADR 0049).
+  No hay palanca limpia; lo que queda es que **el alias de cada boca diga lo que el recuadro no
+  dice**: `e1`…`e7` en el cobre y `s1`, `s2` en las jaulas, escritos por el motor en cada pasada
+  (ADR 0060). El recuadro sigue numerando por `ifIndex`; la fila ya no hay que traducirla.
 - **Medido**: primer `apply` escribe la renombrada de la pata de gestión; el segundo, `changed=0`.
