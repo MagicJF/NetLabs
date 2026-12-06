@@ -5,7 +5,7 @@
 # misma topología no comparten un solo puente.
 #
 # Un puente no es una red compartida: es un CABLE tonto entre dos puertos. El nombre
-# del puente lleva la letra del laboratorio y sus dos puntas (`b_rte1p1_wsp1p1`), y
+# del puente lleva la letra del laboratorio y sus dos bocas (`b_rte1e1_wsp1e1`), y
 # cada equipo se llama igual en todas partes: el rol declarado es su hostname, su
 # nombre en Proxmox y las puntas de sus cables.
 #

@@ -967,7 +967,7 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         self.assertTrue(mapa.esta_al_dia(vuelta, contenido))
 
     def test_la_punta_del_cable_dice_su_puerto(self):
-        """La punta dice el puerto —`p1`, `p2`— y no la interfaz: cuatro juntas se pisaban.
+        """La punta dice la boca —`e1`, `e2`— y no la interfaz: cuatro juntas se pisaban.
 
         La interfaz no se pierde: viaja en el número de interfaz del enlace, que es lo que
         la vista necesita para atar la punta al equipo.
@@ -978,8 +978,8 @@ class ElMapaDelLaboratorio(unittest.TestCase):
         interfaces = {rol: {f"ether{n}": 900 + n for n in range(1, 9)} for rol in objetos}
         contenido = mapa.contenido(lab, svg, objetos, interfaces)
         for enlace, cable in zip(contenido["links"], lab["links"]):
-            self.assertEqual(enlace["connectorName1"], f"p{cable['a']['port']}")
-            self.assertEqual(enlace["connectorName2"], f"p{cable['z']['port']}")
+            self.assertEqual(enlace["connectorName1"], f"e{cable['a']['port']}")
+            self.assertEqual(enlace["connectorName2"], f"e{cable['z']['port']}")
             self.assertEqual(enlace["interface1"],
                              interfaces[cable["a"]["node"]][f"ether{cable['a']['port']}"])
             self.assertEqual(enlace["interface2"],

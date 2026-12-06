@@ -194,7 +194,7 @@ class TestPlanoAnidado(unittest.TestCase):
         }
         svg = plano.plano(lab, "topologia")
         puertos = [(float(m.group(1)), float(m.group(2)), m.group(3)) for m in re.finditer(
-            r'<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>(p\d+)</text>', svg)]
+            r'<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>(e\d+)</text>', svg)]
         self.assertGreaterEqual(len(puertos), 4, "faltan rótulos de puerto")
         choques = [(uno[2], otro[2]) for i, uno in enumerate(puertos)
                    for otro in puertos[i + 1:]
