@@ -673,6 +673,12 @@ el tope de 15 caracteres de un nombre de interfaz en Linux** (`IFNAMSIZ` es 16, 
 nulo final). El nombre del cable dice qué une sin consultar la declaración: es la mitad
 de la documentación.
 
+**La boca se presenta por ese designador (ADR 0060).** El `comment` de cada interfaz —la columna
+*Alias* de la vista— lleva `e3`, `s1`, `x2`, y la pata de gestión lleva además su marca, `e8
+gestion`. Es el único sitio donde el número de panel se puede leer: la pestaña *Ports* de NetXMS
+numera por el `ifIndex` SNMP —el 1 es `lo`, así que `ether1` sale como 2— y eso no se configura.
+Sin alias, traducir `ether3` a `e3` era cosa de quien miraba.
+
 **La boca es la del panel, no un ordinal nuestro.** El cobre va numerado 1..N en el
 plástico, así que `ether3` es `e3`; las jaulas no llevan número impreso y se nombran como
 las nombra RouterOS, así que `sfp-sfpplus1` es `s1` y `sfp28-2` es `x2`. La letra es la de

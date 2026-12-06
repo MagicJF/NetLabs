@@ -509,7 +509,7 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
         actuales = [{".id": f"*{n + 1}", "default-name": i["default_name"],
                      "name": i["default_name"]}
                     for n, i in enumerate(nodo["interfaces"])]
-        ops = (converge._pata_gestion_ops(nodo, actuales)
+        ops = (converge._marcas_de_boca_ops(nodo, actuales)
                + converge._renombrado_de_bocas(nodo, actuales))
         con_nombre = [o for o in ops if "name" in o["body"]]
         self.assertEqual([o["body"]["name"] for o in con_nombre], ["ether4", "ether3", "ether2"])

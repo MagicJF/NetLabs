@@ -275,9 +275,9 @@ class LaPataDeGestionConservaSuNombre(unittest.TestCase):
         # ordena todas las renombradas juntas— la vuelta a su nombre de panel.
         self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
                          [("PATCH", "/rest/interface/*4",
-                           {"comment": converge.MARCA_DE_GESTION}),
+                           {"comment": f"e3 {converge.MARCA_DE_GESTION}"}),
                           ("PATCH", "/rest/interface/*4", {"name": "ether3"})])
-        self.assertIn("gestión", ops[0]["effect"])
+        self.assertIn("gestión", ops[0]["effect"].replace("gestion", "gestión"))
         self.assertIn("ether3", ops[1]["effect"])
 
     def test_con_su_nombre_solo_se_escribe_la_marca(self):
@@ -286,12 +286,12 @@ class LaPataDeGestionConservaSuNombre(unittest.TestCase):
         ops = converge.ros_ops(nodo_router(), actual, "clave")
         self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
                          [("PATCH", "/rest/interface/*4",
-                           {"comment": converge.MARCA_DE_GESTION})])
+                           {"comment": f"e3 {converge.MARCA_DE_GESTION}"})])
 
     def test_ya_marcada_y_con_su_nombre_no_reescribe_nada(self):
         actual = {"identity": {"name": "rte1"}, "addresses": [],
                   "interfaces": [{".id": "*4", "name": "ether3", "default-name": "ether3",
-                                  "comment": converge.MARCA_DE_GESTION}]}
+                                  "comment": f"e3 {converge.MARCA_DE_GESTION}"}]}
         self.assertEqual(converge.ros_ops(nodo_router(), actual, "clave"), [])
 
     def test_se_marca_aunque_el_equipo_no_declare_areas(self):
@@ -309,7 +309,7 @@ class LaPataDeGestionConservaSuNombre(unittest.TestCase):
         ops = converge.ros_ops(nodo, actual, "clave", {}, None)
         self.assertEqual([(o["method"], o["path"], o["body"]) for o in ops],
                          [("PATCH", "/rest/interface/*9",
-                           {"comment": converge.MARCA_DE_GESTION})])
+                           {"comment": f"e2 {converge.MARCA_DE_GESTION}"})])
 
     def test_una_lectura_sin_default_name_no_adivina(self):
         # Sin la marca que sobrevive a la renombrada no se marca nada a ciegas: el nombre
@@ -1716,8 +1716,61 @@ class ElSwitchConmuta(unittest.TestCase):
         # (La boca libre que queda apagada es otra área y se prueba en test_modelos.)
         renombradas = [(o["method"], o["path"]) for o in ops if "name" in (o["body"] or {})]
         self.assertEqual(renombradas, [("PATCH", "/rest/interface/*1")])
-        boca = next(o for o in ops if o["path"] == "/rest/interface/*1")
+        boca = next(o for o in ops if o["path"] == "/rest/interface/*1"
+                    and "name" in (o["body"] or {}))
         self.assertEqual(boca["body"], {"name": "sfp-sfpplus1"})
+
+
+class CadaBocaSePresentaPorSuDesignador(unittest.TestCase):
+    """El alias de cada boca es su designador del panel; el de gestión, además, su marca."""
+
+    @staticmethod
+    def nodo():
+        lab = identity.normalizar(yaml.safe_load(
+            (RAIZ / "labs" / "k_small_business" / "k_small_business.yml").read_text()))
+        switch = next(n for n in lab["nodes"] if n["role"] == "swc1")
+        # Lo que el plan ya le ha puesto encima: una tarjeta por boca del aparato, y la
+        # última de cobre marcada como la de gestión (ADR 0049).
+        interfaces = []
+        for i, boca in enumerate(identity.bocas_de(switch)):
+            pata = {"index": i, "network": None,
+                    "name": boca["name"], "default_name": boca["name"]}
+            if boca["name"] == "ether8":
+                pata["management"] = True
+            interfaces.append(pata)
+        return {**switch, "interfaces": interfaces}
+
+    @staticmethod
+    def lectura(comentarios=None):
+        bocas = ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6", "ether7",
+                 "ether8", "sfp-sfpplus1", "sfp-sfpplus2"]
+        comentarios = comentarios or {}
+        return [{"." + "id": f"*{i}", "name": b, "default-name": b,
+                 **({"comment": comentarios[b]} if b in comentarios else {})}
+                for i, b in enumerate(bocas)]
+
+    def test_cada_boca_lleva_su_designador_y_la_de_gestion_su_marca(self):
+        ops = converge._marcas_de_boca_ops(self.nodo(), self.lectura())
+        marcas = {o["body"]["comment"] for o in ops}
+        # Las ocho de cobre, las dos jaulas: el nombre corto con el que se leen en el
+        # plano, el mapa y el nombre de su cable. La de gestión lleva además su marca.
+        self.assertIn("e3", marcas)
+        self.assertIn("s1", marcas)
+        self.assertIn("s2", marcas)
+        self.assertIn(f"e8 {converge.MARCA_DE_GESTION}", marcas)
+        self.assertEqual(len(ops), 10)
+
+    def test_una_boca_ya_poblada_no_se_vuelve_a_escribir(self):
+        todas = {b: converge.modelos.designador_de_boca(b)
+                 for b in ["ether1", "ether2", "ether3", "ether4", "ether5", "ether6",
+                           "ether7", "sfp-sfpplus1", "sfp-sfpplus2"]}
+        todas["ether8"] = f"e8 {converge.MARCA_DE_GESTION}"
+        self.assertEqual(converge._marcas_de_boca_ops(self.nodo(), self.lectura(todas)), [])
+
+    def test_una_boca_fuera_del_panel_no_lleva_alias_inventado(self):
+        actuales = self.lectura() + [{"." + "id": "*lo", "name": "lo", "default-name": "lo"}]
+        ops = converge._marcas_de_boca_ops(self.nodo(), actuales)
+        self.assertNotIn("/rest/interface/*lo", [o["path"] for o in ops])
 
 
 class LaLecturaYaLlevaElNombreTrasRenombrar(unittest.TestCase):
