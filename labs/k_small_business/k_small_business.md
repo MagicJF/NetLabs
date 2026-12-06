@@ -373,24 +373,26 @@ firewall will need a second kind of check: one that shows what is *blocked*.
 
 ### The console names the management port an hour late (6 December 2026)
 
-The device and the console disagreed about one word for a while: `ether8` carried the
-comment `gestion` — the mark, unaccented, so no encoding can mangle it — and the
-Interfaces tab still showed `gestiÃ³n`, which is the old accented `gestión` read as
-Latin-1. Neither side was wrong about itself: the console had simply not looked since.
+The device and the console disagreed about one word for a while: `ether8` carried `gestion`
+in its comment — the mark, unaccented, so no encoding can mangle it — and the Interfaces tab
+still showed `gestiÃ³n`, which is the old accented `gestión` read as Latin-1. Neither side was
+wrong about itself: the console had simply not looked since. Every port now carries its panel
+designator there —`e1`…`e7`, `s1`, `s2`— and the management leg both of them, `e8 gestion`
+(ADR 0060).
 
 NetXMS does not read an interface's alias when the device is written; it reads it in its
 **configuration poll**, and this site runs `Objects.ConfigurationPollingInterval = 3600`.
 So the alias can be up to an hour behind the apparatus. Measured over the REST API:
 
 ```
-GET /v1/objects/2171 (ether8, swc1)   alias='gestion'   ifAlias='gestiÃ³n'
+GET /v1/objects/2171 (ether8, swc1)   alias='e8 gestion'   ifAlias='gestiÃ³n'
 ```
 
 The Interfaces tab shows the second one. Writing the first one is allowed and useless:
 
 ```
-PATCH /v1/objects/2171 {"alias": "gestion"}   -> 200, alias='gestion'
-console after a reload                        -> still 'gestiÃ³n' in the Alias column
+PATCH /v1/objects/2171 {"alias": "e8 gestion"}   -> 200, alias='e8 gestion'
+console after a reload                           -> still 'gestiÃ³n' in the Alias column
 ```
 
 so the engine does not touch it: the console catches up at its next configuration poll,
