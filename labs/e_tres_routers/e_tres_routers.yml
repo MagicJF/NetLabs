@@ -181,28 +181,16 @@ nodes:
 
 # Doce cables: el núcleo con los tres routers, cada router con el switch de su
 # departamento y cada switch con sus dos puestos.
-links:
-  - a: {node: swc1, port: 1}
-    z: {node: rta1, port: 1}
-  - a: {node: swc1, port: 2}
-    z: {node: rta2, port: 1}
-  - a: {node: swc1, port: 3}
-    z: {node: rta3, port: 1}
-  - a: {node: rta1, port: 2}
-    z: {node: swa1, port: 1}
-  - a: {node: rta2, port: 2}
-    z: {node: swa2, port: 1}
-  - a: {node: rta3, port: 2}
-    z: {node: swa3, port: 1}
-  - a: {node: swa1, port: 2}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: 3}
-    z: {node: wsp4, port: 1}
-  - a: {node: swa2, port: 2}
-    z: {node: wsp2, port: 1}
-  - a: {node: swa2, port: 3}
-    z: {node: wsp5, port: 1}
-  - a: {node: swa3, port: 2}
-    z: {node: wsp3, port: 1}
-  - a: {node: swa3, port: 3}
-    z: {node: wsp6, port: 1}
+cables:
+  - swc1:1 -> rta1:1
+  - swc1:2 -> rta2:1
+  - swc1:3 -> rta3:1
+  - rta1:2 -> swa1:1
+  - rta2:2 -> swa2:1
+  - rta3:2 -> swa3:1
+  - swa1:2 -> wsp1:1
+  - swa1:3 -> wsp4:1
+  - swa2:2 -> wsp2:1
+  - swa2:3 -> wsp5:1
+  - swa3:2 -> wsp3:1
+  - swa3:3 -> wsp6:1

@@ -63,8 +63,6 @@ nodes:
 
 # Cada cable une dos puertos y se convierte en un puente. Es lo único que crea
 # puentes: no hay redes compartidas ni puentes por red.
-links:
-  - a: {node: rte1, port: 1}
-    z: {node: wsp1, port: 1}
-  - a: {node: rte1, port: 2}
-    z: {node: wsp2, port: 1}
+cables:
+  - rte1:1 -> wsp1:1
+  - rte1:2 -> wsp2:1

@@ -302,24 +302,16 @@ nodes:
 
 # Every cable, by its two ends. The engine turns each one into a dumb bridge on the
 # hypervisor named after the lab and both endpoints, so two labs never share a wire.
-links:
+cables:
   # The door itself: outside on ether1 of the router, and the uplink on the 10G cage
   # of both devices — a DAC cable, which is why the switch does not need a ninth
   # copper port for it.
-  - a: {node: rte1, port: sfp-sfpplus1}
-    z: {node: swc1, port: sfp-sfpplus1}
-  - a: {node: swc1, port: ether1}
-    z: {node: wsp1, port: 1}
-  - a: {node: swc1, port: ether2}
-    z: {node: wsp2, port: 1}
-  - a: {node: swc1, port: ether3}
-    z: {node: wsp3, port: 1}
-  - a: {node: swc1, port: ether4}
-    z: {node: wsp4, port: 1}
-  - a: {node: swc1, port: ether5}
-    z: {node: wsp5, port: 1}
-  - a: {node: swc1, port: ether6}
-    z: {node: wsp6, port: 1}
-  - a: {node: swc1, port: ether7}
-    z: {node: svs1, port: 1}
-    # ether8 of swc1 stays unwired on purpose: it is the switch's management port.
+  - rte1:sfp-sfpplus1 -> swc1:sfp-sfpplus1
+  - swc1:ether1 -> wsp1:1
+  - swc1:ether2 -> wsp2:1
+  - swc1:ether3 -> wsp3:1
+  - swc1:ether4 -> wsp4:1
+  - swc1:ether5 -> wsp5:1
+  - swc1:ether6 -> wsp6:1
+  - swc1:ether7 -> svs1:1
+  # ether8 of swc1 stays unwired on purpose: it is the switch's management port.

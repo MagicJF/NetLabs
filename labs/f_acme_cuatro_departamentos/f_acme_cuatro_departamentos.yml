@@ -432,60 +432,35 @@ nodes:
     # Se mira por dentro: su CPU, su memoria, su disco y sus procesos los lee el
     # agente de la vista, no un simple «responde / no responde».
 
-links:
+cables:
   # Cada punta dice la BOCA de su aparato, no un número: el motor la mapea a la tarjeta
   # del invitado y renombra la interfaz de RouterOS a ese nombre. Un cable a una boca que
   # el aparato no tiene es un error de validación.
   # Internet: el proveedor y su switch; no hay cable directo entre routers.
-  - a: {node: swc3, port: ether1}
-    z: {node: rtp1, port: ether1}
-  - a: {node: swc3, port: sfp-sfpplus1}
-    z: {node: rte1, port: sfp1}
-  - a: {node: swc3, port: sfp-sfpplus2}
-    z: {node: rte2, port: sfp1}
+  - swc3:ether1 -> rtp1:ether1
+  - swc3:sfp-sfpplus1 -> rte1:sfp1
+  - swc3:sfp-sfpplus2 -> rte2:sfp1
   # La red de cada sede, con su switch en medio.
-  - a: {node: rte1, port: ether1}
-    z: {node: swc1, port: ether1}
-  - a: {node: swc1, port: sfp-sfpplus1}
-    z: {node: rta1, port: ether1}
-  - a: {node: swc1, port: sfp-sfpplus2}
-    z: {node: rta2, port: ether1}
-  - a: {node: rte2, port: ether1}
-    z: {node: swc2, port: ether1}
-  - a: {node: swc2, port: sfp-sfpplus1}
-    z: {node: rta3, port: ether1}
-  - a: {node: swc2, port: sfp-sfpplus2}
-    z: {node: rta4, port: ether1}
+  - rte1:ether1 -> swc1:ether1
+  - swc1:sfp-sfpplus1 -> rta1:ether1
+  - swc1:sfp-sfpplus2 -> rta2:ether1
+  - rte2:ether1 -> swc2:ether1
+  - swc2:sfp-sfpplus1 -> rta3:ether1
+  - swc2:sfp-sfpplus2 -> rta4:ether1
   # Cada departamento: router, switch de acceso, dos puestos y un servidor.
-  - a: {node: rta1, port: ether2}
-    z: {node: swa1, port: sfp-sfpplus1}
-  - a: {node: swa1, port: ether1}
-    z: {node: wsp1, port: 1}
-  - a: {node: swa1, port: ether2}
-    z: {node: wsp2, port: 1}
-  - a: {node: swa1, port: ether3}
-    z: {node: svs1, port: 1}
-  - a: {node: rta2, port: ether2}
-    z: {node: swa2, port: sfp-sfpplus1}
-  - a: {node: swa2, port: ether1}
-    z: {node: wsp3, port: 1}
-  - a: {node: swa2, port: ether2}
-    z: {node: wsp4, port: 1}
-  - a: {node: swa2, port: ether3}
-    z: {node: svs2, port: 1}
-  - a: {node: rta3, port: ether2}
-    z: {node: swa3, port: sfp-sfpplus1}
-  - a: {node: swa3, port: ether1}
-    z: {node: wsp5, port: 1}
-  - a: {node: swa3, port: ether2}
-    z: {node: wsp6, port: 1}
-  - a: {node: swa3, port: ether3}
-    z: {node: svs3, port: 1}
-  - a: {node: rta4, port: ether2}
-    z: {node: swa4, port: sfp-sfpplus1}
-  - a: {node: swa4, port: ether1}
-    z: {node: wsp7, port: 1}
-  - a: {node: swa4, port: ether2}
-    z: {node: wsp8, port: 1}
-  - a: {node: swa4, port: ether3}
-    z: {node: svs4, port: 1}
+  - rta1:ether2 -> swa1:sfp-sfpplus1
+  - swa1:ether1 -> wsp1:1
+  - swa1:ether2 -> wsp2:1
+  - swa1:ether3 -> svs1:1
+  - rta2:ether2 -> swa2:sfp-sfpplus1
+  - swa2:ether1 -> wsp3:1
+  - swa2:ether2 -> wsp4:1
+  - swa2:ether3 -> svs2:1
+  - rta3:ether2 -> swa3:sfp-sfpplus1
+  - swa3:ether1 -> wsp5:1
+  - swa3:ether2 -> wsp6:1
+  - swa3:ether3 -> svs3:1
+  - rta4:ether2 -> swa4:sfp-sfpplus1
+  - swa4:ether1 -> wsp7:1
+  - swa4:ether2 -> wsp8:1
+  - swa4:ether3 -> svs4:1

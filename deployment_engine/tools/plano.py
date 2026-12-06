@@ -1225,7 +1225,7 @@ def _plano_anidado(lab: dict) -> str:
             etiqueta_de.get((rol, puerto), f"p{puerto}"))
 
     cables: list[tuple[str, int, str, int]] = []
-    for link in lab.get("links") or []:
+    for link in lab.get("cables") or []:
         a, z = link["a"], link["z"]
         red = por_red.get(identity.red_de_pata(por_nodo[a["node"]], a["port"]))
         if red is not None and red.nube and not _equipos_de(red):
@@ -2758,7 +2758,7 @@ def plano(lab: dict, modo: str = "topologia") -> str:
     cables: list[tuple[str, int, str, int]] = []
     if modo == "cableado":
         cables = [(link["a"]["node"], link["a"]["port"], link["z"]["node"], link["z"]["port"])
-                  for link in lab.get("links") or []]
+                  for link in lab.get("cables") or []]
     else:
         if cadena:
             aristas.append(("internet", cadena[0]["role"]))
@@ -2766,7 +2766,7 @@ def plano(lab: dict, modo: str = "topologia") -> str:
         # arranque, no quién está cableado con quién: dibujar por `after` inventaba
         # líneas entre equipos que no comparten ningún cable. `after` se sigue usando
         # para colocar —la cadena de salidas y las áreas—, pero no para conectar.
-        for link in lab.get("links") or []:
+        for link in lab.get("cables") or []:
             aristas.append((link["a"]["node"], link["z"]["node"]))
         # Una red cuyos equipos no cuelgan de la puerta declarada sigue tocando el
         # router: la pata se dibuja hasta el borde del área, que es lo que hay.

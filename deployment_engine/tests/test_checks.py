@@ -173,8 +173,7 @@ class LasDeclaracionesDeLosLaboratorios(unittest.TestCase):
                  "resources": {"cores": 1, "memory": 256, "disk": 1},
                  "networks": ["lan"], "address": "dhcp"},
             ],
-            "links": [{"a": {"node": "rte1", "port": 1},
-                       "z": {"node": "wsp1", "port": 1}}],
+            "cables": ["rte1:1 -> wsp1:1"],
         }
 
     def test_un_nodo_que_arranca_antes_que_quien_le_da_la_red_se_rechaza(self):

@@ -66,8 +66,6 @@ nodes:
     networks: [lan1]
     address: dhcp
 
-links:
-  - a: {node: rte1, port: 1}
-    z: {node: swc1, port: ether1}
-  - a: {node: swc1, port: ether2}
-    z: {node: wsp1, port: 1}
+cables:
+  - rte1:1 -> swc1:ether1
+  - swc1:ether2 -> wsp1:1

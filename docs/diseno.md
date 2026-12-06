@@ -938,6 +938,11 @@ nodes:
                                          # concesión por MAC en el router que sirve su red)
     configure:                           # opcional: si falta, el motor no entra
       <area>: { ... }
+
+cables:                                  # cada cable, una línea, de izquierda a derecha
+  - swc1:ether1 -> wsp1:1                # `equipo:boca -> equipo:boca`; se declara una vez
+  - rte1:sfp-sfpplus1 -> swc1:sfp-sfpplus1   # y no en los dos equipos: sería dos verdades
+  # ether8 de swc1 se queda sin cable: es su boca de gestión
 ```
 
 Reglas:
@@ -1060,7 +1065,7 @@ Por partes, de lo barato a lo profundo, y cada parte es su propio cambio (ADR 00
   (ADR 0026): lo medido es que la vista **ya descubre** la capa 2 por la FDB —el `physical_links`
   vacío era la tabla equivocada, que es manual— y la deja en la **vecindad de cada interfaz**
   (`peerNodeId`/`peerDiscoveryProtocol`), así que el motor no enciende nada: **lee** esa vecindad y la
-  contrasta con `lab["links"]`, diciendo quién discrepa. El contraste lo declara el entorno
+  contrasta con `lab["cables"]`, diciendo quién discrepa. El contraste lo declara el entorno
   (`observabilidad.topologia`); el laboratorio no dice nada nuevo (§7.4).
 - **P2.** **Agente** en los nodos finales Linux —CPU, memoria, disco y procesos— (ADR 0027, §7.5).
   En RouterOS no existe: por eso su ficha pone «No» y ahí no hay nada que activar. El laboratorio
@@ -1070,7 +1075,7 @@ Por partes, de lo barato a lo profundo, y cada parte es su propio cambio (ADR 00
   pierde con ello la comprobación que importa —estado, interfaces, contadores y alcance salen de las
   polls de la vista, y un equipo que el motor cree sano sale **en rojo** si no contesta—, pero
   conviene no exagerar la independencia: el **mapa** —áreas, equipos y cables— lo dibuja el motor a
-  partir de `lab["links"]` (`mapa.contenido`), es decir, de la **declaración**, y el motor además da
+  partir de `lab["cables"]` (`mapa.contenido`), es decir, de la **declaración**, y el motor además da
   por resueltas las alarmas de sus propios equipos al converger (`netxms_alarmas_propias`): son
   canales que el motor también escribe. El contraste **independiente** del cableado es el P1
   —topología L2 real contra el plano, por la tabla del puente—, y **ya está** (ADR 0026). Declarar
@@ -1154,7 +1159,7 @@ cambia el punto de partida:
   `snmp: {enabled: true}` en el equipo, que es lo que hace que la vista lo sondee y, con ello, lea su
   FDB. `contrastar: false` lo apaga y no se gasta ni una llamada al API.
 - **El contraste dice quién discrepa, y no actúa.** Compara la vecindad que la vista ve con los
-  cables de `lab["links"]` —cada cable declarado cuenta por separado, y lo que la vista ve se cuenta
+  cables de `lab["cables"]` —cada cable declarado cuenta por separado, y lo que la vista ve se cuenta
   por el par de interfaces de cada enlace, para no confundir en uno dos cables paralelos entre los
   mismos equipos—. La vista **no inventa enlaces** —los aprende del puente—, así que un enlace que ve
   y el plano no declara es **del plano** la falta; y un

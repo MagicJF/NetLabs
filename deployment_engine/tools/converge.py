@@ -4456,7 +4456,8 @@ def _puntas_cableadas(lab: dict, nodes: list | None, censo: list | None,
         rol = str(n.get("role") or "")
         nodo_de[rol] = {**(del_lab.get(rol) or {}), **n}
     salida = []
-    for enlace in (lab or {}).get("links") or []:
+    declarado = normalizar(lab or {}) or {}
+    for enlace in declarado.get("cables") or []:
         for punta in ("a", "z"):
             extremo = enlace.get(punta) or {}
             rol = str(extremo.get("node") or "")
@@ -4752,7 +4753,7 @@ def netxms_topologia_contraste(lab: dict, nodes: list | None, censo: list | None
 
     # Los cables declarados, cada uno contado por separado y por el par de equipos que une.
     declarados = []
-    for cable in lab.get("links") or []:
+    for cable in (normalizar(lab or {}) or {}).get("cables") or []:
         a = str((cable.get("a") or {}).get("node") or "")
         z = str((cable.get("z") or {}).get("node") or "")
         if a and z:

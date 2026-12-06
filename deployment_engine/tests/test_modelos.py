@@ -147,10 +147,8 @@ class LoQueSePuedeDerivar(unittest.TestCase):
     def test_un_nombre_que_no_dice_su_tipo_se_sigue_pidiendo(self):
         lab = crudo()
         nodo(lab, "swa1")["role"] = "cosa1"
-        for enlace in lab["links"]:
-            for punta in ("a", "b"):
-                if punta in enlace and enlace[punta].get("node") == "swa1":
-                    enlace[punta]["node"] = "cosa1"
+        lab["cables"] = [c.replace("swa1:", "cosa1:") if isinstance(c, str) else c
+                         for c in lab["cables"]]
         nodo_ = nodo(lab, "cosa1")
         nodo_.pop("type", None)
         with self.assertRaisesRegex(identity.LabError, "type"):
@@ -234,7 +232,7 @@ class ElAparatoSeValida(unittest.TestCase):
 
     def test_un_cable_a_una_boca_que_el_aparato_no_tiene_es_un_error(self):
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["a"]["port"] = "ether99"
+        lab["cables"][0]["a"]["port"] = "ether99"
         with self.assertRaisesRegex(identity.LabError, "no\\s+existe en su aparato"):
             identity.validate(lab, entorno())
 
@@ -243,11 +241,11 @@ class ElAparatoSeValida(unittest.TestCase):
         # ether2: cablear por una boca que el equipo no declaró sería un cable que el motor
         # no sabe de dónde sale.
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["a"]["port"] = "ether20"       # swc3 (CRS310) no tiene ether20
+        lab["cables"][0]["a"]["port"] = "ether20"       # swc3 (CRS310) no tiene ether20
         with self.assertRaisesRegex(identity.LabError, "no\\s+existe en su aparato"):
             identity.validate(lab, entorno())
         lab = copy.deepcopy(laboratorio())
-        lab["links"][0]["a"]["port"] = "ether5"        # swc3 sí la tiene, sin declarar
+        lab["cables"][0]["a"]["port"] = "ether5"        # swc3 sí la tiene, sin declarar
         with self.assertRaisesRegex(identity.LabError, "sólo las bocas declaradas llevan cable"):
             identity.validate(lab, entorno())
 
@@ -290,7 +288,7 @@ class ElAparatoSeValida(unittest.TestCase):
         """
         lab = copy.deepcopy(laboratorio())
         swa1 = nodo(lab, "swa1")
-        enlace = next(l for l in lab["links"]
+        enlace = next(l for l in lab["cables"]
                       if l["a"]["node"] == "swa1" and l["a"]["port"] == "ether1")
         enlace["a"]["port"] = "ether8"
         swa1["networks"]["ether8"] = swa1["networks"].pop("ether1")
@@ -462,7 +460,7 @@ def laboratorio_cableadas(boca):
             {"role": "wsp1", "type": "workstation", "stage": 2, "networks": ["lan1"],
              "address": "10.99.0.50/24", "configure": {}},
         ],
-        "links": [{"a": {"node": "rta1", "port": boca}, "z": {"node": "wsp1", "port": 1}}],
+        "cables": [f"rta1:{boca} -> wsp1:1"],
     }
 
 
@@ -551,11 +549,11 @@ class LaBocaSeNombraComoElPanel(unittest.TestCase):
 
     def test_el_cable_a_una_jaula_se_llama_por_la_jaula(self):
         cables = identity.cables(laboratorio())
-        cable = next(c for c in cables["links"]
+        cable = next(c for c in cables["cables"]
                      if c["a_boca"] == "sfp-sfpplus1" and c["z_boca"] == "sfp1")
         self.assertEqual(cable["name"], "f_swc3s1_rte1s1")
         self.assertLessEqual(len(cable["name"]), 15)
-        self.assertNotIn("f_swc3p2_rte1p2", [c["name"] for c in cables["links"]])
+        self.assertNotIn("f_swc3p2_rte1p2", [c["name"] for c in cables["cables"]])
 
     def test_la_ultima_boca_de_cobre_es_la_de_gestion_en_todos_los_aparatos(self):
         for nombre, entrada in modelos.CATALOGO.items():
@@ -580,10 +578,8 @@ class LaBocaSeNombraComoElPanel(unittest.TestCase):
                           "networks": {"ether10": "n1", "sfp-sfpplus10": "n1"}},
                          {"role": "wsp1", "type": "host", "networks": ["n1"]},
                          {"role": "wsp2", "type": "host", "networks": ["n1"]}],
-               "links": [{"a": {"node": "swx1", "port": "ether10"},
-                          "z": {"node": "wsp1", "port": 1}},
-                         {"a": {"node": "swx1", "port": "sfp-sfpplus10"},
-                          "z": {"node": "wsp2", "port": 1}}]}
+               "cables": ["swx1:ether10 -> wsp1:1",
+                         "swx1:sfp-sfpplus10 -> wsp2:1"]}
         with self.assertRaises(identity.LabError) as ctx:
             identity.cables(lab)
         self.assertIn("se llaman igual", str(ctx.exception))
@@ -604,8 +600,7 @@ class LaBocaSeNombraComoElPanel(unittest.TestCase):
                "nodes": [{"role": "swq1", "type": "switch", "model": "CRS354-48G-4S+2Q+RM",
                           "networks": {"qsfpplus1-1": "n1"}},
                          {"role": "wsp1", "type": "host", "networks": ["n1"]}],
-               "links": [{"a": {"node": "swq1", "port": "qsfpplus1-1"},
-                          "z": {"node": "wsp1", "port": 1}}]}
+               "cables": ["swq1:qsfpplus1-1 -> wsp1:1"]}
         with self.assertRaises(identity.LabError) as ctx:
             identity.cables(lab)
         self.assertIn("qsfpplus1-1", str(ctx.exception))
@@ -660,7 +655,7 @@ class ElCatalogoNoCambiaElInvitado(unittest.TestCase):
         # El cableado es el que es: declarar un aparato no inventa ni quita cables.
         lab = laboratorio()
         cables = identity.cables(lab)
-        self.assertEqual(len(cables["links"]), len(lab["links"]))
+        self.assertEqual(len(cables["cables"]), len(lab["cables"]))
         # Cada boca declarada —salvo las salidas, que tienen una sola punta— cae en un
         # cable y en uno solo: el aparato de catálogo no añade ni pierde patas.
         cableadas = []
@@ -669,7 +664,7 @@ class ElCatalogoNoCambiaElInvitado(unittest.TestCase):
                 if red in ("ny_salida", "tk_salida"):
                     continue
                 cableadas.append((nodo_lab["role"], boca))
-        puntas = [x for l in cables["links"] for x in (l["a"], l["z"])]
+        puntas = [x for l in cables["cables"] for x in (l["a"], l["z"])]
         self.assertEqual(len(cableadas), len(puntas))
 
 
