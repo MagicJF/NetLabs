@@ -42,11 +42,18 @@ rótulo del panel.
 ## Lo que cambia en el mundo
 
 El puente de un cable a una jaula se renombra **una vez**: `apply` crea el nuevo, mueve la
-tarjeta y retira el viejo, que lleva la marca del laboratorio y ya no se declara. No hay
-que tocar nada a mano ni hay estado guardado: la diferencia se lee del hipervisor.
+tarjeta y retira el viejo, que lleva la marca del laboratorio y ya no se declara. La tarjeta
+es la misma —mismo índice y misma MAC—, así que el invitado se para, se le reescribe su
+`netN` y se vuelve a arrancar: no se rehace, y su disco no se toca. No hay que tocar nada a
+mano ni hay estado guardado: la diferencia se lee del hipervisor.
 
-Los cables a cobre de una cifra no cambian de nombre (`k_swc1p1_wsp1p1` sigue igual), así
-que un laboratorio con todo el cableado en cobre no migra.
+La garantía del cobre es más estrecha de lo que parece: un cable a una boca de cobre
+conserva su nombre **sólo cuando el número de su boca en el panel coincide con el ordinal
+que tenía**. `k_swc1p1_wsp1p1` sigue igual porque era la primera boca cableada y la 1 del
+panel, pero un `hEX S` que sólo cablea `ether3` pasaba de `z_rta1p1_wsp1p1` a
+`z_rta1p3_wsp1p1`: con cableado disperso, un laboratorio exclusivamente de cobre también
+migra. No es una excepción a la regla —la boca es la del panel, no un ordinal nuestro—,
+sino su consecuencia.
 
 ## La alternativa descartada
 
