@@ -394,13 +394,16 @@ class ElAparatoSeEmulaEntero(unittest.TestCase):
 
 
 class ElPlanoYElMapaDibujanLaBoca(unittest.TestCase):
-    """El rótulo de la boca es el nombre real del aparato, no un `p{N}` de posición."""
+    """El rótulo de la boca es su designador del panel, el mismo que lleva el puente."""
 
-    def test_el_plano_rotula_la_boca_con_el_nombre_del_aparato(self):
+    def test_el_plano_rotula_la_boca_con_el_designador_del_panel(self):
         svg = plano.plano(laboratorio(), "topologia")
-        # La jaula del switch de acceso sale rotulada como la llama el aparato, abreviada
-        # para que quepa: `sfp-sfpplus1` -> `sfp+1`.
-        self.assertIn(">sfp+1</text>", svg)
+        # La jaula del switch de acceso sale rotulada `s1` —la letra de la familia en
+        # RouterOS y el número de la boca—, que es lo mismo que dice su puente
+        # `f_...s1_...s1` y lo que cabe junto a sus hermanas. El nombre largo
+        # (`sfp-sfpplus1`) se queda donde hay que decirle algo al aparato.
+        self.assertIn(">s1</text>", svg)
+        self.assertNotIn(">sfp+1</text>", svg)
         self.assertIn('data-pa=', svg)
         self.assertNotIn(">p4</text>", svg)   # ya no se rotula por posición
 

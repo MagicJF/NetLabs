@@ -693,6 +693,12 @@ motor se para con un mensaje, en vez de dejar que la API de Proxmox acepte el no
 puente falle después, al levantarlo. Un canal de una jaula QSFP+ necesita tres caracteres
 (`q11`) y con dos roles de cuatro no cabe: el motor lo dice y no inventa una abreviatura.
 
+**Ese designador es el que se lee.** El plano, el mapa y la tabla del laboratorio nombran la
+boca `e3`, `s1`, `x2` —lo mismo que su cable y su puente, un solo nombre— y el nombre largo
+(`ether3`, `sfp-sfpplus1`) se queda donde hay que hablarle al aparato: la API y los frentes de
+RouterOS. Escrito entero, ocho bocas de cobre seguidas gastaban media columna del plano en
+repetir «ether», y una jaula no cabía junto a sus hermanas.
+
 **El comentario del puente dice de quién es.** Como el cable no puede llevar CIDR, su marca vive
 en el comentario: `netlabs lab=<lab> space=<cidr> cable=<nombre>`. Es lo que permite a `destroy`
 retirar sólo lo suyo y a otro laboratorio detectar que ese nombre ya está ocupado. Un puente con
