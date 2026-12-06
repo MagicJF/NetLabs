@@ -332,6 +332,30 @@ Two things you will see in the console that are not faults of the plan:
   address, even though the frame on that cable comes from `10.110.10.1`: the console
   labels the node, not the wire. The cable is right; the label belongs to the device.
 
+### Renamed bridges, same guests (6 December 2026)
+
+ADR 0058 changed how a bridge is named: its ends are now the panel ports (`e3`, `s1`)
+instead of the ordinals among the cables, so the uplink stopped being called
+`k_rte1p2_swc1p8` — `ether2` and `ether8`, neither of which carries the uplink — and became
+`k_rte1s1_swc1s1`. The buttons exist for a reason, so it was deployed before it was
+believed:
+
+```
+first apply after the rename  ok=693  changed=48  failed=0
+second apply, same file       ok=435  changed=0   failed=0
+```
+
+The 48 changes were eight bridges and nine cards. Each guest was stopped, its card
+moved to the new bridge and started again — **no disk touched, no guest recreated, no
+address renumbered**: the six desks kept the leases they had (`.21`…`.26`) and the
+server kept `10.110.10.11`. Measured afterwards, from the router: `ping` to `wsp1`,
+`svs1` and the door answers 3/3; on the switch, `ether1`…`ether7` and `sfp-sfpplus1` are
+up, `sfp-sfpplus2` —the free cage— is down, and the management leg is still `ether8`.
+
+What it cost: a stop-and-start per guest, in sequence, and the old bridges retired by
+their mark once empty. What it did **not** cost: a single re-created container, or a
+re-run of the interior configuration.
+
 What the checks did **not** prove, and I am not claiming: nothing here tests a failure
 (there is nothing that can fail yet — no rule, no filter). The first lab that adds a
 firewall will need a second kind of check: one that shows what is *blocked*.
