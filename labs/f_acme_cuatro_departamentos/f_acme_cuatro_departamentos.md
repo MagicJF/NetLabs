@@ -193,7 +193,7 @@ Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, 
 
 - **La pata de gestión conserva el nombre de su panel y se marca.** Un equipo de red nace con una
   pata por red declarada más la de gestión, **siempre la última de cobre**; el motor **no la
-  renombra**: se llama como el panel la rotula (`ether8`) y lleva `gestión` en su `comment`, que es
+  renombra**: se llama como el panel la rotula (`ether8`) y lleva `gestion` en su `comment`, que es
   lo que la vista enseña en la columna Alias. Un nombre, no dos, y sigue dicho de dónde es cada
   cable (ADR 0049). Antes se renombraba a `mgmt` (ADR 0032, sustituida); devolverla a su nombre
   tampoco corta el acceso: la dirección cuelga de la interfaz, no de su nombre.
