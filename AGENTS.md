@@ -176,21 +176,18 @@ protección de `main` exige **un contexto**, y no se puede saltar desde la inter
 
 - **`netlabs check`** — el mismo comando de §5, corriendo en CI (`.github/workflows/verificar.yml`).
 
-**Greptile dejó de ser portero el 6-dic-2026**: su programa Open Source daba 100 créditos —cada
-revisión los gasta, `only completed reviews spend credits`— y se agotaron. Sin saldo sus revisiones
-se pausan, así que su check se quedó sin pronunciarse y con él la puerta cerrada para todos los PRs.
-Se quitó `Greptile Review` de los contextos obligatorios
+**Greptile ya no es revisor.** Se agotaron los 100 créditos de su programa Open Source —cada
+revisión los gasta, `only completed reviews spend credits`— y sus revisiones se pausan: no hay a qué
+esperar. Se quitó `Greptile Review` de los contextos obligatorios
 (`gh api -X PATCH .../protection/required_status_checks`) y se puso `GREPTILE_OBLIGATORIO = False` en
-`puerta.py`, con el motivo escrito en el PR. La app sigue instalada y `greptile.json`
-(`strictness: 3`) se queda en la raíz —es donde su herramienta lo lee; movido a `.greptile/` deja de
-revisar—, así que **si vuelve a haber créditos revisa otra vez**, y entonces sus hallazgos valen
-como los de cualquiera: sus conversaciones abiertas bloquean aunque su check no sea obligatorio.
-Para volver a exigir su nota, se devuelve el contexto a la protección y se pone el flag en `True`;
-las dos cosas, o ninguna: un check obligatorio que no contesta cierra todos los PRs sin decir por qué.
-Si su check-suite se queda en `queued` con `runs=0` y el `updated_at` sin moverse, la app está
-instalada y recibiendo el push pero la cuenta o el repo no está corriendo revisiones: se mira en
-`app.greptile.com` → Organization / Repositories (etiqueta `Open source`) y en Billing —saldo—, y no
-se desinstala nada.
+`puerta.py`. **Nada del proceso cuenta con él**: ni su nota, ni su check, ni un «ya revisará». Su
+app sigue instalada y `greptile.json` (`strictness: 3`) se queda en la raíz —es donde su herramienta
+lo lee; movido a `.greptile/` deja de revisar—, pero es un residuo, no un paso del merge: si algún
+día vuelve a contestar, sus conversaciones abiertas bloquean como las de cualquiera y nada más.
+
+La regla que deja esto: **un check que no contesta no puede ser contexto obligatorio**. Exigirlo no
+cierra un PR: cierra todos, y sin decir por qué. Por eso, antes de añadir un contexto a la
+protección, hay que haberlo visto pronunciarse sobre un commit de este repositorio.
 
 **CodeRabbit es consejero, no portero.** Se le deja revisar —`.coderabbit.yaml`, en español y en
 perfil `assertive`— y lo que diga se atiende, pero su check **no** es un contexto obligatorio:
