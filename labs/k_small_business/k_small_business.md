@@ -336,7 +336,7 @@ Two things you will see in the console that are not faults of the plan:
 
 ADR 0058 changed how a bridge is named: its ends are now the panel ports (`e3`, `s1`)
 instead of the ordinals among the cables, so the uplink stopped being called
-`k_rte1p2_swc1p8` — `ether2` and `ether8`, two ports the apparatus has down — and became
+`k_rte1p2_swc1p8` — `ether2` and `ether8`, neither of which carries the uplink — and became
 `k_rte1s1_swc1s1`. The buttons exist for a reason, so it was deployed before it was
 believed:
 
