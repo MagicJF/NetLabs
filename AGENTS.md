@@ -88,6 +88,8 @@ control no la usa. El porqué completo está en `docs/decisiones/0003`.
    no una abreviatura de «puerto»— y nunca por su ordinal entre las cableadas, que señala un puerto
    que el aparato no tiene; con dos cifras la letra cae (`13`), así que caben hasta 99 bocas
    cableadas y el canal de una jaula QSFP+ no cabe: el motor lo dice.
+   Ese mismo designador es el que se lee —plano, mapa, informe y tabla del laboratorio—; el nombre
+   largo de RouterOS sólo se escribe donde se le habla al aparato.
    **La última boca de cobre lleva el cable de gestión** y no es una boca libre ni se cablea a la
    red del laboratorio; se queda para siempre, porque es la única puerta por la que se habla al
    aparato antes de tener red.

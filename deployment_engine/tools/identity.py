@@ -349,16 +349,30 @@ def indice_de_pata(node: dict, port) -> int:
 
 
 def etiqueta_de_pata(node: dict, port) -> str:
-    """Cómo se nombra una boca en el plano, el informe y el mapa.
+    """Cómo se nombra una boca donde lo lee una persona: el plano, el mapa y el informe.
 
-    Un aparato de catálogo se nombra por el nombre REAL de su boca (`sfp-sfpplus1`),
-    que es lo que RouterOS va a enseñar: así el plano deja de decir `p1` mientras el
-    router dice `ether1`. Un equipo sin modelo se nombra por su boca de cobre (`e1`),
-    que es la misma que lleva el nombre de su puente. En una punta de cable esa boca se
-    llama `e1`; RouterOS la numera `ether1` y en un invitado Linux, que no tiene modelo
-    de aparato, la primera tarjeta puede salir como `eth0`.
+    **Siempre el designador del panel** —`e3`, `s1`, `x2`—, que es el mismo con el que se
+    nombra el puente y el que define `AGENTS.md`: la letra es la de la familia en RouterOS
+    y el número, el de la boca. Un aparato de catálogo se nombra así y no con el nombre
+    largo (`ether3`, `sfp-sfpplus1`) porque lo que se lee tiene que caber: escrito entero,
+    dos jaulas junto a sus hermanas se montaban unas sobre otras, y media columna del mapa
+    se iba en repetir «ether» ocho veces. El nombre largo sigue donde hace falta decirle
+    algo al aparato —la API, los frentes de RouterOS— y en la ficha del laboratorio, que
+    traduce designador a boca.
+
+    Un equipo sin modelo se nombra por su tarjeta (`e1`: RouterOS la numera `ether1` y un
+    invitado Linux puede verla como `eth0`), que es lo mismo que ya decía su puente.
     """
-    return port if _ficha(node) is not None else f"e{port}"
+    if _ficha(node) is None:
+        return f"e{port}"
+    if not isinstance(port, str):
+        return str(port)
+    try:
+        return designador_de_boca(port)
+    except ValueError:
+        # Una boca fuera de las familias conocidas (`bridge`, `wlan1`) no la dibuja el
+        # plano, pero el mensaje de un cable mal declarado la nombra: se dice tal cual.
+        return port
 
 
 def nombre_abreviado_de_boca(boca: str) -> str:
