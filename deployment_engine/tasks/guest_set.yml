@@ -1,7 +1,9 @@
-# PROPÓSITO:   reescribir los cores y la memoria de un invitado que YA existe, sin
-#              retirarlo: se para, se le escribe el config y se vuelve a arrancar.
-# INVARIANTES: su disco no se toca —no pierde nada de dentro— y sus cables tampoco: los
-#              puentes son del laboratorio, no del invitado.
+# PROPÓSITO:   reescribir los cores, la memoria y —cuando sólo cambió el nombre del
+#              puente— las tarjetas de un invitado que YA existe, sin retirarlo: se
+#              para, se le escribe el config y se vuelve a arrancar.
+# INVARIANTES: su disco no se toca —no pierde nada de dentro— y su juego de tarjetas
+#              tampoco: la tarjeta que se reescribe es la MISMA —mismo índice y misma
+#              MAC— con otra salida. Cambiar de tarjeta de verdad es `guest_recreate`.
 #              Sólo se para si está en pie; un invitado que ya estaba parado no se
 #              arranca por venir aquí (lo hace el plan con su paso `guest_start`).
 #              Nada de `sleep`: el parón y el arranque se esperan con la tarea del
@@ -47,10 +49,16 @@
       vars:
         pve_method: PUT
         pve_path: "/nodes/{{ env.proxmox.node }}/{{ cambio.type }}/{{ cambio.vmid }}/config"
-        pve_body:
-          cores: "{{ cambio.cores }}"
-          memory: "{{ cambio.memory }}"
-        pve_do: "escribir en {{ cambio.name }} {{ cambio.cores }} core(s) y {{ cambio.memory }} MB"
+        # Las líneas `netN` que la diferencia trae se suman al cuerpo tal cual: son la
+        # tarjeta de antes con el puente nuevo, no una tarjeta inventada aquí. Un paso
+        # sin cambio de cable no las trae y el cuerpo queda como siempre.
+        pve_body: >-
+          {{ {'cores': cambio.cores, 'memory': cambio.memory}
+             | combine(cambio.redes | default({}, true)) }}
+        pve_do: >-
+          escribir en {{ cambio.name }} {{ cambio.cores }} core(s) y {{ cambio.memory }} MB
+          {%- if cambio.redes | default({}) %} y mover a puente nuevo
+          {{ cambio.redes | length }} tarjeta(s){% endif %}
         pve_status: [200]
 
     - name: "PVE · devolver a {{ cambio.name }} a la vida"

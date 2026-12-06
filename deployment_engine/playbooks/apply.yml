@@ -157,6 +157,21 @@
       loop_control: {label: "{{ item.name }} ({{ item.vmid }})"}
       when: rehacer | length > 0
 
+    # Los recursos, en el sitio: no hay globo de memoria, así que el invitado se para
+    # un momento, se le escribe el config y se le vuelve a arrancar. Su disco, sus
+    # cables y su configuración de dentro siguen donde estaban.
+    # Va ANTES de retirar los cables que ya no se declaran y no después: una tarjeta
+    # que cambia de puente —un cable renombrado, ADR 0058— tiene que abandonar el viejo
+    # antes de que el viejo desaparezca; al revés, el invitado se quedaría colgado de un
+    # puente que se acaba de retirar. La tarjeta es la misma: la reescribe `guest_set`.
+    - name: apply · los invitados a los que les cambian los recursos o el puente de una tarjeta
+      include_tasks: ../tasks/guest_set.yml
+      loop: "{{ cambios }}"
+      loop_control: {label: "{{ item.name }} ({{ item.vmid }})"}
+      vars:
+        cambio: "{{ item }}"
+      when: cambios | length > 0
+
     # Los cables que ya no se declaran se retiran después de los invitados que
     # sobraban: si un invitado viejo aún colgaba de un cable viejo, primero se
     # apaga y se borra, y sólo entonces desaparece el cable.
@@ -194,17 +209,6 @@
         guest: "{{ item }}"
         ssh_public_key: "{{ publica }}"
       when: item.vmid in nuevos
-
-    # Los recursos, en el sitio: no hay globo de memoria, así que el invitado se para
-    # un momento, se le escribe el config y se le vuelve a arrancar. Su disco, sus
-    # cables y su configuración de dentro siguen donde estaban.
-    - name: apply · los invitados a los que les cambian los recursos
-      include_tasks: ../tasks/guest_set.yml
-      loop: "{{ cambios }}"
-      loop_control: {label: "{{ item.name }} ({{ item.vmid }})"}
-      vars:
-        cambio: "{{ item }}"
-      when: cambios | length > 0
 
     # Un invitado que existe y está parado no se arranca al ajustarle los recursos —su
     # `guest_set` sólo devuelve a la vida al que ya lo estaba—, así que el arranque que el

@@ -18,7 +18,7 @@ import copy
 import ipaddress
 import re
 
-from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO
+from modelos import CATALOGO, EMULACION_MAX_BOCAS, TIPOS_DE_PUERTO, designador_de_boca
 
 # Los tipos de nodo son un vocabulario cerrado; cada uno puede hacer una cosa.
 # `network device` (router, switch) nace con la pata de gestión; `end node`
@@ -392,18 +392,22 @@ def nombre_de_routeros(node: dict, port) -> str:
     return str(port) if _ficha(node) is not None else f"ether{port}"
 
 
-def _rango_de_pata(node: dict, port) -> int:
-    """El ordinal de la boca entre las cableadas, que es lo que cabe en el puente.
+def _designador_de_pata(node: dict, port) -> str:
+    """La boca tal y como entra en el nombre de un puente: su número de PANEL.
 
     El nombre de un puente de Linux tiene 15 caracteres, así que lleva la letra del
-    laboratorio y las dos puntas por su ordinal (`f_swa1p9_wsp1p1`, `f_swa110_wsp111`),
-    no por el nombre de la boca. Para un equipo sin modelo el ordinal es su número de
-    puerto y queda como hoy.
+    laboratorio y las dos puntas por su boca (`f_swc1e3_wsp1e1`, `k_rte1s1_swc1s1`),
+    no por un ordinal nuestro: `e3` es la boca de cobre 3 del panel y `s1` la jaula 1,
+    las mismas que uno señala con el dedo en el aparato. Antes se usaba el ordinal entre
+    las cableadas, y un `sfp-sfpplus1` cableado salía como `p2` o `p8` —un puerto que
+    en el aparato es otro—. Para un equipo sin modelo la boca es su número de puerto.
     """
-    bocas = [boca for boca, _ in patas_declaradas(node)]
-    if port not in bocas:
+    if port not in [boca for boca, _ in patas_declaradas(node)]:
         raise LabError(f"la boca {port!r} de {node.get('role')!r} no está cableada")
-    return bocas.index(port) + 1
+    if _ficha(node) is None:
+        numero = int(port)
+        return f"e{numero}" if numero <= 9 else str(numero)
+    return designador_de_boca(str(port))
 
 
 
@@ -2710,6 +2714,13 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
                         piezas.append(f"memoria {tenia.get('memory')} -> {paso['memory']} MB")
                     if "cores" in paso and tenia.get("cores") != paso["cores"]:
                         piezas.append(f"{tenia.get('cores')} -> {paso['cores']} core(s)")
+                    for movida in paso.get("movidas") or []:
+                        if movida["antes"] != movida["ahora"]:
+                            piezas.append(
+                                f"net{movida['index']} {movida['antes']} -> {movida['ahora']}")
+                        if movida.get("direccion"):
+                            piezas.append(
+                                f"net{movida['index']} dirección {movida['direccion']}")
                     effects.append(
                         f"ajustar {paso['name']} ({paso['vmid']}): "
                         f"{', '.join(piezas) or 'recursos'} — se para un momento y vuelve a "
@@ -2817,20 +2828,17 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     }
 
 
-def _endpoint(role: str, port: int) -> str:
-    """La punta de un cable: `rte1p1` (puerto de una cifra) o `rte110` (de dos).
+def _endpoint(role: str, designador: str) -> str:
+    """La punta de un cable: el rol y la boca tal y como la numera el panel (`rte1s1`).
 
     El nombre del puente tiene que caber en los 15 caracteres de un nombre de interfaz de
-    Linux, así que la punta no puede pasar de seis. Con la `p` de separador un puerto de
-    dos cifras mediría siete (`rol`+`p`+`puerto`) y las dos puntas más letra y separadores
-    no cabrían; por eso la `p` se cae **justo cuando el puerto ocupa dos cifras**, y el
-    puerto de una cifra no cambia (`rte1p1`), así que ningún laboratorio ya desplegado
-    migra por esto. El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función y
-    el ordinal), así que lo que viene detrás es el puerto y no hay duda al leerlo: en
-    `rte110` el equipo es lo de cuatro letras y el puerto, 10; nunca un puerto 0 tras un
-    equipo de cinco.
+    Linux, así que la punta no puede pasar de seis: el rol mide SIEMPRE cuatro (dos de
+    tipo, una de función y el ordinal) y la boca viene detrás en dos (`e3`, `s1`) o, si
+    tiene dos cifras, en dos sin letra (`13`), que es el mismo trato que ya tenían las
+    bocas de cobre a partir de la 10. La boca la elige `_designador_de_pata` —el número
+    del panel, no el ordinal del cableado—, así que la punta dice un puerto que existe.
     """
-    return f"{role}p{port}" if port <= 9 else f"{role}{port}"
+    return f"{role}{designador}"
 
 
 def _nombre_de_salida(letra: str, red: str) -> str:
@@ -2871,10 +2879,34 @@ def cables(lab: dict) -> dict:
     per_port = {}
     links = []
     exits = []
+    # Una boca, un designador: dos bocas del mismo aparato no pueden compartir el nombre
+    # de su punta. Pasa cuando el panel pasa de nueve —la jaula 10 y el cobre 10 se
+    # llaman las dos `10`— y se dice aquí, con las dos bocas, en vez de dejar que dos
+    # cables pidan el mismo puente (el segundo `add` fallaría a mitad del despliegue).
+    designadores: dict[str, dict[str, str]] = {}
+
+    def _punta(role: str, port) -> str:
+        designador = _designador_de_pata(by_role[role], port)
+        if len(designador) > 2:
+            raise LabError(
+                f"la boca {port!r} de {role!r} no cabe en el nombre de un puente: su "
+                f"punta sería {designador!r} y el puente tiene 15 caracteres. Una boca "
+                "de tres cifras o un canal de jaula QSFP+ no caben en esta nomenclatura"
+            )
+        de_este = designadores.setdefault(role, {})
+        if designador in de_este and de_este[designador] != port:
+            raise LabError(
+                f"las bocas {de_este[designador]!r} y {port!r} de {role!r} se llaman "
+                f"igual en un puente ({designador!r}): con dos cifras la boca pierde su "
+                "letra. Cablea una de las dos por otra boca"
+            )
+        de_este[designador] = port
+        return _endpoint(role, designador)
+
     for link in lab["links"]:
         a, z = link["a"], link["z"]
-        ea = _endpoint(a["node"], _rango_de_pata(by_role[a["node"]], a["port"]))
-        ez = _endpoint(z["node"], _rango_de_pata(by_role[z["node"]], z["port"]))
+        ea = _punta(a["node"], a["port"])
+        ez = _punta(z["node"], z["port"])
         name = f"{letra}_{ea}_{ez}"
         if len(name) > 15:
             raise LabError(
@@ -2886,7 +2918,12 @@ def cables(lab: dict) -> dict:
         per_port.setdefault(z["node"], {})[z["port"]] = name
         # `space` es el CIDR de la red que el cable transporta, no su nombre: es
         # lo que otro laboratorio puede leer del comentario para no pisarlo.
-        links.append({"name": name, "a": ea, "z": ez, "space": cidrs[red]})
+        # `a_boca`/`z_boca` son la boca como la nombra el aparato (`sfp-sfpplus1`):
+        # la documentación las enseña junto a la punta para que la nomenclatura del
+        # puente no haya que traducirla a mano.
+        links.append({"name": name, "a": ea, "z": ez, "space": cidrs[red],
+                      "a_boca": nombre_de_routeros(by_role[a["node"]], a["port"]),
+                      "z_boca": nombre_de_routeros(by_role[z["node"]], z["port"])})
 
     # Las bocas sin cable: un aparato real las tiene y las enseña caídas. Se cuelgan de
     # un puente ciego —uno POR EQUIPO, no uno compartido— para que RouterOS las muestre
@@ -3200,6 +3237,16 @@ def _gateway_for(lab: dict, network: str) -> str:
     raise LabError(f"la red {network!r} no está declarada y no tiene puerta")
 
 
+def _pares_de_la_tarjeta(linea: str) -> dict[str, str]:
+    """Los pares `clave=valor` de una línea `netN`, tal como los escribió Proxmox."""
+    pares = {}
+    for parte in str(linea or "").split(","):
+        nombre, _, dato = parte.strip().partition("=")
+        if nombre:
+            pares[nombre] = dato
+    return pares
+
+
 def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | None:
     """Las tarjetas que un invitado tiene ESCRITAS en su config, por índice: (puente, MAC).
 
@@ -3219,15 +3266,62 @@ def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | N
         coincidencia = re.fullmatch(r"net(\d+)", str(clave))
         if not coincidencia:
             continue
-        puente = mac = None
-        for parte in str(valor or "").split(","):
-            nombre, _, dato = parte.strip().partition("=")
-            if nombre == "bridge":
-                puente = dato
-            elif nombre in ("virtio", "hwaddr"):
-                mac = dato.upper() or None
-        tarjetas[int(coincidencia.group(1))] = (puente, mac)
+        pares = _pares_de_la_tarjeta(valor)
+        mac = (pares.get("virtio") or pares.get("hwaddr") or "").upper() or None
+        tarjetas[int(coincidencia.group(1))] = (pares.get("bridge"), mac)
     return tarjetas
+
+
+def _con_el_puente(linea: str, tarjeta: dict, invitado: str) -> str:
+    """La misma tarjeta —modelo y MAC— con la salida que pide la declaración.
+
+    La línea del config no es sólo el puente: lleva el modelo, la MAC y, en un
+    contenedor, el nombre de la interfaz de dentro y su dirección. Se reescribe SÓLO lo
+    que el motor declara —`bridge=`, `link_down=` y, en un contenedor, `ip=` y `gw=`— y
+    se conserva el resto tal cual vino del hipervisor; reescribirla desde cero perdería
+    lo que el motor no declara.
+
+    `bridge=` puede faltar si alguien desconectó la tarjeta a mano: se añade, o el
+    invitado se quedaría para siempre sin la salida que la declaración pide. Y una boca
+    sin cable nace con `link_down=1`: al cablearla hay que retirarlo, o la tarjeta queda
+    en el puente nuevo con el enlace bajado y RouterOS no la levanta por su cuenta.
+    """
+    partes = [parte.strip() for parte in str(linea or "").split(",") if parte.strip()]
+    partes = [parte for parte in partes
+              if parte.partition("=")[0] not in ("bridge", "link_down", "ip", "gw")]
+    partes.append(f"bridge={tarjeta['bridge']}")
+    if tarjeta.get("dummy"):
+        partes.append("link_down=1")
+    if invitado == "lxc":
+        if tarjeta.get("address"):
+            partes.append(f"ip={tarjeta['address']}")
+            if tarjeta.get("gateway"):
+                partes.append(f"gw={tarjeta['gateway']}")
+        else:
+            partes.append("ip=dhcp")
+    return ",".join(partes)
+
+
+def _la_tarjeta_ya_es(linea: str, tarjeta: dict, invitado: str) -> bool:
+    """¿La línea `netN` escrita ya pide lo mismo que la declaración?
+
+    Se compara sólo lo que el motor declara: por dónde sale la tarjeta, si su enlace
+    está bajado y —en un contenedor— su dirección y su puerta. El modelo, la MAC y el
+    nombre de dentro son de la tarjeta y no cambian al moverla. Así una tarjeta que sólo
+    cambió de cable, o un contenedor cuya dirección declarada cambió, se reescriben una
+    vez y no en cada `apply`.
+    """
+    pares = _pares_de_la_tarjeta(linea)
+    if pares.get("bridge") != tarjeta.get("bridge"):
+        return False
+    if (pares.get("link_down") == "1") != bool(tarjeta.get("dummy")):
+        return False
+    if invitado == "lxc":
+        if pares.get("ip") != (tarjeta.get("address") or "dhcp"):
+            return False
+        if tarjeta.get("address") and pares.get("gw") != tarjeta.get("gateway"):
+            return False
+    return True
 
 
 def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
@@ -3240,13 +3334,14 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
 
     Se distinguen dos arreglos, cada uno sobre UN invitado:
 
-    - `guest_set`: cores y memoria. Proxmox los escribe en el config del invitado;
-      como aquí no hay globo de memoria, se para un momento y vuelve a arrancar. Su
-      disco no se toca: no pierde lo que tenía dentro.
+    - `guest_set`: recursos y, si sólo cambió el nombre del puente de una tarjeta,
+      también su línea `netN`. Proxmox los escribe en el config del invitado; como
+      aquí no hay globo de memoria, se para un momento y vuelve a arrancar. Su disco
+      no se toca: no pierde lo que tenía dentro.
     - `guest_recreate`: lo que no se cambia en caliente de ninguna manera —de máquina
-      virtual a contenedor, el nombre, que es el del rol, o las tarjetas, que el motor
-      no migra y que dicen por dónde habla cada pata—: se retira ese y se vuelve a
-      crear ese, y sólo ese.
+      virtual a contenedor, el nombre, que es el del rol, o una tarjeta que cambia de
+      número, de MAC o de juego, que dicen por dónde habla cada pata—: se retira ese y
+      se vuelve a crear ese, y sólo ese.
     """
     if int(existing["vmid"]) != built["vmid"]:
         raise LabError(
@@ -3273,14 +3368,43 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
     # Un invitado de control se ADOPTA, no se crea: rehacerlo sería tirar el invitado
     # que sostiene la gestión del sitio. Sus tarjetas se dan por buenas aunque el
     # config diga otra cosa; lo que el motor converge en él es su interior, por SSH.
+    #
+    # Un cambio SÓLO del nombre del puente no es una tarjeta distinta: mismo índice,
+    # misma MAC, otra salida. Renombrar un cable (ADR 0058) mandaba al invitado a
+    # `guest_recreate`, y rehacerlo lo borra con `purge=1`: se perdía su disco por un
+    # nombre. Se reescribe su `netN` con el puente nuevo, igual que `guest_set`
+    # reescribe los recursos; la tarjeta que se rehace de verdad es la que cambia de
+    # número, de MAC o de juego, no la que cambia de cable.
     tarjetas = _tarjetas_del_config(existing.get("config_interfaces"))
+    redes: dict[str, str] = {}
+    movidas: list[dict] = []
     if not built.get("control") and tarjetas is not None:
-        esperadas = {int(i["index"]): (i.get("bridge"), (i.get("mac") or "").upper() or None)
-                     for i in built.get("interfaces") or []}
-        if tarjetas != esperadas:
+        esperadas = {int(i["index"]): i for i in built.get("interfaces") or []}
+        if (set(tarjetas) != set(esperadas)
+                or {i: mac for i, (_puente, mac) in tarjetas.items()}
+                != {indice: (tarjeta.get("mac") or "").upper() or None
+                    for indice, tarjeta in esperadas.items()}):
             return {"op": "guest_recreate", "vmid": built["vmid"], "name": built["name"],
                     "type": existing.get("type"), "built": built,
                     "motivo": "sus tarjetas no son las declaradas"}
+        crudas = existing.get("config_interfaces") or {}
+        for indice, (puente, _mac) in sorted(tarjetas.items()):
+            nueva = esperadas[indice]
+            cruda = crudas.get(f"net{indice}", "")
+            # La tarjeta se reescribe cuando lo que el motor declara de ella ya no es
+            # lo escrito: su salida, el estado de su enlace o, en un contenedor, su
+            # dirección y su puerta. Un `bridge=` que falta también entra aquí, o el
+            # invitado se pararía y arrancaría en cada `apply` sin reconectarse nunca.
+            if _la_tarjeta_ya_es(cruda, nueva, built["guest"]):
+                continue
+            redes[f"net{indice}"] = _con_el_puente(cruda, nueva, built["guest"])
+            movida = {"index": indice, "antes": puente, "ahora": nueva.get("bridge")}
+            if built["guest"] == "lxc":
+                antes = _pares_de_la_tarjeta(cruda).get("ip") or "dhcp"
+                ahora = nueva.get("address") or "dhcp"
+                if antes != ahora:
+                    movida["direccion"] = f"{antes} -> {ahora}"
+            movidas.append(movida)
 
     # Los valores ESCRITOS en su config mandan; los del clúster son de en marcha y no
     # ven el cambio que aún no se ha aplicado (a un invitado encendido se le cambia la
@@ -3298,9 +3422,9 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
         nuevo["cores"] = int(built["cores"])
     if memoria_mb and int(memoria_mb) != int(built["memory"]):
         nuevo["memory"] = int(built["memory"])
-    if not nuevo:
+    if not nuevo and not redes:
         return None
-    return {
+    paso = {
         "op": "guest_set",
         "vmid": built["vmid"],
         "name": built["name"],
@@ -3317,6 +3441,13 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
         # dice el valor nuevo y calla el viejo no enseña la diferencia.
         "tenia": {"cores": cores_vivos, "memory": memoria_mb},
     }
+    if redes:
+        # Las líneas `netN` enteras, no sólo el puente nuevo: la tarjeta lleva más cosas
+        # —el modelo, la MAC, el nombre de dentro— y se reescribe la misma con otra
+        # salida. `movidas` es lo que el plan cuenta; `redes` es lo que el apply escribe.
+        paso["redes"] = redes
+        paso["movidas"] = movidas
+    return paso
 
 
 def _check_foreign_spaces(world: dict, lab: dict, env: dict) -> None:
@@ -3601,10 +3732,15 @@ def render_docs(lab: dict, env: dict) -> str:
             f"{' · ' + node['model'] if tiene_modelo(node) else ''} | {node['stage']} | "
             f"{patas_txt} | {address} | {res} |"
         )
-    lines += ["", "### Cables", "", "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
+    lines += ["", "### Cables", "",
+              "| bridge | a | z | network |", "| --- | --- | --- | --- |"]
     los_cables = cables(lab)
     for cable in los_cables["links"]:
-        lines.append(f"| `{cable['name']}` | `{cable['a']}` | `{cable['z']}` | `{cable['space']}` |")
+        # La punta y, entre paréntesis, la boca como la nombra el aparato: el puente dice
+        # `rte1s1` y el aparato `sfp-sfpplus1`, y sin las dos el lector tiene que
+        # traducir a mano cuál es cuál.
+        lines.append(f"| `{cable['name']}` | `{cable['a']}` ({cable['a_boca']}) | "
+                     f"`{cable['z']}` ({cable['z_boca']}) | `{cable['space']}` |")
     areas = sorted({area for node in lab["nodes"] for area in (node.get("configure") or {})})
     if areas:
         lines += ["", "Configured areas: " + ", ".join(f"`{a}`" for a in areas) + "."]

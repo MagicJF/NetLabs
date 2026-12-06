@@ -111,9 +111,11 @@ nodes:
       services: {telnet: false, ftp: false}
 
   # --- the switch -------------------------------------------------------------
-  # Eight copper ports for seven fixed devices and one spare, and the uplink on the
-  # first 10G cage. A switch has no address of its own on the LAN: its management leg
-  # is derived (OOB) and lives outside every bridge, so it cannot leak into the office.
+  # The 8 copper ports are numbered 1..8 on the panel: 1..7 carry the office and the
+  # last one —ether8— is the switch's management leg, so it is never a lab port. Of the
+  # two 10G cages, sfp-sfpplus1 is the uplink to the router and sfp-sfpplus2 is the
+  # spare. A switch has no address of its own on the LAN: its management leg is derived
+  # (OOB) and lives outside every bridge, so it cannot leak into the office.
   - role: swc1
     stage: 2
     after: [rte1]

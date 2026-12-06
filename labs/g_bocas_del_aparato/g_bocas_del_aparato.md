@@ -50,8 +50,8 @@ Address spaces: `10.72.0.0/16`
 
 | bridge | a | z | network |
 | --- | --- | --- | --- |
-| `g_rte1p1_swc1p1` | `rte1p1` | `swc1p1` | `10.72.1.0/24` |
-| `g_swc1p2_wsp1p1` | `swc1p2` | `wsp1p1` | `10.72.1.0/24` |
+| `g_rte1e1_swc1e1` | `rte1e1` (ether1) | `swc1e1` (ether1) | `10.72.1.0/24` |
+| `g_swc1e2_wsp1e1` | `swc1e2` (ether2) | `wsp1e1` (ether1) | `10.72.1.0/24` |
 
 Configured areas: `addresses`, `dhcp_server`, `services`, `snmp`, `users`.
 

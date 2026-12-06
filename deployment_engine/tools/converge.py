@@ -446,7 +446,12 @@ def _lectura_tras_renombrar(node: dict, current: dict) -> dict:
 # laboratorio, la que lleva la dirección de gestión y por la que entra el motor. Va en el
 # `comment` de la interfaz —lo mismo que escribe un administrador en un armario— y NO en
 # su nombre, que es el del panel (`ether8`): un nombre, no dos (ADR 0049).
-MARCA_DE_GESTION = "gestión"
+#
+# Sin tilde a propósito: el comentario viaja por SNMP como cadena de octetos, sin juego de
+# caracteres, y quien la lee la decodifica como puede. NetXMS enseñaba `gestiÃ³n` —UTF-8
+# leído como latin-1— en la columna Alias, que es justo donde se mira. En ASCII llega
+# igual a todas partes y no hay nada que adivinar.
+MARCA_DE_GESTION = "gestion"
 
 
 def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:

@@ -129,10 +129,9 @@ class ElNombreCabeConDosCifras(unittest.TestCase):
     """El nombre del puente cabe en 15 aunque un puerto tenga dos cifras (ADR 0034 / §3.9).
 
     El rol mide SIEMPRE cuatro caracteres (dos de tipo, una de función, el ordinal), así
-    que lo que sigue es el puerto y se lee sin ambigüedad: `rte110` es `rte1` y el puerto
-    10. La `p` de separador se cae sólo cuando el puerto ocupa dos cifras (`rte1p9` con
-    una, `rte110` con dos), que es lo que mantiene la punta en seis caracteres y el nombre
-    en 15 —y deja el puerto de una cifra como estaba, para que nada migre—.
+    que lo que sigue es la boca y se lee sin ambigüedad: `rte110` es `rte1` y la boca 10.
+    Con una cifra la boca lleva su letra (`rte1e9`), y con dos la pierde (`rte110`), que
+    es lo que mantiene la punta en seis caracteres y el nombre en 15.
     """
 
     def _lab(self):
@@ -159,10 +158,9 @@ class ElNombreCabeConDosCifras(unittest.TestCase):
         self.assertEqual(len(nombres), 10)
         for nombre in nombres:
             self.assertLessEqual(len(nombre), 15)
-        # La punta de la décima pata es de dos cifras y se lee sin `p`: `rte110`. La de
-        # una cifra conserva la `p` (`rte1p1`): el cambio no toca lo desplegado.
+        # La boca 10 se lee sin letra: `rte110`. La de una cifra la lleva (`rte1e1`).
         self.assertIn("x_rte110_swa110", nombres)
-        self.assertIn("x_rte1p1_swa1p1", nombres)
+        self.assertIn("x_rte1e1_swa1e1", nombres)
 
 
 class ElPlan(unittest.TestCase):
@@ -236,8 +234,8 @@ class ElPlan(unittest.TestCase):
     def test_plan_marca_los_puentes_con_el_laboratorio(self):
         plan = identity.plan(mundo(), laboratorio(), entorno())
         self.assertEqual({s["bridge"]: s["comment"] for s in plan["steps"] if s["op"] == "bridge_ensure"},
-                         {"b_rte1p1_wsp1p1": "netlabs lab=b_router_dos_puestos space=10.44.1.0/24 cable=b_rte1p1_wsp1p1",
-                          "b_rte1p2_wsp2p1": "netlabs lab=b_router_dos_puestos space=10.44.2.0/24 cable=b_rte1p2_wsp2p1"})
+                         {"b_rte1e1_wsp1e1": "netlabs lab=b_router_dos_puestos space=10.44.1.0/24 cable=b_rte1e1_wsp1e1",
+                          "b_rte1e2_wsp2e1": "netlabs lab=b_router_dos_puestos space=10.44.2.0/24 cable=b_rte1e2_wsp2e1"})
 
     def test_un_puente_es_un_cable_entre_dos_puntas_y_nada_mas(self):
         # El nombre del puente son sus dos puntas, y el puente no lleva ni CIDR,
@@ -245,7 +243,7 @@ class ElPlan(unittest.TestCase):
         # switch, y el motor no crea switches.
         plan = identity.plan(mundo(), laboratorio(), entorno())
         puentes = [s for s in plan["steps"] if s["op"] == "bridge_ensure"]
-        self.assertEqual([s["bridge"] for s in puentes], ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
+        self.assertEqual([s["bridge"] for s in puentes], ["b_rte1e1_wsp1e1", "b_rte1e2_wsp2e1"])
         for step in puentes:
             # Ni `cidr`, ni `gateway`, ni `mac`: el puente es el cable y nada más.
             self.assertEqual(set(step), {"op", "bridge", "comment"})
@@ -265,7 +263,7 @@ class ElPlan(unittest.TestCase):
         cables_uno = {s["bridge"] for s in primero["steps"] if s["op"] == "bridge_ensure"}
         cables_otros = {s["bridge"] for s in segundo["steps"] if s["op"] == "bridge_ensure"}
         self.assertEqual(cables_uno & cables_otros, set())
-        self.assertIn("d_rte1p1_wsp1p1", cables_otros)
+        self.assertIn("d_rte1e1_wsp1e1", cables_otros)
 
     def test_el_router_nace_con_la_pata_de_gestion_la_ultima(self):
         plan = identity.plan(mundo(), laboratorio(), entorno())
@@ -481,7 +479,7 @@ class ElPlan(unittest.TestCase):
         self.assertEqual(rte1["name"], "rte1")
         self.assertEqual(rte1["description"], "netlabs lab=b_router_dos_puestos role=rte1")
         self.assertEqual([i["bridge"] for i in rte1["interfaces"] if i["network"]],
-                         ["b_rte1p1_wsp1p1", "b_rte1p2_wsp2p1"])
+                         ["b_rte1e1_wsp1e1", "b_rte1e2_wsp2e1"])
 
 
 class LaSalidaDeUnaSede(unittest.TestCase):
@@ -755,19 +753,19 @@ class Rechazos(unittest.TestCase):
     def test_rechaza_pisar_el_espacio_de_otro_laboratorio_vivo(self):
         # El cable del otro laboratorio no lleva CIDR en el puente: el espacio
         # viaja en el comentario, que es lo único que se puede leer de un cable.
-        puentes = [{"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1p1_wsp1p1"}]
+        puentes = [{"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1e1_wsp1e1"}]
         with self.assertRaisesRegex(identity.LabError, "se pisa con el de 'otro'"):
             identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
 
     def test_retira_un_cable_marcado_que_ya_no_se_declara(self):
         # La diferencia va en los dos sentidos también para los cables: un puente
         # con la marca de este laboratorio que ya no une nada es basura suya.
-        puentes = [{"iface": "b_rte1p9_wsp1p9", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=b_router_dos_puestos space=10.44.9.0/24 cable=b_rte1p9_wsp1p9"}]
+        puentes = [{"iface": "b_rte1e9_wsp1e9", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=b_router_dos_puestos space=10.44.9.0/24 cable=b_rte1e9_wsp1e9"}]
         plan = identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
         retiros = [s for s in plan["steps"] if s["op"] == "bridge_destroy"]
-        self.assertEqual([s["bridge"] for s in retiros], ["b_rte1p9_wsp1p9"])
+        self.assertEqual([s["bridge"] for s in retiros], ["b_rte1e9_wsp1e9"])
 
     def test_no_toca_un_puente_sin_marca_aunque_sobre(self):
         # Un puente sin marca no es de este laboratorio: puede ser del hipervisor
@@ -777,7 +775,7 @@ class Rechazos(unittest.TestCase):
         self.assertEqual([s for s in plan["steps"] if s["op"] == "bridge_destroy"], [])
 
     def test_rechaza_un_puente_ajeno_con_el_mismo_nombre(self):
-        puentes = [{"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None, "comments": ""}]
+        puentes = [{"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None, "comments": ""}]
         with self.assertRaisesRegex(identity.LabError, "no es suyo"):
             identity.plan(mundo(bridges=puentes), laboratorio(), entorno())
 
@@ -835,6 +833,167 @@ class Rechazos(unittest.TestCase):
         rehacer = [s for s in plan["steps"] if s["op"] == "guest_recreate"]
         self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
         self.assertIn("tarjetas", rehacer[0]["motivo"])
+
+    def test_un_puente_renombrado_mueve_la_tarjeta_sin_rehacer_el_invitado(self):
+        """Un cable que cambia de nombre no se lleva por delante al invitado ni su disco.
+
+        Demuestra que la diferencia distingue «otra tarjeta» de «la misma tarjeta por
+        otro cable»: con el mismo índice y la misma MAC y sólo el puente distinto, el
+        plan pide un `guest_set` que reescribe la línea `netN` —no un `guest_recreate`,
+        que retira el invitado con `purge=1` y se lleva lo que tuviera dentro—. Y con
+        las tarjetas ya movidas, el plan siguiente no tiene nada que hacer.
+        """
+        primero = identity.plan(mundo(), laboratorio(), entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "rte1")
+        nuevos = {i["index"]: i["bridge"] for i in built["interfaces"]}
+        viejos = [{
+            "vmid": built["vmid"], "name": "rte1", "type": "qemu",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": f"virtio={i['mac']},bridge=viejo_{i['index']}"
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_recreate"], [])
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertEqual(sorted(paso["redes"]), sorted(f"net{i}" for i in nuevos))
+        self.assertIn(f"bridge={nuevos[0]}", paso["redes"]["net0"])
+        # La MAC viaja intacta: es la misma tarjeta, no una nueva.
+        self.assertIn(f"virtio={built['interfaces'][0]['mac']}", paso["redes"]["net0"])
+        self.assertEqual(paso["movidas"][0],
+                         {"index": 0, "antes": "viejo_0", "ahora": nuevos[0]})
+        self.assertTrue(any(f"net0 viejo_0 -> {nuevos[0]}" in e for e in plan["effects"]),
+                        plan["effects"])
+
+        # Con el config ya movido, el segundo plan no tiene nada que hacer.
+        for indice, linea in paso["redes"].items():
+            viejos[0]["config_interfaces"][indice] = linea
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"]
+                          if s["op"] in ("guest_set", "guest_recreate")], [])
+
+    def test_una_tarjeta_sin_puente_se_reconecta_en_vez_de_reintentarse_siempre(self):
+        """Una tarjeta desconectada a mano recupera su `bridge=` en el primer apply.
+
+        Demuestra que la diferencia reescribe la línea `netN` aunque el par `bridge=`
+        no exista: si sólo sustituyera un campo ya presente, el invitado se pararía y
+        arrancaría en cada `apply` sin volver a conectarse nunca.
+        """
+        primero = identity.plan(mundo(), laboratorio(), entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "rte1")
+        viejos = [{
+            "vmid": built["vmid"], "name": "rte1", "type": "qemu",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                # La tarjeta 0 perdió su salida; el resto sigue como la dejó el motor.
+                f"net{i['index']}": (f"virtio={i['mac']}" if i["index"] == 0 else
+                                     f"virtio={i['mac']},bridge={i['bridge']}")
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertIn(f"bridge={built['interfaces'][0]['bridge']}", paso["redes"]["net0"])
+        self.assertIn(f"virtio={built['interfaces'][0]['mac']}", paso["redes"]["net0"])
+
+        viejos[0]["config_interfaces"]["net0"] = paso["redes"]["net0"]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_set"], [])
+
+    def test_una_boca_que_se_cablea_deja_de_tener_el_enlace_bajado(self):
+        """Cablear una boca libre retira `link_down=1`, o el enlace sigue caído.
+
+        Demuestra que mover la tarjeta al puente del cable no basta: la boca nació
+        caída porque no tenía cable, y al tenerlo hay que levantar el enlace en Proxmox
+        —RouterOS no lo hace por su cuenta—. Y que una boca que se queda sin cable
+        vuelve a nacer caída, para no dejar dos equipos unidos por un puente ciego.
+        """
+        antes = laboratorio("g_bocas_del_aparato")
+        plan_antes = identity.plan(mundo(), antes, entorno())
+        built_antes = next(n for n in plan_antes["nodes"] if n["role"] == "swc1")
+        cableada = next(i for i in built_antes["interfaces"] if i["name"] == "ether3")
+        self.assertTrue(cableada["dummy"])
+        viejos = [{
+            "vmid": built_antes["vmid"], "name": "swc1", "type": "qemu",
+            "pool": "g_bocas_del_aparato", "status": "running",
+            "config_cores": built_antes["cores"], "config_memory": built_antes["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": f"virtio={i['mac']},bridge={i['bridge']}"
+                                   + (",link_down=1" if i["dummy"] else "")
+                for i in built_antes["interfaces"]
+            },
+        }]
+
+        # La misma boca pasa a estar cableada a una segunda pata del puesto, en la
+        # misma red que ya sirve el switch.
+        despues = copy.deepcopy(antes)
+        for n in despues["nodes"]:
+            if n["role"] == "wsp1":
+                n["networks"] = ["lan1", "lan1"]
+            if n["role"] == "swc1":
+                n["networks"]["ether3"] = "lan1"
+        despues["links"].append({"a": {"node": "wsp1", "port": 2},
+                                 "z": {"node": "swc1", "port": "ether3"}})
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        linea = paso["redes"][f"net{cableada['index']}"]
+        built_despues = next(n for n in plan["nodes"] if n["role"] == "swc1")
+        cableada_despues = next(i for i in built_despues["interfaces"]
+                                if i["name"] == "ether3")
+        self.assertFalse(cableada_despues["dummy"])
+        self.assertNotIn("link_down", linea)
+        self.assertIn(f"bridge={cableada_despues['bridge']}", linea)
+
+        # Y al revés: la boca que pierde su cable vuelve a quedar caída.
+        viejos[0]["config_interfaces"][f"net{cableada['index']}"] = linea
+        plan = identity.plan(mundo(invitados=viejos), antes, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertIn("link_down=1",
+                      paso["redes"][f"net{cableada['index']}"])
+
+    def test_un_contenedor_que_cambia_de_red_escribe_su_direccion_nueva(self):
+        """Un LXC que pasa a otra red arranca con la dirección y la puerta declaradas.
+
+        Demuestra que mover la tarjeta no basta: si el contenedor conserva el `ip=` y
+        el `gw=` viejos, arranca en la red nueva con la dirección de la anterior y deja
+        de ser alcanzable en la que el laboratorio declara. Y que con la línea escrita
+        el plan siguiente no vuelve a tocarlo.
+        """
+        antes = laboratorio()
+        plan_antes = identity.plan(mundo(), antes, entorno())
+        built_antes = next(n for n in plan_antes["nodes"] if n["role"] == "wsp1")
+        viejos = [{
+            "vmid": built_antes["vmid"], "name": "wsp1", "type": "lxc",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built_antes["cores"], "config_memory": built_antes["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": (f"name=eth{i['index']},bridge={i['bridge']},"
+                                     f"hwaddr={i['mac']},ip=dhcp")
+                for i in built_antes["interfaces"]
+            },
+        }]
+
+        # El puesto pasa de DHCP a una dirección fija en su misma red: la tarjeta no
+        # cambia de cable, pero la dirección escrita ya no es la declarada.
+        despues = copy.deepcopy(antes)
+        for n in despues["nodes"]:
+            if n["role"] == "wsp1":
+                n["address"] = "10.44.1.50/24"
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        linea = paso["redes"]["net0"]
+        self.assertIn("ip=10.44.1.50/24", linea)
+        self.assertIn("gw=10.44.1.1", linea)
+        self.assertNotIn("ip=dhcp", linea)
+        self.assertTrue(any("dirección" in e and "10.44.1.50/24" in e
+                            for e in plan["effects"]), plan["effects"])
+
+        viejos[0]["config_interfaces"]["net0"] = linea
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_set"], [])
 
     def test_una_mac_distinta_rehace_el_invitado_y_su_reserva_juntos(self):
         """Una MAC que no es la derivada rehace el invitado, para que la reserva case.
@@ -895,8 +1054,8 @@ class LaPuertaDeLosVerbosQueBorran(unittest.TestCase):
     laboratorio o rutas de la red de gestión.
     """
 
-    PUENTE_AJENO = {"iface": "b_rte1p1_wsp1p1", "type": "bridge", "cidr": None,
-                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1p1_wsp1p1"}
+    PUENTE_AJENO = {"iface": "b_rte1e1_wsp1e1", "type": "bridge", "cidr": None,
+                    "comments": "netlabs lab=otro space=10.44.1.0/24 cable=b_rte1e1_wsp1e1"}
 
     def test_un_espacio_que_pisa_el_de_otro_laboratorio_vivo_se_rechaza_sin_pasar_por_el_plan(self):
         with self.assertRaisesRegex(identity.LabError, "se pisa con el de 'otro'"):
@@ -1613,7 +1772,7 @@ class LaSalidaALaRedPublica(unittest.TestCase):
 
     def test_la_salida_no_es_un_cable_y_da_puente_y_puerta(self):
         los_cables = identity.cables(self.lab())
-        self.assertEqual([c["name"] for c in los_cables["links"]], ["x_rte1p1_wsp1p1"])
+        self.assertEqual([c["name"] for c in los_cables["links"]], ["x_rte1e1_wsp1e1"])
         self.assertEqual(los_cables["exits"],
                          [{"name": "x_salida", "red": "salida", "space": "172.30.10.0/24",
                            "address": "172.30.10.1", "netmask": "255.255.255.0"}])
@@ -1863,13 +2022,13 @@ class LaSalidaALaRedPublica(unittest.TestCase):
     def test_una_salida_que_choca_con_un_cable_se_rechaza(self):
         """Un nombre de red con forma de par de puntas no puede robarle el puente a un cable.
 
-        La red `rte1p1_wsp1p1` produce el puente `x_rte1p1_wsp1p1`, igual que el cable
+        La red `rte1e1_wsp1e1` produce el puente `x_rte1e1_wsp1e1`, igual que el cable
         entre esos dos puertos: el plan pediría crear el mismo puente dos veces y la
         segunda petición fallaría a mitad del despliegue.
         """
         lab = self.lab()
-        lab["networks"][1]["name"] = "rte1p1_wsp1p1"
-        lab["nodes"][0]["networks"][1] = "rte1p1_wsp1p1"
+        lab["networks"][1]["name"] = "rte1e1_wsp1e1"
+        lab["nodes"][0]["networks"][1] = "rte1e1_wsp1e1"
         with self.assertRaises(identity.LabError) as ctx:
             identity.cables(lab)
         self.assertIn("ya es el nombre de un cable", str(ctx.exception))

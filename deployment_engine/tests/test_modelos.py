@@ -21,6 +21,7 @@ sys.path.insert(0, str(RAIZ / "deployment_engine" / "tools"))
 
 import converge  # noqa: E402
 import identity  # noqa: E402
+import modelos  # noqa: E402
 import plano  # noqa: E402
 
 DEMO = "f_acme_cuatro_departamentos"
@@ -516,6 +517,96 @@ class LasBocasCableadasNoSePisan(unittest.TestCase):
         for op in con_nombre:
             self.assertNotIn(op["body"]["name"], nombres.values())
             nombres[op["path"].rsplit("/", 1)[1]] = op["body"]["name"]
+
+
+class LaBocaSeNombraComoElPanel(unittest.TestCase):
+    """El puente y la ficha nombran la boca como la numera el aparato, no por su orden.
+
+    El cobre va numerado 1..N en el plástico; las jaulas no llevan número impreso y se
+    nombran como RouterOS. Antes la punta era el ordinal entre las bocas CABLEADAS, así
+    que un `sfp-sfpplus1` cableado salía como `p2` o `p8` —un puerto que en el aparato es
+    otro, y que además está caído—.
+    """
+
+    def test_el_cobre_lleva_su_numero_y_la_jaula_su_jaula(self):
+        self.assertEqual(modelos.designador_de_boca("ether3"), "e3")
+        self.assertEqual(modelos.rotulo_de_boca("ether3"), "3")
+        self.assertEqual(modelos.designador_de_boca("sfp-sfpplus1"), "s1")
+        self.assertEqual(modelos.rotulo_de_boca("sfp-sfpplus1"), "SFP+1")
+        self.assertEqual(modelos.designador_de_boca("sfp1"), "s1")
+        self.assertEqual(modelos.rotulo_de_boca("sfp1"), "SFP1")
+        self.assertEqual(modelos.designador_de_boca("sfp28-2"), "x2")
+        self.assertEqual(modelos.rotulo_de_boca("sfp28-2"), "SFP28-2")
+        self.assertEqual(modelos.designador_de_boca("ether13"), "13")
+
+    def test_toda_boca_del_catalogo_tiene_rotulo_y_cabe_en_la_punta(self):
+        for nombre, entrada in modelos.CATALOGO.items():
+            for boca in entrada["ports"]:
+                with self.subTest(modelo=nombre, boca=boca["name"]):
+                    self.assertTrue(modelos.rotulo_de_boca(boca["name"]))
+                    self.assertLessEqual(len(modelos.designador_de_boca(boca["name"])), 3)
+
+    def test_el_cable_a_una_jaula_se_llama_por_la_jaula(self):
+        cables = identity.cables(laboratorio())
+        cable = next(c for c in cables["links"]
+                     if c["a_boca"] == "sfp-sfpplus1" and c["z_boca"] == "sfp1")
+        self.assertEqual(cable["name"], "f_swc3s1_rte1s1")
+        self.assertLessEqual(len(cable["name"]), 15)
+        self.assertNotIn("f_swc3p2_rte1p2", [c["name"] for c in cables["links"]])
+
+    def test_la_ultima_boca_de_cobre_es_la_de_gestion_en_todos_los_aparatos(self):
+        for nombre, entrada in modelos.CATALOGO.items():
+            cobre = [b["name"] for b in entrada["ports"] if b["type"] == "rj45"]
+            if not cobre:
+                continue
+            with self.subTest(modelo=nombre):
+                aparato = {"role": "rte1", "type": entrada["type"], "model": nombre}
+                self.assertEqual(identity.boca_de_gestion(aparato), cobre[-1])
+
+    def test_dos_bocas_que_pierden_su_letra_no_comparten_punta(self):
+        # Un aparato con cobre 10 y jaula 10 —hoy no hay ninguno en el catálogo, y por eso
+        # se inventa aquí— produciría dos puntas `10`: dos puentes pedirían el mismo
+        # nombre. Se para con las dos bocas en el mensaje.
+        modelos.CATALOGO["XX-FALSO"] = {
+            "family": "XX", "type": "switch", "ficha": "prueba",
+            "ports": [{"name": "ether10", "type": "rj45"},
+                      {"name": "sfp-sfpplus10", "type": "sfp+"}]}
+        self.addCleanup(modelos.CATALOGO.pop, "XX-FALSO", None)
+        lab = {"lab": "x_colision", "networks": [{"name": "n1", "address": "10.9.1.0/24"}],
+               "nodes": [{"role": "swx1", "type": "switch", "model": "XX-FALSO",
+                          "networks": {"ether10": "n1", "sfp-sfpplus10": "n1"}},
+                         {"role": "wsp1", "type": "host", "networks": ["n1"]},
+                         {"role": "wsp2", "type": "host", "networks": ["n1"]}],
+               "links": [{"a": {"node": "swx1", "port": "ether10"},
+                          "z": {"node": "wsp1", "port": 1}},
+                         {"a": {"node": "swx1", "port": "sfp-sfpplus10"},
+                          "z": {"node": "wsp2", "port": 1}}]}
+        with self.assertRaises(identity.LabError) as ctx:
+            identity.cables(lab)
+        self.assertIn("se llaman igual", str(ctx.exception))
+        self.assertIn("ether10", str(ctx.exception))
+        self.assertIn("sfp-sfpplus10", str(ctx.exception))
+
+
+    def test_un_canal_qsfp_cableado_se_rechaza_con_el_motivo(self):
+        """Un canal de jaula QSFP+ no cabe en el nombre del puente, y se dice.
+
+        Demuestra que el tope de dos caracteres de la punta no se relaja porque el
+        catálogo sepa rotular la boca: `qsfpplus1-1` es un canal real del `CRS354`, su
+        designador es `q11`, y con las dos puntas no cabe en 15 caracteres. `cables()`
+        se para nombrando la boca en vez de inventar una abreviatura que el aparato no
+        tiene.
+        """
+        lab = {"lab": "q_cuarenta", "networks": [{"name": "n1", "address": "10.90.1.0/24"}],
+               "nodes": [{"role": "swq1", "type": "switch", "model": "CRS354-48G-4S+2Q+RM",
+                          "networks": {"qsfpplus1-1": "n1"}},
+                         {"role": "wsp1", "type": "host", "networks": ["n1"]}],
+               "links": [{"a": {"node": "swq1", "port": "qsfpplus1-1"},
+                          "z": {"node": "wsp1", "port": 1}}]}
+        with self.assertRaises(identity.LabError) as ctx:
+            identity.cables(lab)
+        self.assertIn("qsfpplus1-1", str(ctx.exception))
+        self.assertIn("QSFP+", str(ctx.exception))
 
 
 class ElAparatoNoSeInventaBocas(unittest.TestCase):
