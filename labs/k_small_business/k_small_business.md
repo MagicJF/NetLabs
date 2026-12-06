@@ -359,3 +359,31 @@ re-run of the interior configuration.
 What the checks did **not** prove, and I am not claiming: nothing here tests a failure
 (there is nothing that can fail yet — no rule, no filter). The first lab that adds a
 firewall will need a second kind of check: one that shows what is *blocked*.
+
+### The console names the management port an hour late (6 December 2026)
+
+The device and the console disagreed about one word for a while: `ether8` carried the
+comment `gestion` — the mark, unaccented, so no encoding can mangle it — and the
+Interfaces tab still showed `gestiÃ³n`, which is the old accented `gestión` read as
+Latin-1. Neither side was wrong about itself: the console had simply not looked since.
+
+NetXMS does not read an interface's alias when the device is written; it reads it in its
+**configuration poll**, and this site runs `Objects.ConfigurationPollingInterval = 3600`.
+So the alias can be up to an hour behind the apparatus. Measured over the REST API:
+
+```
+GET /v1/objects/2171 (ether8, swc1)   alias='gestion'   ifAlias='gestiÃ³n'
+```
+
+The Interfaces tab shows the second one. Writing the first one is allowed and useless:
+
+```
+PATCH /v1/objects/2171 {"alias": "gestion"}   -> 200, alias='gestion'
+console after a reload                        -> still 'gestiÃ³n' in the Alias column
+```
+
+so the engine does not touch it and the view catches up on its own within the hour. When
+there is no hour to wait, the console polls on command: right-click the node → Poll →
+Configuration. What the engine owns is the word on the device; what the console says
+about that word is its poll's business.
+
