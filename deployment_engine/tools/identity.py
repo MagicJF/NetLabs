@@ -2715,8 +2715,12 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
                     if "cores" in paso and tenia.get("cores") != paso["cores"]:
                         piezas.append(f"{tenia.get('cores')} -> {paso['cores']} core(s)")
                     for movida in paso.get("movidas") or []:
-                        piezas.append(
-                            f"net{movida['index']} {movida['antes']} -> {movida['ahora']}")
+                        if movida["antes"] != movida["ahora"]:
+                            piezas.append(
+                                f"net{movida['index']} {movida['antes']} -> {movida['ahora']}")
+                        if movida.get("direccion"):
+                            piezas.append(
+                                f"net{movida['index']} dirección {movida['direccion']}")
                     effects.append(
                         f"ajustar {paso['name']} ({paso['vmid']}): "
                         f"{', '.join(piezas) or 'recursos'} — se para un momento y vuelve a "
@@ -3233,6 +3237,16 @@ def _gateway_for(lab: dict, network: str) -> str:
     raise LabError(f"la red {network!r} no está declarada y no tiene puerta")
 
 
+def _pares_de_la_tarjeta(linea: str) -> dict[str, str]:
+    """Los pares `clave=valor` de una línea `netN`, tal como los escribió Proxmox."""
+    pares = {}
+    for parte in str(linea or "").split(","):
+        nombre, _, dato = parte.strip().partition("=")
+        if nombre:
+            pares[nombre] = dato
+    return pares
+
+
 def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | None:
     """Las tarjetas que un invitado tiene ESCRITAS en su config, por índice: (puente, MAC).
 
@@ -3252,30 +3266,62 @@ def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | N
         coincidencia = re.fullmatch(r"net(\d+)", str(clave))
         if not coincidencia:
             continue
-        puente = mac = None
-        for parte in str(valor or "").split(","):
-            nombre, _, dato = parte.strip().partition("=")
-            if nombre == "bridge":
-                puente = dato
-            elif nombre in ("virtio", "hwaddr"):
-                mac = dato.upper() or None
-        tarjetas[int(coincidencia.group(1))] = (puente, mac)
+        pares = _pares_de_la_tarjeta(valor)
+        mac = (pares.get("virtio") or pares.get("hwaddr") or "").upper() or None
+        tarjetas[int(coincidencia.group(1))] = (pares.get("bridge"), mac)
     return tarjetas
 
 
-def _con_el_puente(linea: str, puente: str) -> str:
-    """La misma tarjeta, apuntando a otro puente: se cambia `bridge=` y nada más.
+def _con_el_puente(linea: str, tarjeta: dict, invitado: str) -> str:
+    """La misma tarjeta —modelo y MAC— con la salida que pide la declaración.
 
     La línea del config no es sólo el puente: lleva el modelo, la MAC y, en un
-    contenedor, el nombre de la interfaz de dentro. Reescribirla desde cero perdería lo
-    que el motor no declara, así que se sustituye el par que cambia y se conserva el
-    resto tal cual venía del hipervisor.
+    contenedor, el nombre de la interfaz de dentro y su dirección. Se reescribe SÓLO lo
+    que el motor declara —`bridge=`, `link_down=` y, en un contenedor, `ip=` y `gw=`— y
+    se conserva el resto tal cual vino del hipervisor; reescribirla desde cero perdería
+    lo que el motor no declara.
+
+    `bridge=` puede faltar si alguien desconectó la tarjeta a mano: se añade, o el
+    invitado se quedaría para siempre sin la salida que la declaración pide. Y una boca
+    sin cable nace con `link_down=1`: al cablearla hay que retirarlo, o la tarjeta queda
+    en el puente nuevo con el enlace bajado y RouterOS no la levanta por su cuenta.
     """
-    partes = []
-    for parte in str(linea or "").split(","):
-        nombre = parte.strip().partition("=")[0]
-        partes.append(f"bridge={puente}" if nombre == "bridge" else parte.strip())
+    partes = [parte.strip() for parte in str(linea or "").split(",") if parte.strip()]
+    partes = [parte for parte in partes
+              if parte.partition("=")[0] not in ("bridge", "link_down", "ip", "gw")]
+    partes.append(f"bridge={tarjeta['bridge']}")
+    if tarjeta.get("dummy"):
+        partes.append("link_down=1")
+    if invitado == "lxc":
+        if tarjeta.get("address"):
+            partes.append(f"ip={tarjeta['address']}")
+            if tarjeta.get("gateway"):
+                partes.append(f"gw={tarjeta['gateway']}")
+        else:
+            partes.append("ip=dhcp")
     return ",".join(partes)
+
+
+def _la_tarjeta_ya_es(linea: str, tarjeta: dict, invitado: str) -> bool:
+    """¿La línea `netN` escrita ya pide lo mismo que la declaración?
+
+    Se compara sólo lo que el motor declara: por dónde sale la tarjeta, si su enlace
+    está bajado y —en un contenedor— su dirección y su puerta. El modelo, la MAC y el
+    nombre de dentro son de la tarjeta y no cambian al moverla. Así una tarjeta que sólo
+    cambió de cable, o un contenedor cuya dirección declarada cambió, se reescriben una
+    vez y no en cada `apply`.
+    """
+    pares = _pares_de_la_tarjeta(linea)
+    if pares.get("bridge") != tarjeta.get("bridge"):
+        return False
+    if (pares.get("link_down") == "1") != bool(tarjeta.get("dummy")):
+        return False
+    if invitado == "lxc":
+        if pares.get("ip") != (tarjeta.get("address") or "dhcp"):
+            return False
+        if tarjeta.get("address") and pares.get("gw") != tarjeta.get("gateway"):
+            return False
+    return True
 
 
 def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
@@ -3333,21 +3379,32 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
     redes: dict[str, str] = {}
     movidas: list[dict] = []
     if not built.get("control") and tarjetas is not None:
-        esperadas = {int(i["index"]): (i.get("bridge"), (i.get("mac") or "").upper() or None)
-                     for i in built.get("interfaces") or []}
+        esperadas = {int(i["index"]): i for i in built.get("interfaces") or []}
         if (set(tarjetas) != set(esperadas)
                 or {i: mac for i, (_puente, mac) in tarjetas.items()}
-                != {i: mac for i, (_puente, mac) in esperadas.items()}):
+                != {indice: (tarjeta.get("mac") or "").upper() or None
+                    for indice, tarjeta in esperadas.items()}):
             return {"op": "guest_recreate", "vmid": built["vmid"], "name": built["name"],
                     "type": existing.get("type"), "built": built,
                     "motivo": "sus tarjetas no son las declaradas"}
         crudas = existing.get("config_interfaces") or {}
         for indice, (puente, _mac) in sorted(tarjetas.items()):
-            nuevo_puente = esperadas[indice][0]
-            if not nuevo_puente or nuevo_puente == puente:
+            nueva = esperadas[indice]
+            cruda = crudas.get(f"net{indice}", "")
+            # La tarjeta se reescribe cuando lo que el motor declara de ella ya no es
+            # lo escrito: su salida, el estado de su enlace o, en un contenedor, su
+            # dirección y su puerta. Un `bridge=` que falta también entra aquí, o el
+            # invitado se pararía y arrancaría en cada `apply` sin reconectarse nunca.
+            if _la_tarjeta_ya_es(cruda, nueva, built["guest"]):
                 continue
-            redes[f"net{indice}"] = _con_el_puente(crudas[f"net{indice}"], nuevo_puente)
-            movidas.append({"index": indice, "antes": puente, "ahora": nuevo_puente})
+            redes[f"net{indice}"] = _con_el_puente(cruda, nueva, built["guest"])
+            movida = {"index": indice, "antes": puente, "ahora": nueva.get("bridge")}
+            if built["guest"] == "lxc":
+                antes = _pares_de_la_tarjeta(cruda).get("ip") or "dhcp"
+                ahora = nueva.get("address") or "dhcp"
+                if antes != ahora:
+                    movida["direccion"] = f"{antes} -> {ahora}"
+            movidas.append(movida)
 
     # Los valores ESCRITOS en su config mandan; los del clúster son de en marcha y no
     # ven el cambio que aún no se ha aplicado (a un invitado encendido se le cambia la

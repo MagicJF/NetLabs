@@ -874,6 +874,127 @@ class Rechazos(unittest.TestCase):
         self.assertEqual([s for s in plan["steps"]
                           if s["op"] in ("guest_set", "guest_recreate")], [])
 
+    def test_una_tarjeta_sin_puente_se_reconecta_en_vez_de_reintentarse_siempre(self):
+        """Una tarjeta desconectada a mano recupera su `bridge=` en el primer apply.
+
+        Demuestra que la diferencia reescribe la línea `netN` aunque el par `bridge=`
+        no exista: si sólo sustituyera un campo ya presente, el invitado se pararía y
+        arrancaría en cada `apply` sin volver a conectarse nunca.
+        """
+        primero = identity.plan(mundo(), laboratorio(), entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "rte1")
+        viejos = [{
+            "vmid": built["vmid"], "name": "rte1", "type": "qemu",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                # La tarjeta 0 perdió su salida; el resto sigue como la dejó el motor.
+                f"net{i['index']}": (f"virtio={i['mac']}" if i["index"] == 0 else
+                                     f"virtio={i['mac']},bridge={i['bridge']}")
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertIn(f"bridge={built['interfaces'][0]['bridge']}", paso["redes"]["net0"])
+        self.assertIn(f"virtio={built['interfaces'][0]['mac']}", paso["redes"]["net0"])
+
+        viejos[0]["config_interfaces"]["net0"] = paso["redes"]["net0"]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_set"], [])
+
+    def test_una_boca_que_se_cablea_deja_de_tener_el_enlace_bajado(self):
+        """Cablear una boca libre retira `link_down=1`, o el enlace sigue caído.
+
+        Demuestra que mover la tarjeta al puente del cable no basta: la boca nació
+        caída porque no tenía cable, y al tenerlo hay que levantar el enlace en Proxmox
+        —RouterOS no lo hace por su cuenta—. Y que una boca que se queda sin cable
+        vuelve a nacer caída, para no dejar dos equipos unidos por un puente ciego.
+        """
+        antes = laboratorio("g_bocas_del_aparato")
+        plan_antes = identity.plan(mundo(), antes, entorno())
+        built_antes = next(n for n in plan_antes["nodes"] if n["role"] == "swc1")
+        cableada = next(i for i in built_antes["interfaces"] if i["name"] == "ether3")
+        self.assertTrue(cableada["dummy"])
+        viejos = [{
+            "vmid": built_antes["vmid"], "name": "swc1", "type": "qemu",
+            "pool": "g_bocas_del_aparato", "status": "running",
+            "config_cores": built_antes["cores"], "config_memory": built_antes["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": f"virtio={i['mac']},bridge={i['bridge']}"
+                                   + (",link_down=1" if i["dummy"] else "")
+                for i in built_antes["interfaces"]
+            },
+        }]
+
+        # La misma boca pasa a estar cableada a una segunda pata del puesto, en la
+        # misma red que ya sirve el switch.
+        despues = copy.deepcopy(antes)
+        for n in despues["nodes"]:
+            if n["role"] == "wsp1":
+                n["networks"] = ["lan1", "lan1"]
+            if n["role"] == "swc1":
+                n["networks"]["ether3"] = "lan1"
+        despues["links"].append({"a": {"node": "wsp1", "port": 2},
+                                 "z": {"node": "swc1", "port": "ether3"}})
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        linea = paso["redes"][f"net{cableada['index']}"]
+        built_despues = next(n for n in plan["nodes"] if n["role"] == "swc1")
+        cableada_despues = next(i for i in built_despues["interfaces"]
+                                if i["name"] == "ether3")
+        self.assertFalse(cableada_despues["dummy"])
+        self.assertNotIn("link_down", linea)
+        self.assertIn(f"bridge={cableada_despues['bridge']}", linea)
+
+        # Y al revés: la boca que pierde su cable vuelve a quedar caída.
+        viejos[0]["config_interfaces"][f"net{cableada['index']}"] = linea
+        plan = identity.plan(mundo(invitados=viejos), antes, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertIn("link_down=1",
+                      paso["redes"][f"net{cableada['index']}"])
+
+    def test_un_contenedor_que_cambia_de_red_escribe_su_direccion_nueva(self):
+        """Un LXC que pasa a otra red arranca con la dirección y la puerta declaradas.
+
+        Demuestra que mover la tarjeta no basta: si el contenedor conserva el `ip=` y
+        el `gw=` viejos, arranca en la red nueva con la dirección de la anterior y deja
+        de ser alcanzable en la que el laboratorio declara. Y que con la línea escrita
+        el plan siguiente no vuelve a tocarlo.
+        """
+        antes = laboratorio()
+        plan_antes = identity.plan(mundo(), antes, entorno())
+        built_antes = next(n for n in plan_antes["nodes"] if n["role"] == "wsp1")
+        viejos = [{
+            "vmid": built_antes["vmid"], "name": "wsp1", "type": "lxc",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built_antes["cores"], "config_memory": built_antes["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": (f"name=eth{i['index']},bridge={i['bridge']},"
+                                     f"hwaddr={i['mac']},ip=dhcp")
+                for i in built_antes["interfaces"]
+            },
+        }]
+
+        # El puesto pasa de DHCP a una dirección fija en su misma red: la tarjeta no
+        # cambia de cable, pero la dirección escrita ya no es la declarada.
+        despues = copy.deepcopy(antes)
+        for n in despues["nodes"]:
+            if n["role"] == "wsp1":
+                n["address"] = "10.44.1.50/24"
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        linea = paso["redes"]["net0"]
+        self.assertIn("ip=10.44.1.50/24", linea)
+        self.assertIn("gw=10.44.1.1", linea)
+        self.assertNotIn("ip=dhcp", linea)
+        self.assertTrue(any("dirección" in e and "10.44.1.50/24" in e
+                            for e in plan["effects"]), plan["effects"])
+
+        viejos[0]["config_interfaces"]["net0"] = linea
+        plan = identity.plan(mundo(invitados=viejos), despues, entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_set"], [])
+
     def test_una_mac_distinta_rehace_el_invitado_y_su_reserva_juntos(self):
         """Una MAC que no es la derivada rehace el invitado, para que la reserva case.
 
