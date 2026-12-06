@@ -353,10 +353,12 @@ def etiqueta_de_pata(node: dict, port) -> str:
 
     Un aparato de catálogo se nombra por el nombre REAL de su boca (`sfp-sfpplus1`),
     que es lo que RouterOS va a enseñar: así el plano deja de decir `p1` mientras el
-    router dice `ether1`. Un equipo sin modelo se nombra por su número (`p1`), que es
-    lo que de verdad ocupa.
+    router dice `ether1`. Un equipo sin modelo se nombra por su boca de cobre (`e1`),
+    que es la misma que lleva el nombre de su puente. En una punta de cable esa boca se
+    llama `e1`; RouterOS la numera `ether1` y en un invitado Linux, que no tiene modelo
+    de aparato, la primera tarjeta puede salir como `eth0`.
     """
-    return port if _ficha(node) is not None else f"p{port}"
+    return port if _ficha(node) is not None else f"e{port}"
 
 
 def nombre_abreviado_de_boca(boca: str) -> str:

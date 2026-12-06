@@ -472,8 +472,8 @@ que la documentación:
   fijo de 100×100, el icono de un puesto se comía el bloque de direcciones de su área; sin etiqueta
   de nombre e IP al lado ni cartel de patas: con veintiséis equipos, una ficha por equipo tapa el
   dibujo y los cables que pasan por debajo;
-- cada **cable** del laboratorio, entre los dos equipos que une, con el **puerto de cada punta**
-  (`p1`, `p2`) y sin repetir la interfaz —con cuatro puertos juntos, `p2 ether2` y `p3 ether3` se
+- cada **cable** del laboratorio, entre los dos equipos que une, con la **boca de cada punta**
+  (`e1`, `e2`) y sin repetir la interfaz —con cuatro puertos juntos, `e2 ether2` y `e3 ether3` se
   pisaban entre sí—: la interfaz **no se pierde**, viaja en el número de interfaz del enlace, que
   es lo que la vista necesita para atar la punta a su equipo. Los **ajustes** dicen cómo se dibuja:
   color propio y trazo fino, porque el gris ancho que pone
