@@ -264,6 +264,11 @@ def _servidor(estado: dict):
 
         def do_PUT(self):
             ruta = urlparse(self.path).path
+            # El cuerpo se guarda para poder comprobar QUÉ se escribe, no sólo que la
+            # llamada salga: una tarjeta movida de puente es un `netN` en este cuerpo.
+            largo = int(self.headers.get("Content-Length") or 0)
+            cuerpo = self.rfile.read(largo).decode() if largo else ""
+            estado.setdefault("cuerpos", []).append((ruta, cuerpo))
             if ruta.endswith("/config"):
                 self._json({"data": None})
             else:
@@ -390,6 +395,28 @@ class ElMotorContraUnHipervisorDeMentira(unittest.TestCase):
         self.assertEqual(codigo, 0, salida)
         self.assertIn("AVISO — arranque lento", salida)
         self.assertIn("corriendo", salida)
+
+    def test_cambiar_de_puente_escribe_la_tarjeta_y_no_rehace_el_invitado(self):
+        """Un cable renombrado llega al config como `netN`, sin pasar por `destroy`.
+
+        Demuestra que `guest_set` escribe la MISMA tarjeta —índice y MAC— con el puente
+        nuevo, junto a los recursos, en una sola escritura y sin retirar el invitado: el
+        disco y lo que tiene dentro no se tocan. Era el agujero del renombrado, que
+        mandaba el invitado a `guest_recreate` y lo borraba con `purge=1`.
+        """
+        variables = self._variables_de_arranque()
+        variables.pop("guest")
+        tarjeta = "virtio=BC:24:11:00:00:02,bridge=f_swc3s1_rte1s1"
+        variables["cambio"] = {"name": "rte1", "vmid": 100, "type": "qemu",
+                               "cores": 2, "memory": 1024, "redes": {"net2": tarjeta}}
+        codigo, salida = self._jugar("guest_set.yml", variables)
+        self.assertEqual(codigo, 0, salida)
+        self.assertIn("mover a puente nuevo 1 tarjeta(s)", salida)
+        cuerpo = next(json.loads(texto) for ruta, texto in self.estado["cuerpos"]
+                      if ruta.endswith("/config"))
+        self.assertEqual(cuerpo["net2"], tarjeta)
+        self.assertEqual(cuerpo["cores"], 2)
+        self.assertEqual(cuerpo["memory"], 1024)
 
     def test_el_tope_del_sondeo_sale_del_aparato_y_no_se_queda_pegado(self):
         """La espera de un arranque se deriva de sus tarjetas, y no contamina la siguiente.

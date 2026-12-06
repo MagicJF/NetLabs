@@ -588,6 +588,27 @@ class LaBocaSeNombraComoElPanel(unittest.TestCase):
         self.assertIn("sfp-sfpplus10", str(ctx.exception))
 
 
+    def test_un_canal_qsfp_cableado_se_rechaza_con_el_motivo(self):
+        """Un canal de jaula QSFP+ no cabe en el nombre del puente, y se dice.
+
+        Demuestra que el tope de dos caracteres de la punta no se relaja porque el
+        catálogo sepa rotular la boca: `qsfpplus1-1` es un canal real del `CRS354`, su
+        designador es `q11`, y con las dos puntas no cabe en 15 caracteres. `cables()`
+        se para nombrando la boca en vez de inventar una abreviatura que el aparato no
+        tiene.
+        """
+        lab = {"lab": "q_cuarenta", "networks": [{"name": "n1", "address": "10.90.1.0/24"}],
+               "nodes": [{"role": "swq1", "type": "switch", "model": "CRS354-48G-4S+2Q+RM",
+                          "networks": {"qsfpplus1-1": "n1"}},
+                         {"role": "wsp1", "type": "host", "networks": ["n1"]}],
+               "links": [{"a": {"node": "swq1", "port": "qsfpplus1-1"},
+                          "z": {"node": "wsp1", "port": 1}}]}
+        with self.assertRaises(identity.LabError) as ctx:
+            identity.cables(lab)
+        self.assertIn("qsfpplus1-1", str(ctx.exception))
+        self.assertIn("QSFP+", str(ctx.exception))
+
+
 class ElAparatoNoSeInventaBocas(unittest.TestCase):
     """El plano y el aviso dicen lo que el aparato emula de verdad."""
 

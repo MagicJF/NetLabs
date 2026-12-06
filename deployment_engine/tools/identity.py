@@ -2714,6 +2714,9 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
                         piezas.append(f"memoria {tenia.get('memory')} -> {paso['memory']} MB")
                     if "cores" in paso and tenia.get("cores") != paso["cores"]:
                         piezas.append(f"{tenia.get('cores')} -> {paso['cores']} core(s)")
+                    for movida in paso.get("movidas") or []:
+                        piezas.append(
+                            f"net{movida['index']} {movida['antes']} -> {movida['ahora']}")
                     effects.append(
                         f"ajustar {paso['name']} ({paso['vmid']}): "
                         f"{', '.join(piezas) or 'recursos'} — se para un momento y vuelve a "
@@ -3260,6 +3263,21 @@ def _tarjetas_del_config(config) -> dict[int, tuple[str | None, str | None]] | N
     return tarjetas
 
 
+def _con_el_puente(linea: str, puente: str) -> str:
+    """La misma tarjeta, apuntando a otro puente: se cambia `bridge=` y nada más.
+
+    La línea del config no es sólo el puente: lleva el modelo, la MAC y, en un
+    contenedor, el nombre de la interfaz de dentro. Reescribirla desde cero perdería lo
+    que el motor no declara, así que se sustituye el par que cambia y se conserva el
+    resto tal cual venía del hipervisor.
+    """
+    partes = []
+    for parte in str(linea or "").split(","):
+        nombre = parte.strip().partition("=")[0]
+        partes.append(f"bridge={puente}" if nombre == "bridge" else parte.strip())
+    return ",".join(partes)
+
+
 def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
     """Qué hay que hacer con un invitado que ya existe, sin tocar a los demás.
 
@@ -3270,13 +3288,14 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
 
     Se distinguen dos arreglos, cada uno sobre UN invitado:
 
-    - `guest_set`: cores y memoria. Proxmox los escribe en el config del invitado;
-      como aquí no hay globo de memoria, se para un momento y vuelve a arrancar. Su
-      disco no se toca: no pierde lo que tenía dentro.
+    - `guest_set`: recursos y, si sólo cambió el nombre del puente de una tarjeta,
+      también su línea `netN`. Proxmox los escribe en el config del invitado; como
+      aquí no hay globo de memoria, se para un momento y vuelve a arrancar. Su disco
+      no se toca: no pierde lo que tenía dentro.
     - `guest_recreate`: lo que no se cambia en caliente de ninguna manera —de máquina
-      virtual a contenedor, el nombre, que es el del rol, o las tarjetas, que el motor
-      no migra y que dicen por dónde habla cada pata—: se retira ese y se vuelve a
-      crear ese, y sólo ese.
+      virtual a contenedor, el nombre, que es el del rol, o una tarjeta que cambia de
+      número, de MAC o de juego, que dicen por dónde habla cada pata—: se retira ese y
+      se vuelve a crear ese, y sólo ese.
     """
     if int(existing["vmid"]) != built["vmid"]:
         raise LabError(
@@ -3303,14 +3322,32 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
     # Un invitado de control se ADOPTA, no se crea: rehacerlo sería tirar el invitado
     # que sostiene la gestión del sitio. Sus tarjetas se dan por buenas aunque el
     # config diga otra cosa; lo que el motor converge en él es su interior, por SSH.
+    #
+    # Un cambio SÓLO del nombre del puente no es una tarjeta distinta: mismo índice,
+    # misma MAC, otra salida. Renombrar un cable (ADR 0058) mandaba al invitado a
+    # `guest_recreate`, y rehacerlo lo borra con `purge=1`: se perdía su disco por un
+    # nombre. Se reescribe su `netN` con el puente nuevo, igual que `guest_set`
+    # reescribe los recursos; la tarjeta que se rehace de verdad es la que cambia de
+    # número, de MAC o de juego, no la que cambia de cable.
     tarjetas = _tarjetas_del_config(existing.get("config_interfaces"))
+    redes: dict[str, str] = {}
+    movidas: list[dict] = []
     if not built.get("control") and tarjetas is not None:
         esperadas = {int(i["index"]): (i.get("bridge"), (i.get("mac") or "").upper() or None)
                      for i in built.get("interfaces") or []}
-        if tarjetas != esperadas:
+        if (set(tarjetas) != set(esperadas)
+                or {i: mac for i, (_puente, mac) in tarjetas.items()}
+                != {i: mac for i, (_puente, mac) in esperadas.items()}):
             return {"op": "guest_recreate", "vmid": built["vmid"], "name": built["name"],
                     "type": existing.get("type"), "built": built,
                     "motivo": "sus tarjetas no son las declaradas"}
+        crudas = existing.get("config_interfaces") or {}
+        for indice, (puente, _mac) in sorted(tarjetas.items()):
+            nuevo_puente = esperadas[indice][0]
+            if not nuevo_puente or nuevo_puente == puente:
+                continue
+            redes[f"net{indice}"] = _con_el_puente(crudas[f"net{indice}"], nuevo_puente)
+            movidas.append({"index": indice, "antes": puente, "ahora": nuevo_puente})
 
     # Los valores ESCRITOS en su config mandan; los del clúster son de en marcha y no
     # ven el cambio que aún no se ha aplicado (a un invitado encendido se le cambia la
@@ -3328,9 +3365,9 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
         nuevo["cores"] = int(built["cores"])
     if memoria_mb and int(memoria_mb) != int(built["memory"]):
         nuevo["memory"] = int(built["memory"])
-    if not nuevo:
+    if not nuevo and not redes:
         return None
-    return {
+    paso = {
         "op": "guest_set",
         "vmid": built["vmid"],
         "name": built["name"],
@@ -3347,6 +3384,13 @@ def _diferencia_del_invitado(built: dict, existing: dict) -> dict | None:
         # dice el valor nuevo y calla el viejo no enseña la diferencia.
         "tenia": {"cores": cores_vivos, "memory": memoria_mb},
     }
+    if redes:
+        # Las líneas `netN` enteras, no sólo el puente nuevo: la tarjeta lleva más cosas
+        # —el modelo, la MAC, el nombre de dentro— y se reescribe la misma con otra
+        # salida. `movidas` es lo que el plan cuenta; `redes` es lo que el apply escribe.
+        paso["redes"] = redes
+        paso["movidas"] = movidas
+    return paso
 
 
 def _check_foreign_spaces(world: dict, lab: dict, env: dict) -> None:

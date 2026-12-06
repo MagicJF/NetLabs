@@ -834,6 +834,46 @@ class Rechazos(unittest.TestCase):
         self.assertEqual([s["vmid"] for s in rehacer], [built["vmid"]])
         self.assertIn("tarjetas", rehacer[0]["motivo"])
 
+    def test_un_puente_renombrado_mueve_la_tarjeta_sin_rehacer_el_invitado(self):
+        """Un cable que cambia de nombre no se lleva por delante al invitado ni su disco.
+
+        Demuestra que la diferencia distingue «otra tarjeta» de «la misma tarjeta por
+        otro cable»: con el mismo índice y la misma MAC y sólo el puente distinto, el
+        plan pide un `guest_set` que reescribe la línea `netN` —no un `guest_recreate`,
+        que retira el invitado con `purge=1` y se lleva lo que tuviera dentro—. Y con
+        las tarjetas ya movidas, el plan siguiente no tiene nada que hacer.
+        """
+        primero = identity.plan(mundo(), laboratorio(), entorno())
+        built = next(n for n in primero["nodes"] if n["role"] == "rte1")
+        nuevos = {i["index"]: i["bridge"] for i in built["interfaces"]}
+        viejos = [{
+            "vmid": built["vmid"], "name": "rte1", "type": "qemu",
+            "pool": "b_router_dos_puestos", "status": "running",
+            "config_cores": built["cores"], "config_memory": built["memory"],
+            "config_interfaces": {
+                f"net{i['index']}": f"virtio={i['mac']},bridge=viejo_{i['index']}"
+                for i in built["interfaces"]
+            },
+        }]
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"] if s["op"] == "guest_recreate"], [])
+        paso = next(s for s in plan["steps"] if s["op"] == "guest_set")
+        self.assertEqual(sorted(paso["redes"]), sorted(f"net{i}" for i in nuevos))
+        self.assertIn(f"bridge={nuevos[0]}", paso["redes"]["net0"])
+        # La MAC viaja intacta: es la misma tarjeta, no una nueva.
+        self.assertIn(f"virtio={built['interfaces'][0]['mac']}", paso["redes"]["net0"])
+        self.assertEqual(paso["movidas"][0],
+                         {"index": 0, "antes": "viejo_0", "ahora": nuevos[0]})
+        self.assertTrue(any(f"net0 viejo_0 -> {nuevos[0]}" in e for e in plan["effects"]),
+                        plan["effects"])
+
+        # Con el config ya movido, el segundo plan no tiene nada que hacer.
+        for indice, linea in paso["redes"].items():
+            viejos[0]["config_interfaces"][indice] = linea
+        plan = identity.plan(mundo(invitados=viejos), laboratorio(), entorno())
+        self.assertEqual([s for s in plan["steps"]
+                          if s["op"] in ("guest_set", "guest_recreate")], [])
+
     def test_una_mac_distinta_rehace_el_invitado_y_su_reserva_juntos(self):
         """Una MAC que no es la derivada rehace el invitado, para que la reserva case.
 
