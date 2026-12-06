@@ -170,23 +170,25 @@ primero y este quedaría invisible, con lo que las reglas dejarían de aplicarse
 ## 9. La puerta del merge
 
 Un PR no entra en `main` porque esté verde en local: entra cuando lo dicen los checks. La
-protección de `main` exige **dos contextos**, y no se puede saltar desde la interfaz:
+protección de `main` exige **un contexto**, y no se puede saltar desde la interfaz:
 
 - **`netlabs check`** — el mismo comando de §5, corriendo en CI (`.github/workflows/verificar.yml`).
-- **`Greptile Review`** — su nota, `Confidence Score: N/5`, sobre el último commit del PR.
 
-**Greptile volvió a revisar sin pagar el 4-dic-2026**, por su programa Open Source: repositorio
-público, **al menos 50 estrellas** y una **licencia aprobada por OSI** en la raíz —de ahí
-`LICENSE` (MIT) y de ahí que §1 la nombre entre las excepciones—. La etiqueta `Open source` se ve
-en `app.greptile.com` → Organization / Repositories, y la solicitud la firma un owner/admin. **Si
-su check-suite se queda en `queued` con `runs=0` y el `updated_at` sin moverse, la app está
-instalada y recibiendo el push pero la cuenta o el repo no está corriendo revisiones**: se mira en
-el dashboard —repo conectado, plan, saldo— y no se desinstala nada. `greptile.json`
-(`strictness: 3`) se queda en la raíz porque es ahí donde su herramienta lo lee, y movido a
-`.greptile/` deja de revisar. Si algún día su check deja de pronunciarse, se quita de contextos
-obligatorios (`gh api -X PATCH .../protection/required_status_checks`), se pone
-`GREPTILE_OBLIGATORIO = False` en `puerta.py` y se deja escrito el motivo en el PR: exigir un
-check que no contesta cierra todos los PRs sin decir por qué.
+**Greptile dejó de ser portero el 6-dic-2026**: su programa Open Source daba 100 créditos —cada
+revisión los gasta, `only completed reviews spend credits`— y se agotaron. Sin saldo sus revisiones
+se pausan, así que su check se quedó sin pronunciarse y con él la puerta cerrada para todos los PRs.
+Se quitó `Greptile Review` de los contextos obligatorios
+(`gh api -X PATCH .../protection/required_status_checks`) y se puso `GREPTILE_OBLIGATORIO = False` en
+`puerta.py`, con el motivo escrito en el PR. La app sigue instalada y `greptile.json`
+(`strictness: 3`) se queda en la raíz —es donde su herramienta lo lee; movido a `.greptile/` deja de
+revisar—, así que **si vuelve a haber créditos revisa otra vez**, y entonces sus hallazgos valen
+como los de cualquiera: sus conversaciones abiertas bloquean aunque su check no sea obligatorio.
+Para volver a exigir su nota, se devuelve el contexto a la protección y se pone el flag en `True`;
+las dos cosas, o ninguna: un check obligatorio que no contesta cierra todos los PRs sin decir por qué.
+Si su check-suite se queda en `queued` con `runs=0` y el `updated_at` sin moverse, la app está
+instalada y recibiendo el push pero la cuenta o el repo no está corriendo revisiones: se mira en
+`app.greptile.com` → Organization / Repositories (etiqueta `Open source`) y en Billing —saldo—, y no
+se desinstala nada.
 
 **CodeRabbit es consejero, no portero.** Se le deja revisar —`.coderabbit.yaml`, en español y en
 perfil `assertive`— y lo que diga se atiende, pero su check **no** es un contexto obligatorio:
