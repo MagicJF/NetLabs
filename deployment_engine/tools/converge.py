@@ -32,6 +32,7 @@ from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION
                       lab_from_comment, normalizar)
 
 import mapa
+import modelos
 import plano
 
 # Las áreas de RouterOS que el motor sabe leer por REST. Son las mismas que valida
@@ -454,50 +455,55 @@ def _lectura_tras_renombrar(node: dict, current: dict) -> dict:
 MARCA_DE_GESTION = "gestion"
 
 
-def _pata_gestion_ops(node: dict, interfaces: list | None) -> list[dict]:
-    """La llamada que deja la pata de gestión con el nombre de su panel y marcada.
+def _marcas_de_boca_ops(node: dict, interfaces: list | None) -> list[dict]:
+    """La llamada que deja cada boca del aparato presentándose por su designador.
 
-    La pata de gestión es una boca del aparato —la última de cobre—: se llama como el
-    panel la rotula (`ether8`), y el motor no la renombra. Que sea la de gestión se dice
-    en su `comment`, que es lo que un administrador escribe en el armario y lo que la
-    vista enseña en la columna Alias; así el nombre es uno solo y el aparato sigue
-    diciendo de dónde es cada cable.
+    El `comment` de una interfaz es lo que un administrador escribe en el armario y lo
+    que la vista enseña en la columna **Alias**: por eso es el sitio donde va el nombre
+    corto con el que se lee la boca en todo lo demás —`e3`, `s1`—, que es el mismo que
+    llevan su cable y su puente. Sin él la vista sólo podía numerar por `ifIndex`, y
+    `ether1` salía como 2 (el 1 es `lo`): un número que no es el del panel.
 
-    Dos correcciones caben aquí, y las dos se declararon alguna vez:
+    La pata de gestión lleva, además, su marca (`e8 gestion`): es la que dice que esa
+    boca no tiene red de laboratorio y por la que entra el motor (ADR 0049). Sin tilde a
+    propósito: el comentario viaja por SNMP como cadena de octetos, sin juego de
+    caracteres, y `gestión` llegaba a la vista como `gestiÃ³n`.
 
-    - **Devolver el nombre del panel** a una pata que un `apply` anterior renombró a
-      `mgmt` (ADR 0032, sustituida). Renombrar no cortó el acceso entonces porque la
-      dirección de gestión cuelga de la INTERFAZ y RouterOS la reapunta sola (medido
-      contra un CHR 7.25: tras el cambio, `/rest/ip/address` decía `interface=mgmt` y el
-      equipo seguía contestando); devolverla tampoco lo corta, por lo mismo.
-    - **Escribir la marca** si falta o dice otra cosa.
-
-    Se reconoce la pata por `default-name`, la marca de fábrica que el equipo conserva
-    aunque la interfaz se haya renombrado: es la única que sobrevive a una renombrada y
-    por eso la segunda pasada no vuelve a escribir nada. Una lectura que no exponga ese
-    campo no se adivina: sin `default-name` no hay llamada, en vez de tocar la interfaz
-    que no es. El nombre de fábrica lo da `management_interface_name`, que reconoce la
-    pata por su marca: con un aparato de catálogo, la primera interfaz sin `network` es
-    una boca libre, y tratarla como la de gestión se llevaría la marca a un puerto caído.
+    Se reconoce cada tarjeta por `default-name`, la marca de fábrica que sobrevive a una
+    renombrada: es lo que hace que la segunda pasada no escriba nada. Una lectura que no
+    exponga ese campo no se adivina —sin `default-name` no hay llamada— y una boca que no
+    pertenece a una familia del panel no lleva alias: no se inventa un designador.
     """
-    pata = _pata_de_gestion(node)
-    if pata is None:
-        return []
-    # `fabrica` es el nombre con el que nació la tarjeta y sirve para encontrarla; el
-    # nombre que debe tener es el de su panel (`deseado`), que sólo coincide con el de
-    # fábrica cuando el aparato no recorta tarjetas (`bocas: cableadas`).
-    fabrica = pata.get("default_name") or f"ether{pata['index'] + 1}"
-    deseado = pata.get("name") or fabrica
-    actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
-    if actual is None:
-        return []
-    # La renombrada no se hace aquí: va en la pasada de las bocas, que ordena todas las
-    # renombradas juntas para que ninguna tome un nombre que otra aún tiene puesto.
-    if str(actual.get("comment") or "") == MARCA_DE_GESTION:
-        return []
-    return [{"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
-             "body": {"comment": MARCA_DE_GESTION},
-             "effect": f"la pata de gestión {deseado} queda marcada como gestión"}]
+    gestion = _pata_de_gestion(node)
+    ops: list[dict] = []
+    for iface in node.get("interfaces") or []:
+        fabrica = iface.get("default_name")
+        if iface is gestion:
+            # Un nodo montado a mano puede no traerlos: la marca `management` basta para
+            # saber cuál es y cuál es su nombre de panel.
+            fabrica = fabrica or management_interface_name(node)
+        if not fabrica:
+            continue
+        deseado = iface.get("name") or fabrica
+        try:
+            designador = modelos.designador_de_boca(deseado)
+        except ValueError:
+            # Una tarjeta que no es de una familia del panel no lleva alias inventado; la
+            # pata de gestión, en cambio, se marca igual: es la puerta por la que se entra.
+            designador = ""
+            if iface is not gestion:
+                continue
+        # La pata de gestión dice las dos cosas en el mismo campo: qué boca es y que no
+        # es del laboratorio. Las demás, sólo su designador.
+        marca = (f"{designador} {MARCA_DE_GESTION}".strip() if iface is gestion
+                 else designador)
+        actual = next((i for i in interfaces or [] if i.get("default-name") == fabrica), None)
+        if actual is None or str(actual.get("comment") or "") == marca:
+            continue
+        ops.append({"method": "PATCH", "path": f"/rest/interface/{actual['.id']}",
+                    "body": {"comment": marca},
+                    "effect": f"la boca {deseado} se presenta como {marca!r}"})
+    return ops
 
 
 # ---------------------------------------------------------------------------
@@ -608,18 +614,17 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
                     "body": {"name": node["name"]},
                     "effect": f"identidad del router -> {node['name']}"})
 
-    # La pata de gestión conserva el nombre de su panel y se marca en el `comment`
-    # (ADR 0049). Va aquí, junto a la identidad y ANTES del corte de las áreas
-    # declaradas, por el mismo motivo: un switch con `configure: {}` también tiene pata
-    # de gestión y también se marca. No toca ninguna llamada más —ninguna referencia a
-    # `ether{N}` es la de gestión—, así que el orden no depende de las áreas: ni el
-    # nombre ni la marca mueven la dirección.
+    # Cada boca se presenta en la vista por su designador del panel (`e3`, `s1`) y la
+    # pata de gestión, además, por su marca (`e8 gestion`, ADR 0049). Va aquí, junto a la
+    # identidad y ANTES del corte de las áreas declaradas, por el mismo motivo: un switch
+    # con `configure: {}` también tiene bocas y también las marca. No toca ninguna
+    # llamada más —el alias no mueve una dirección ni un puente—, así que el orden no
+    # depende de las áreas.
     #
-    # Y va también ANTES de renombrar las bocas: si un apply viejo la dejó en `mgmt`, la
-    # tarjeta ocupa un nombre que una boca puede querer para sí, y devolverla primero a
-    # su nombre de panel libera el suyo; al revés, las dos renombradas se pisan y el
-    # equipo no termina de configurarse.
-    ops += _pata_gestion_ops(node, current.get("interfaces") or [])
+    # Se busca cada tarjeta por su `default-name`, no por su nombre de hoy, así que el
+    # alias puede escribirse antes o después de la renombrada de las bocas: el resultado
+    # es el mismo y no depende de en qué orden hayan corrido los `apply` anteriores.
+    ops += _marcas_de_boca_ops(node, current.get("interfaces") or [])
 
     # Cada boca con el nombre que su aparato le da de verdad. Va aquí, junto a la
     # identidad y ANTES del corte de las áreas: un switch con `configure: {}` también
