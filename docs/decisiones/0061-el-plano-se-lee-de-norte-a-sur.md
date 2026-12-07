@@ -15,7 +15,16 @@ El plano de un laboratorio se compone en dos ejes, y cada uno tiene su regla:
    el final de su propio cable.
 
 La distancia es una función del laboratorio, no del dibujo: se cuenta una vez, recorriendo el
-grafo de redes y aparatos desde la red declarada como salida, y se guarda en cada área.
+grafo de redes y aparatos desde las redes declaradas como salida, y se guarda en cada área.
+
+**Con varias salidas no se elige una: se mide contra todas y vale la más corta.** Hay
+laboratorios con más de una —`f` declara `ny_salida` y `tk_salida`, una por sede—, y cada sede
+se asoma a la suya. La distancia de un área es el **mínimo** de sus distancias a cada salida
+declarada, que es lo que sale de recorrer el grafo una sola vez desde todas ellas a la vez. No
+se toma una raíz —la sede lejana contaría saltos que no da, porque su tráfico no vuelve por la
+salida de la otra—, ni se suman, ni se toma la mayor: un área con dos caminos a internet no
+está dos veces lejos, está tan cerca como su salida más cercana; y quedarse con la mayor
+hundiría en una banda honda algo que ya está fuera.
 
 ## Por qué
 
