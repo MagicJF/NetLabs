@@ -3,8 +3,18 @@
 # Sirve de banco de pruebas del alta de invitados Linux: seis puestos iguales
 # —mismo tipo, misma memoria, mismo disco, misma reserva— de los que **tres
 # llevan el agente de la vista y tres no**. La diferencia entre los dos grupos
-# es, exactamente, lo que cuesta instalar el agente por equipo, que es el paso
-# caro del `apply` en frío.
+# no es el coste de instalar el agente, sino el de tener un puesto con agente
+# puesto **y ya visto** por la vista: la instalación que hace el interior del
+# invitado más la espera, con su tope, a que pase el poll de configuración de la
+# vista —hasta una hora de fábrica—. Las dos cosas van en la misma cuenta porque
+# una no se puede dar por hecha sin la otra: un agente instalado que la vista no
+# ve no está desplegado, y el motor lo trata como un fallo.
+#
+# Por eso lo que este banco mide es el **tiempo total de convergencia** del
+# `apply` en frío, que es el número con el que se decide si un alta cabe en un
+# turno. Separar la instalación de la detección pide cronometrar el paso del
+# interior del invitado, que es una medida de otro banco: aquí no se finge que
+# la diferencia entre grupos sea sólo la instalación.
 #
 # Se despliega entero, se cronometra, y se destruye: el número que interesa es
 # el del alta, no el estado final. Por eso el laboratorio se queda declarado

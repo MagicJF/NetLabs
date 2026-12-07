@@ -85,3 +85,18 @@ Address spaces: `10.100.0.0/16`
 Configured areas: `addresses`, `agente`, `dhcp_server`, `services`, `snmp`, `users`.
 
 <!-- netlabs:end -->
+
+## Lo que la cifra mide
+
+El `apply` en frío se cronometra entero, y ese total es el número del banco: el **tiempo
+de convergencia** de seis puestos Linux y sus dos equipos de red, que es lo que cuesta
+tener el laboratorio desplegado y mirado, no lo que cuesta crear seis invitados.
+
+La diferencia entre los dos grupos de puestos no es el coste de instalar el agente. Un
+puesto con el área `agente` encendida paga dos cosas: la instalación que hace su interior
+y la espera, con tope, a que pase el *poll* de configuración de la vista —de fábrica, una
+hora— para que la ficha lo sondee por dentro. El motor no da por desplegado un agente que
+la vista no ve: esa espera agotada es un fallo del `apply`, así que viaja en el mismo
+total. Restar los dos grupos da lo que cuesta pasar de un puesto sin agente a uno con
+agente puesto **y visto**; para la instalación sola hay que cronometrar el paso del
+interior del invitado, que es otro banco.
