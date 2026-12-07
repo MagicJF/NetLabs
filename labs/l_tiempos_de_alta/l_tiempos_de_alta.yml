@@ -1,0 +1,127 @@
+# El laboratorio que se despliega para medir, no para enseñar nada.
+#
+# Sirve de banco de pruebas del alta de invitados Linux: seis puestos iguales
+# —mismo tipo, misma memoria, mismo disco, misma reserva— de los que **tres
+# llevan el agente de la vista y tres no**. La diferencia entre los dos grupos
+# no es el coste de instalar el agente, sino el de tener un puesto con agente
+# puesto **y ya visto** por la vista: la instalación que hace el interior del
+# invitado más la espera, con su tope, a que pase el poll de configuración de la
+# vista —hasta una hora de fábrica—. Las dos cosas van en la misma cuenta porque
+# una no se puede dar por hecha sin la otra: un agente instalado que la vista no
+# ve no está desplegado, y el motor lo trata como un fallo.
+#
+# Por eso lo que este banco mide es el **tiempo total de convergencia** del
+# `apply` en frío, que es el número con el que se decide si un alta cabe en un
+# turno. Separar la instalación de la detección pide cronometrar el paso del
+# interior del invitado, que es una medida de otro banco: aquí no se finge que
+# la diferencia entre grupos sea sólo la instalación.
+#
+# Se despliega entero, se cronometra, y se destruye: el número que interesa es
+# el del alta, no el estado final. Por eso el laboratorio se queda declarado
+# aquí —un banco de medidas que no se puede repetir no mide nada— y por eso no
+# tiene servicios ni adornos que no hagan falta.
+#
+# Lleva un switch porque un router no conmuta: seis puestos en la misma red no
+# pueden colgar de seis bocas de `rte1` (sería un switch disfrazado). El router
+# tiene una sola pata en el dominio de difusión y el que reparte el cable es
+# `swc1`, como en cualquier laboratorio con más de dos puestos por red.
+
+lab: l_tiempos_de_alta
+
+address_spaces:
+  - 10.100.0.0/16
+
+networks:
+  - name: banco
+    address: 10.100.1.0/24
+
+nodes:
+  - role: rte1
+    type: router
+    stage: 1
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: [banco]
+    address: 10.100.1.1/24
+    configure:
+      addresses:
+        - {network: banco, address: 10.100.1.1/24}
+      dhcp_server:
+        - {network: banco, pool: 10.100.1.100-10.100.1.199, gateway: 10.100.1.1}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # El que conmuta: una boca al router y una por puesto.
+  - role: swc1
+    type: switch
+    stage: 2
+    after: [rte1]
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: [banco, banco, banco, banco, banco, banco, banco]
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      services: {www: true}
+      snmp: {enabled: true}
+
+  # Los tres primeros: con agente de la vista. Es lo que se mide.
+  - role: wsp1
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.50
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp2
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.51
+    configure:
+      agente: {enabled: true}
+
+  - role: wsp3
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.52
+    configure:
+      agente: {enabled: true}
+
+  # Los tres últimos: sin agente. La diferencia con los de arriba es el coste
+  # de instalarlo, con el resto del alta igual.
+  - role: wsp4
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.53
+
+  - role: wsp5
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.54
+
+  - role: wsp6
+    type: workstation
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [banco]
+    address: dhcp
+    reserve: 10.100.1.55
+
+cables:
+  - rte1:1 -> swc1:1
+  - swc1:2 -> wsp1:1
+  - swc1:3 -> wsp2:1
+  - swc1:4 -> wsp3:1
+  - swc1:5 -> wsp4:1
+  - swc1:6 -> wsp5:1
+  - swc1:7 -> wsp6:1
+  # la última boca de cobre de cada aparato se queda sin cable: es la de gestión
