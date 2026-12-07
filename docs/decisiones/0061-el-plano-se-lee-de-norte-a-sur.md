@@ -79,8 +79,8 @@ un ADR y un `git log`.
   desplazar. Un plano que hay que recorrer con el dedo no se lee de un vistazo, y el de `k` es
   hoy una tira de 1044 px de alto.
 - **Dibujar `m` a mano.** El plano se genera del laboratorio; escribir a mano lo generado deja
-  dos verdades y la herramienta sobrescribe la una (§3.3). El problema no es de `m`: es de la
-  regla con la que se dibuja cualquier laboratorio.
+  dos verdades y la herramienta sobrescribe la una (`AGENTS.md` §3.3). El problema no es de
+  `m`: es de la regla con la que se dibuja cualquier laboratorio.
 - **Cambiar sólo el laboratorio** —mover el tránsito a su propio `/30`, meter la sala de
   servidores dentro del `/16` de la oficina— para que el motor viejo lo componga mejor. Sirve
   para un dibujo y no cambia la regla; el siguiente laboratorio vuelve al mismo sitio.
