@@ -126,16 +126,26 @@ def comprobar_estructura() -> list[str]:
         if not carpeta.is_dir():
             errores.append(f"labs/{carpeta.name}: no es una carpeta de laboratorio")
             continue
-        # La declaración, su página y su plano suelto: nada más. El plano va en los dos
-        # sitios a propósito —en la página se lee y se ve en el diff; el `.svg` se abre y
-        # se comparte por sí solo, y es el fondo que usa el mapa de la vista—.
-        permitidos = {f"{carpeta.name}.yml", f"{carpeta.name}.md",
-                      f"{carpeta.name}-topologia.svg"}
+        # La declaración, su página y sus dibujos: nada más. Un dibujo se llama como su
+        # laboratorio y dice qué enseña (`<lab>-topologia.svg`); la página lo enseña con
+        # una imagen que apunta a él y nunca con el SVG escrito dentro, porque GitHub no
+        # pinta SVG en línea: la página se abriría sin dibujo justo donde se lee.
+        permitidos = {f"{carpeta.name}.yml", f"{carpeta.name}.md"}
         for dentro in sorted(carpeta.iterdir()):
-            if dentro.name not in permitidos:
+            dibujo = (dentro.name.startswith(f"{carpeta.name}-")
+                      and dentro.suffix == ".svg" and dentro.is_file())
+            if dentro.name not in permitidos and not dibujo:
                 errores.append(f"labs/{carpeta.name}/{dentro.name}: un laboratorio sólo "
-                               f"declara {carpeta.name}.yml, su {carpeta.name}.md y su "
-                               f"{carpeta.name}-topologia.svg")
+                               f"declara {carpeta.name}.yml, su {carpeta.name}.md y sus "
+                               f"dibujos {carpeta.name}-*.svg")
+        pagina = carpeta / f"{carpeta.name}.md"
+        if pagina.exists():
+            # Y lo que la página enseña existe: una imagen que apunta a un dibujo que
+            # falta deja un hueco en el navegador y nadie se entera leyendo el Markdown.
+            for dibujo in re.findall(r"!\[[^\]]*\]\(([^)]+\.svg)\)", pagina.read_text()):
+                if not (carpeta / dibujo).exists():
+                    errores.append(f"labs/{carpeta.name}/{pagina.name}: enseña {dibujo}, "
+                                   f"que no existe")
         if not (carpeta / f"{carpeta.name}.yml").exists():
             errores.append(f"labs/{carpeta.name}: falta {carpeta.name}.yml")
 

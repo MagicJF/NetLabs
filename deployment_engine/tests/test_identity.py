@@ -1312,20 +1312,21 @@ class Documentacion(unittest.TestCase):
                          identity.render_docs(laboratorio(), entorno()))
 
     def test_la_pagina_lleva_el_plano_dentro(self):
-        """El plano va dentro de la página, como SVG en texto, y no al lado.
+        """El plano se ve en la página: apunta a su `.svg` suelto, escrito en la misma pasada.
 
-        Es código generado: entra en el mismo diff que la declaración y no deja ficheros
-        de imagen que se puedan quedar viejos junto al `.md` (la carpeta de un
-        laboratorio sólo declara su `.yml` y su `.md`).
+        Estuvo escrito dentro, como SVG en texto, para que cupiera en el diff y para no
+        dejar imágenes junto al `.md`. GitHub no pinta SVG en línea —lo sanea y lo
+        borra—, así que la página se abría sin plano justo donde se lee el repositorio.
+        Ahora apunta a su fichero, que ya existe, que sale del MISMO dibujo en la MISMA
+        pasada (`docs.escribir_plano`) y que `docs --check` compara: no hay dos verdades
+        y no hay una imagen que se pueda quedar vieja sin que la página también lo esté.
         """
         lab = laboratorio()
         texto = identity.render_docs(lab, entorno())
-        # El dibujo está en la página, entero y sacado de la declaración.
-        self.assertIn(plano.plano(lab, "topologia"), texto)
-        # Uno, y sólo uno: la página lleva su plano y ningún otro dibujo.
-        self.assertEqual(texto.count("<svg"), 1)
-        # Y no hay ningún fichero de imagen al que apuntar.
-        self.assertNotIn("-topologia.svg", texto)
+        # La página enseña el plano de su laboratorio, por su nombre, y no otro.
+        self.assertIn(f"![Plano de {lab['lab']}]({lab['lab']}-topologia.svg)", texto)
+        # Ni SVG en línea —que GitHub borra— ni una segunda imagen que discrepue.
+        self.assertEqual(texto.count("<svg"), 0)
         self.assertNotIn("-topologia.png", texto)
         self.assertIn(">Topología<", texto.replace("### Topología", ">Topología<"))
         # Un solo dibujo: dos planos del mismo dato acababan discrepando entre sí.

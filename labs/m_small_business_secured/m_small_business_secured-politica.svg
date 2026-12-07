@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="430" viewBox="0 0 720 430" role="img" aria-label="La cadena física del laboratorio y la lista ordenada de fwe1">
+<rect width="720" height="430" fill="#ffffff"/>
+<text x="360" y="24" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#0f172a">Three zones, one device in the middle, and one ordered list</text>
+<rect x="20" y="54" width="130" height="54" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="85" y="76" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="650" fill="#0f172a">Internet</text>
+<text x="85" y="92" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10" font-weight="400" fill="#64748b">172.30.80.0/24</text>
+<line x1="150" y1="81" x2="186" y2="81" stroke="#94a3b8" stroke-width="1.7"/>
+<text x="168" y="72" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9" font-weight="400" fill="#64748b">e1</text>
+<rect x="186" y="54" width="104" height="54" rx="8" fill="#ffffff" stroke="#7c4dff" stroke-width="1.5"/>
+<text x="238" y="76" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="650" fill="#0f172a">rte1</text>
+<text x="238" y="92" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10" font-weight="400" fill="#64748b">the door</text>
+<line x1="290" y1="81" x2="322" y2="81" stroke="#94a3b8" stroke-width="1.7"/>
+<text x="306" y="72" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9" font-weight="400" fill="#64748b">transit</text>
+<rect x="322" y="44" width="150" height="74" rx="8" fill="#fdf0f1" stroke="#d93f4c" stroke-width="1.5"/>
+<text x="397" y="68" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#a41b26">fwe1</text>
+<text x="397" y="86" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="600" fill="#a41b26">the policy</text>
+<text x="397" y="103" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="400" fill="#7f1d1d">every refusal is logged</text>
+<line x1="472" y1="70" x2="512" y2="58" stroke="#94a3b8" stroke-width="1.7"/>
+<text x="492" y="52" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9" font-weight="400" fill="#64748b">s1</text>
+<line x1="472" y1="92" x2="512" y2="120" stroke="#94a3b8" stroke-width="1.7"/>
+<text x="492" y="122" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9" font-weight="400" fill="#64748b">e2</text>
+<rect x="512" y="26" width="188" height="64" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+<text x="606" y="48" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="650" fill="#1b5fa8">Office</text>
+<text x="606" y="64" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10" font-weight="400" fill="#1b5fa8">10.111.10.0/24</text>
+<text x="606" y="80" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="400" fill="#64748b">wsp1 … wsp6</text>
+<rect x="512" y="104" width="188" height="64" rx="8" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+<text x="606" y="126" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="650" fill="#0f766e">Server room</text>
+<text x="606" y="142" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10" font-weight="400" fill="#0f766e">10.112.0.0/24</text>
+<text x="606" y="158" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9.5" font-weight="400" fill="#64748b">svs1 · one cable</text>
+<rect x="20" y="190" width="680" height="224" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="38" y="214" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#334155">fwe1's list — read top to bottom, the first match wins</text>
+<text x="44" y="246" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
+<text x="64" y="246" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">what comes back (established, related)</text>
+<text x="682" y="246" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">free</text>
+<text x="44" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
+<text x="64" y="270" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">office → server room, tcp 445 and 80</text>
+<text x="682" y="270" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">files, intranet</text>
+<text x="44" y="294" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
+<text x="64" y="294" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">office → internet</text>
+<text x="682" y="294" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">the company works</text>
+<text x="44" y="318" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
+<text x="64" y="318" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">server room → internet</text>
+<text x="682" y="318" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">patches and DNS</text>
+<text x="44" y="342" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#b91c1c">✗</text>
+<text x="64" y="342" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">server room → office</text>
+<text x="682" y="342" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#b91c1c">lateral movement</text>
+<text x="44" y="366" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#b91c1c">✗</text>
+<text x="64" y="366" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">internet → anything</text>
+<text x="682" y="366" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#b91c1c">the world</text>
+<text x="44" y="390" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#b91c1c">✗</text>
+<text x="64" y="390" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">everything else</text>
+<text x="682" y="390" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#b91c1c">—</text>
+<text x="38" y="402" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10" font-weight="400" fill="#64748b">✓ allowed by a rule      ✗ refused, and the refusal is logged</text>
+</svg>
