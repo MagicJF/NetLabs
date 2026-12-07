@@ -224,6 +224,72 @@ def comprobar_espacios(env) -> list[str]:
     return errores
 
 
+RESOLUTOR = re.compile(r"^\s*nameserver\s+(\S+)", re.MULTILINE)
+
+
+def _resolutores_declarados(node: dict) -> list[tuple[str, str]]:
+    """Las direcciones que un nodo escribe como resolutor, con el fichero donde van.
+
+    Un host estático no aprende el resolutor por DHCP: lo escribe a mano, y por eso es
+    el único número de un laboratorio que nadie deriva. Se lee lo que el fichero dice
+    escribir —no una clave nueva del vocabulario que ningún laboratorio usa—, porque el
+    error está justo ahí: en el texto que alguien copió de otro laboratorio.
+    """
+    encontrados = []
+    for fichero in (node.get("configure") or {}).get("files") or []:
+        if not isinstance(fichero, dict):
+            continue
+        for direccion in RESOLUTOR.findall(str(fichero.get("content") or "")):
+            encontrados.append((str(fichero.get("path") or "?"), direccion))
+    return encontrados
+
+
+def comprobar_resolutores(env) -> list[str]:
+    """Un resolutor escrito a mano tiene que ser la puerta de una red de su nodo.
+
+    Es el número que se equivoca quien copia un laboratorio de otro: apuntado a una
+    dirección que ningún equipo del laboratorio tiene, el host no resuelve y la avería
+    se lee tres capas más abajo como «no hay salida». Una dirección fuera de los
+    espacios del laboratorio se deja en paz: entonces no es del laboratorio —es de la
+    salida, que es del sitio—, y `comprobar_espacios` ya vigila que nadie la pise.
+    """
+    errores = []
+    for _, (ruta, crudo) in laboratorios().items():
+        try:
+            lab = identity.normalizar(crudo)
+            espacios = [ipaddress.ip_network(e) for e in lab.get("address_spaces") or []]
+        except (identity.LabError, ValueError):
+            # Un laboratorio que no se puede leer ya lo cuenta `comprobar_declaraciones`;
+            # repetirlo aquí sólo añadiría un segundo mensaje para el mismo fallo.
+            continue
+        for node in lab.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            resolutores = _resolutores_declarados(node)
+            if not resolutores:
+                continue
+            try:
+                puertas = {identity._gateway_for(lab, red)
+                           for _, red in identity.patas_declaradas(node)}
+            except (identity.LabError, KeyError):
+                continue
+            for camino, direccion in resolutores:
+                try:
+                    escrita = ipaddress.ip_address(direccion)
+                except ValueError:
+                    errores.append(f"{ruta.relative_to(RAIZ)}: {node.get('role')!r} escribe en "
+                                   f"{camino} el resolutor {direccion!r}, que no es una dirección")
+                    continue
+                if not any(escrita in espacio for espacio in espacios):
+                    continue
+                if str(escrita) not in puertas:
+                    errores.append(
+                        f"{ruta.relative_to(RAIZ)}: {node.get('role')!r} resuelve contra "
+                        f"{direccion} ({camino}), que no es la puerta de ninguna de sus redes "
+                        f"({', '.join(sorted(puertas)) or 'ninguna'}): la consulta no llega")
+    return errores
+
+
 def comprobar_letras(env) -> list[str]:
     """Dos laboratorios no pueden compartir letra: la letra va dentro del nombre de cada cable.
 
@@ -456,6 +522,7 @@ def ejecutar() -> int:
         ("YAML válido y sin claves duplicadas", lambda: comprobar_yaml()),
         ("declaraciones del vocabulario cerrado", lambda: comprobar_declaraciones(env)),
         ("espacios de direcciones disjuntos", lambda: comprobar_espacios(env)),
+        ("resolutores escritos a mano", lambda: comprobar_resolutores(env)),
         ("letras de laboratorio distintas", lambda: comprobar_letras(env)),
         ("documentación generada al día", lambda: comprobar_documentacion(env)),
         ("números de ADR sin repetir", comprobar_decisiones),

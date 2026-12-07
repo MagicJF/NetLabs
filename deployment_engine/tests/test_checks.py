@@ -184,5 +184,59 @@ class LasDeclaracionesDeLosLaboratorios(unittest.TestCase):
         self.assertEqual(self.comprobar(etapa=2), [])
 
 
+class ElResolutorDeUnHostEstatico(unittest.TestCase):
+    """Un host estático escribe su resolutor a mano, y por eso se equivoca.
+
+    Es el número que se queda pegado cuando un laboratorio se copia de otro: apunta a
+    una dirección que ningún equipo del laboratorio tiene, la consulta sale por donde no
+    hay nadie y la avería se lee como «no hay salida» tres capas más abajo. La prueba
+    demuestra que `check` lo ve sin hipervisor, antes de que el despliegue lo esconda.
+    """
+
+    def comprobar(self, resolutor):
+        lab = {
+            "lab": "m_zona",
+            "address_spaces": ["10.51.0.0/16", "10.52.0.0/24"],
+            "networks": [{"name": "oficina", "address": "10.51.10.0/24"},
+                         {"name": "sala", "address": "10.52.0.0/24"}],
+            "nodes": [
+                {"role": "fwe1", "type": "router", "stage": 1, "after": [],
+                 "resources": {"cores": 1, "memory": 256, "disk": 1},
+                 "networks": ["oficina", "sala"],
+                 "configure": {"addresses": [{"network": "oficina", "address": "10.51.10.1/24"},
+                                             {"network": "sala", "address": "10.52.0.1/24"}]}},
+                {"role": "svs1", "type": "server", "stage": 2, "after": ["fwe1"],
+                 "resources": {"cores": 1, "memory": 512, "disk": 4},
+                 "networks": ["sala"], "address": "10.52.0.11/24",
+                 "configure": {"files": [{"path": "/etc/resolv.conf",
+                                          "content": f"nameserver {resolutor}\n"}]}},
+            ],
+            "cables": ["fwe1:2 -> svs1:1"],
+        }
+        rutas = {"m_zona": (RAIZ / "labs" / "m_zona" / "m_zona.yml", lab)}
+        with mock.patch.object(checks, "laboratorios", return_value=rutas):
+            return checks.comprobar_resolutores(entorno())
+
+    def test_un_resolutor_que_no_es_la_puerta_de_la_red_del_nodo_se_rechaza(self):
+        # 10.51.20.1 cae en el espacio del laboratorio y no es puerta de ninguna red de
+        # svs1: es el número que quedó de copiar otro laboratorio.
+        errores = self.comprobar("10.51.20.1")
+        self.assertTrue(any("no es la puerta de ninguna de sus redes" in e for e in errores),
+                        errores)
+
+    def test_la_puerta_de_la_red_del_nodo_pasa(self):
+        self.assertEqual(self.comprobar("10.52.0.1"), [])
+
+    def test_la_puerta_de_otra_red_del_mismo_laboratorio_se_rechaza(self):
+        # La puerta de la oficina existe, pero svs1 no está en la oficina: llegar a ella
+        # no es resolver, y por eso no se acepta por el hecho de que sea una dirección viva.
+        errores = self.comprobar("10.51.10.1")
+        self.assertTrue(any("10.51.10.1" in e for e in errores), errores)
+
+    def test_un_resolutor_de_fuera_del_laboratorio_se_deja_en_paz(self):
+        # 1.1.1.1 no es del laboratorio: es de fuera, y ahí `check` no tiene nada que decir.
+        self.assertEqual(self.comprobar("1.1.1.1"), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
