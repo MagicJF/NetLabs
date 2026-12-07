@@ -86,3 +86,28 @@ Address spaces: `10.100.0.0/16`
 Configured areas: `addresses`, `agente`, `dhcp_server`, `dns`, `nat`, `routes`, `services`, `snmp`, `users`.
 
 <!-- netlabs:end -->
+
+## Lo aprendido ejecutándolo
+
+- **El alta en frío de ocho invitados tardó 18 min 38 s** (7-dic-2026, `apply` desde
+  cero: un router, un switch y seis puestos). El segundo `apply` tardó **90 s** y dijo
+  `changed=0`: lo caro no es el estado, es la primera vez.
+- **Casi todo el tiempo es `apt` dentro del puesto, no crear el invitado.** Por cada
+  puesto con agente, el paso del repositorio —que incluye el `apt-get update` completo
+  que necesita un contenedor recién nacido, porque no trae ningún índice— tardó entre
+  **200 y 240 s**, y los paquetes del agente **24 s** más. Son **~4 min 25 s por puesto**,
+  y con tres puestos con agente eso son **13 min de los 18**: el 70% del alta.
+- **El puesto sin agente no paga nada de eso.** Los tres sin agente sólo pagan creación,
+  arranque y su configuración básica: el banco existe para que esa diferencia se pueda
+  medir en vez de suponer.
+- **La primera pasada del banco murió a los 7 min 47 s**: sin salida a la red pública el
+  invitado no resuelve `deb.debian.org`, el `apt-get install` de `curl`/`gpg` no tiene de
+  dónde, y el comando vuelve `Killed`. Un banco de pruebas sin puerta no mide el alta, mide
+  el fallo. La salida va por la boca 2 de `rte1` (172.30.70.0/24) y desde ahí se mide.
+
+Lo que esto deja escrito para la decisión: **el objetivo no es crear invitados más rápido
+—son segundos— sino que un invitado recién nacido no tenga que bajar el índice de Debian
+entero para instalar tres paquetes.** Las dos formas de quitarlo de en medio son un espejo
+local de Debian (o de los paquetes que se usan) y una imagen base que ya traiga `curl`,
+`ca-certificates` y `gnupg`; la plantilla con el agente dentro ahorra además los 24 s de
+paquetes, pero a cambio hay que reconstruirla con cada versión.
