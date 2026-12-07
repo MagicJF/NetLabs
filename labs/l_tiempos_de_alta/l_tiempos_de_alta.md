@@ -1,8 +1,9 @@
 # Laboratorio `l_tiempos_de_alta`
 
-El banco de medidas del alta: siete puestos Linux iguales —cuatro con el agente de
-la vista, tres sin— y un router que les da dirección. Lo que se mide es el `apply`
-en frío; lo aprendido, debajo de la tabla.
+El banco de medidas del alta: seis puestos Linux iguales —tres con el agente de
+la vista, tres sin—, un switch que los cuelga y un router que les da dirección.
+Lo que se mide es el `apply` en frío entero —el tiempo total de convergencia—; lo
+que esa cifra incluye, y lo que no, está debajo de la tabla.
 
 La tabla se genera con `./netlabs docs` y no se edita a mano: sale de la declaración.
 
