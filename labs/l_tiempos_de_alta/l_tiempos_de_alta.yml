@@ -13,8 +13,8 @@
 #
 # Lleva un switch porque un router no conmuta: seis puestos en la misma red no
 # pueden colgar de seis bocas de `rte1` (sería un switch disfrazado). El router
-# tiene una sola pata en el dominio de difusión y el que reparte el cable es
-# `swc1`, como en cualquier laboratorio con más de dos puestos por red.
+# tiene una pata en la salida y otra en el dominio de difusión; el que reparte el
+# cable es `swc1`, como en cualquier laboratorio con más de dos puestos por red.
 
 lab: l_tiempos_de_alta
 
@@ -22,6 +22,9 @@ address_spaces:
   - 10.100.0.0/16
 
 networks:
+  # La puerta a la red pública: sin ella los puestos no pueden bajar un paquete, y
+  # medio alta de un invitado Linux es bajar paquetes (el agente, entre otros).
+  - {name: salida_wan, address: 172.30.70.0/24, title: Internet, shape: cloud, exit: true}
   - name: banco
     address: 10.100.1.0/24
 
@@ -30,11 +33,17 @@ nodes:
     type: router
     stage: 1
     resources: {cores: 2, memory: 512, disk: 1}
-    networks: [banco]
-    address: 10.100.1.1/24
+    networks: [salida_wan, banco]
+    address: 172.30.70.2/24
     configure:
       addresses:
+        - {network: salida_wan, address: 172.30.70.2/24}
         - {network: banco, address: 10.100.1.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 172.30.70.1}
+      nat:
+        - {out: salida_wan}
+      dns: {enabled: true}
       dhcp_server:
         - {network: banco, pool: 10.100.1.100-10.100.1.199, gateway: 10.100.1.1}
       users:
@@ -107,7 +116,7 @@ nodes:
     reserve: 10.100.1.55
 
 cables:
-  - rte1:1 -> swc1:1
+  - rte1:2 -> swc1:1
   - swc1:2 -> wsp1:1
   - swc1:3 -> wsp2:1
   - swc1:4 -> wsp3:1
