@@ -1343,11 +1343,26 @@ class ElPlanoSueltoAlLadoDeLaPagina(unittest.TestCase):
             self.assertFalse((carpeta / f"{carpeta.name}-topologia.svg").exists())
 
     def test_el_fichero_lleva_el_mismo_dibujo_que_la_pagina(self):
+        """La página apunta a su dibujo, y el dibujo es el que se declara.
+
+        Antes se comparaba el `.svg` con el bloque escrito dentro de la página; ahora la
+        página lo enseña con una imagen que apunta a ese fichero —GitHub no pinta SVG en
+        línea—, así que lo que hay que comprobar es que apunta al suyo y que el suyo es
+        el que sale hoy de la declaración. Si los dos no coinciden, el que se ve en el
+        navegador es el viejo.
+        """
         for nombre in todos_los_laboratorios():
-            pagina = (RAIZ / "labs" / nombre / f"{nombre}.md").read_text()
-            dentro = pagina.split("<svg", 1)[1].split("</svg>", 1)[0]
-            fichero = (RAIZ / "labs" / nombre / f"{nombre}-topologia.svg").read_text()
-            self.assertEqual("<svg" + dentro + "</svg>", fichero.rstrip("\n"), nombre)
+            carpeta = RAIZ / "labs" / nombre
+            pagina = (carpeta / f"{nombre}.md").read_text()
+            self.assertIn(f"![Plano de {nombre}]({nombre}-topologia.svg)", pagina, nombre)
+            # La parte generada no lleva SVG en línea —GitHub lo borra—: lo que hay
+            # escrito a mano entre los marcadores es prosa, y también se dibuja por
+            # fichero.
+            generado = pagina.split("<!-- netlabs:begin", 1)[-1].split("<!-- netlabs:end", 1)[0]
+            self.assertNotIn("<svg", generado, f"{nombre}: SVG en línea, que GitHub no pinta")
+            fichero = (carpeta / f"{nombre}-topologia.svg").read_text()
+            self.assertEqual(plano.plano(laboratorio(nombre), "topologia").rstrip("\n"),
+                             fichero.rstrip("\n"), nombre)
 
 
 class LasSalidasDeCadaSede(unittest.TestCase):

@@ -3768,20 +3768,22 @@ def render_docs(lab: dict, env: dict) -> str:
     lines = [DOC_BEGIN, "", f"## {lab['lab']}"]
     lines.append("Address spaces: " + ", ".join(f"`{s}`" for s in lab["address_spaces"]))
     if lab.get("networks"):
-        # El dibujo es código, no una imagen: se ve en el visor de Markdown y se puede
-        # leer y comparar como cualquier otra línea del documento.
-        # El plano va escrito aquí dentro, como SVG en texto: se lee y se compara como
-        # cualquier otra línea del documento, y el diff del commit enseña exactamente qué
-        # cambió en el dibujo cuando cambia la declaración. Va además como fichero suelto
-        # (`docs.escribir_plano`), del mismo dibujo y en la misma pasada, para poder
-        # abrirlo y compartirlo por sí solo y para servir de fondo al mapa de la vista.
-        import plano  # noqa: PLC0415  (los módulos viven en tools/)
+        # El plano se enseña apuntando a su fichero suelto, no escrito aquí dentro.
+        # Estuvo dentro, como SVG en texto, con dos razones: compararlo en el diff y no
+        # dejar imágenes al lado de la página. La primera sigue en pie —el `.svg` se
+        # versiona y su diff enseña qué cambió en el dibujo—; la segunda resultó falsa
+        # donde de verdad se lee: GitHub no pinta SVG en línea (lo sanea y lo borra), así
+        # que la página se abría sin plano para todo el que la mirara en el repositorio.
+        # Apuntar al `.svg` —que ya existe y lo escribe `docs.escribir_plano` desde el
+        # mismo dibujo, en la misma pasada— se ve en GitHub, en el visor de VS Code y en
+        # cualquier navegador, y no crea una segunda verdad: es el mismo dibujo.
         # Un solo plano. Hubo dos —topología y cableado— y el de cableado lo dibujaba
         # otro motor, plano y antiguo: enseñaba los mismos equipos, los mismos puertos
         # y las mismas direcciones, pero con otra colocación, y quien abría el
         # documento veía dos dibujos que no coincidían. El bueno es este, que ya dibuja
         # un símbolo por equipo y una línea por cable con el puerto de cada punta.
-        lines += ["", "### Topología", "", plano.plano(lab, "topologia"), "",
+        lines += ["", "### Topología", "",
+                  f"![Plano de {lab['lab']}]({lab['lab']}-topologia.svg)", "",
                   _pie_plano(True)]
     lines += ["", "### Networks", "", "| network | address |", "| --- | --- |"]
     for net in lab["networks"]:

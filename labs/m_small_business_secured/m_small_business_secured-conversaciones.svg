@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="330" viewBox="0 0 720 330" role="img" aria-label="Tres conversaciones y dónde termina cada una">
+<rect width="720" height="330" fill="#ffffff"/>
+<text x="360" y="24" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#0f172a">Three conversations, and the rule that decides each one</text>
+<rect x="20" y="46" width="110" height="54" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+<text x="75" y="70" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#1b5fa8">a desk</text>
+<text x="75" y="86" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">wsp1</text>
+<rect x="20" y="146" width="110" height="54" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+<text x="75" y="170" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#1b5fa8">a desk</text>
+<text x="75" y="186" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">wsp1</text>
+<rect x="20" y="246" width="110" height="54" rx="8" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.6"/>
+<text x="75" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#0f766e">the server</text>
+<text x="75" y="286" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">svs1</text>
+<rect x="180" y="46" width="120" height="54" rx="8" fill="#ffffff" stroke="#7c4dff" stroke-width="1.6"/>
+<text x="240" y="70" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#0f172a">swc1</text>
+<text x="240" y="86" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#64748b">no opinion</text>
+<rect x="180" y="246" width="120" height="54" rx="8" fill="#ffffff" stroke="#7c4dff" stroke-width="1.6"/>
+<text x="240" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="650" fill="#0f172a">its own cable</text>
+<text x="240" y="286" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#64748b">no switch</text>
+<rect x="350" y="46" width="150" height="54" rx="8" fill="#fdf0f1" stroke="#d93f4c" stroke-width="1.6"/>
+<text x="425" y="70" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#a41b26">fwe1</text>
+<text x="425" y="86" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#7f1d1d">rule 3: accept</text>
+<rect x="350" y="146" width="150" height="54" rx="8" fill="#fdf0f1" stroke="#d93f4c" stroke-width="1.6"/>
+<text x="425" y="170" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#a41b26">fwe1</text>
+<text x="425" y="186" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#7f1d1d">rule 2: accept 445</text>
+<rect x="350" y="246" width="150" height="54" rx="8" fill="#fdf0f1" stroke="#d93f4c" stroke-width="1.6"/>
+<text x="425" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#a41b26">fwe1</text>
+<text x="425" y="286" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="700" fill="#a41b26">rule 5: DROP</text>
+<rect x="550" y="46" width="150" height="54" rx="8" fill="#e6ebf2" stroke="#ffffff" stroke-width="1.6"/>
+<text x="625" y="70" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="650" fill="#0f172a">rte1 → internet</text>
+<text x="625" y="86" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">1.1.1.1 answers</text>
+<rect x="550" y="146" width="150" height="54" rx="8" fill="#e6ebf2" stroke="#ffffff" stroke-width="1.6"/>
+<text x="625" y="170" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="650" fill="#0f172a">svs1 :445</text>
+<text x="625" y="186" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">the share opens</text>
+<rect x="550" y="246" width="150" height="54" rx="8" fill="#e6ebf2" stroke="#ffffff" stroke-width="1.6"/>
+<text x="625" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="650" fill="#a41b26">stopped here</text>
+<text x="625" y="286" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#7f1d1d">logged, not delivered</text>
+<line x1="130" y1="73" x2="178" y2="73" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="300" y1="73" x2="348" y2="73" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="500" y1="73" x2="548" y2="73" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="130" y1="173" x2="348" y2="173" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="500" y1="173" x2="548" y2="173" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="130" y1="273" x2="178" y2="273" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="300" y1="273" x2="348" y2="273" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-16a34a)"/>
+<line x1="500" y1="273" x2="548" y2="273" stroke="#dc2626" stroke-width="1.8" marker-end="url(#a-dc2626)" stroke-dasharray="6 4"/>
+<text x="360" y="322" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#64748b">the desk's request to the share crosses the same box as the server's attempt to reach back — and only one of them has a rule</text>
+<text x="240" y="164" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="9" font-weight="400" fill="#64748b">through swc1</text></svg>
