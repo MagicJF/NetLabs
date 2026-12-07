@@ -1,0 +1,435 @@
+# The same office as `k`, with the one thing it was missing: somebody deciding.
+#
+# `k_small_business` is the company before this file: six desks, one switch, one
+# server, one router and a single /24 where everybody hears everybody. It works,
+# and it is honest about what it does not do. This is the next round: the same
+# people, the same services, the same cables between the desks — and a boundary
+# that a packet has to cross, where a rule says yes or no.
+#
+#   Internet (172.30.80.0/24 — .1 is the wall socket, the hypervisor's translation)
+#        |
+#        |  ether1
+#     rte1  RB5009UG+S+IN — the door: routes to the world, translates, nothing else.
+#        |
+#        |  ether2        == transito 10.111.99.0/30, two ends ==
+#        |
+#     fwe1  RB5009UG+S+IN, type `firewall` — decides. Nothing else.
+#        |                    |
+#        |  sfp-sfpplus1      +-- ether2 ---------------- svs1
+#     swc1  CRS310            the server room: its own /24, behind the firewall
+#        |
+#        +-- wsp1 … wsp6   six desks, same reservations as in `k`
+#        +-- ether7        free: the server no longer lives on the office switch
+#        +-- ether8        NOT a lab port: the engine's management cable (OOB)
+#
+# WHY A FIREWALL AND NOT RULES ON THE ROUTER. `k` has one device doing the one job
+# that mattered then: routing. Security is a second job, and the next section is
+# where it lives. `rte1` keeps a single truth —"everything I do not know goes out
+# translated"— and `fwe1` keeps the other: who may talk to whom. The day the
+# company adds a rule, it is added in one file, on one device, and it is visible
+# there. Piling it on the router would have been cheaper and would have produced a
+# box whose job nobody can state in one sentence.
+#
+# WHY THE SERVER MOVES. `svs1` holds the shared folder and the intranet: the two
+# things an office would lose sleep over. In `k` it sits on the same wire as the
+# desks, so a compromised laptop is one hop from it and there is no device in
+# between to say no. Here it hangs from `fwe1` on a cable of its own, in its own
+# /24, and the only traffic it receives from the office is what the policy allows:
+# SMB (445) and the intranet page (80). Not SSH, not ping, nothing else.
+#
+# WHAT THIS FILE STILL DOES NOT DO — said here so nobody has to find out by
+# reading a diagram. No VLANs: the office is one broadcast domain, so a rule cannot
+# keep one desk from another — that traffic never reaches the firewall, it goes
+# through the switch. That is the next round, and it needs a capability the engine
+# does not have yet (port isolation on the switch). No application security: the
+# share is still `guest ok` and the intranet has no certificate. No publishing:
+# nothing here is reachable from the internet, on purpose.
+
+lab: m_small_business_secured
+
+address_spaces:
+  - 10.111.0.0/16        # the office's space: disjoint from `k` and from every other lab
+  - 10.112.0.0/24        # the server room: its own block, not a corner of the office
+
+networks:
+  # The door. `exit: true` takes it out of the lab's addresses and gives it to the
+  # environment, which puts the first address of the segment on the host and
+  # translates 172.30.0.0/16 out of the house. Choosing .80 is not taste: `k` owns
+  # .60, `l` owns .70, and two labs deployed at once cannot share a segment.
+  - {name: salida_wan, address: 172.30.80.0/24, title: Internet, shape: cloud, exit: true}
+  # Between the door and the firewall: a /30, because on that cable there are only
+  # two devices and a /30 is the honest way to say so.
+  - {name: transito, address: 10.111.99.0/30, title: Transit}
+  # The office: unchanged from `k`, same people, same reservations. One wire, one
+  # broadcast domain — and that is exactly why the next round is about the switch.
+  - {name: oficina, address: 10.111.10.0/24, title: Office}
+  # The server room: its own block. Not a corner of the office with a nicer name —
+  # a different network, on a different leg of the firewall, so that "who may reach
+  # it" is a decision a packet has to ask for.
+  - {name: sala_servidores, address: 10.112.0.0/24, title: Server room}
+
+por_defecto:
+  # Said once for every class of device. A node that declares its own value wins.
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  router:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  firewall:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  workstation:
+    configure:
+      agente: {enabled: true}
+      # The desks are the clients of the share: without an SMB client there is no
+      # way to prove from a desk —not from the server, not from the firewall— that
+      # the policy lets the office write to its own folder and nothing else.
+      packages:
+        - smbclient
+  server:
+    configure:
+      agente: {enabled: true}
+
+nodes:
+  # --- the firewall: where the policy lives ------------------------------------
+  # Three legs and one policy. It is the default gateway of the office, the
+  # gateway of the server room, and a single address on the transit — so every
+  # packet between those three places is routed *through* it, which is the only
+  # reason a rule can decide anything: what does not pass through cannot be
+  # filtered. It does not translate: that is the door's job, and doing it twice
+  # would make every log entry say the firewall's address instead of the desk's.
+  - role: fwe1
+    stage: 2
+    after: [rte1]
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: transito, ether2: sala_servidores, sfp-sfpplus1: oficina}
+    address: 10.111.99.2/30
+    configure:
+      addresses:
+        - {network: transito, address: 10.111.99.2/30}
+        - {network: oficina, address: 10.111.10.1/24}
+        - {network: sala_servidores, address: 10.112.0.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.111.99.1}
+      # The office keeps its DHCP and its fixed reservations where they were in
+      # `k` —same addresses, .21 to .26— but the server is this device now, because
+      # this device is the office's gateway.
+      dhcp_server:
+        - {network: oficina, pool: 10.111.10.100-10.111.10.199, gateway: 10.111.10.1}
+      # The office resolves through its gateway. The upstream resolver belongs to
+      # the site (`netlabs.yml`), not to a lab: a site resolves one way.
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+      firewall:
+        # Traffic addressed to the firewall itself. Read it as "who is allowed to
+        # speak to the device that decides" — a short list, because everything this
+        # box needs to hear is DHCP and DNS from the two networks it serves.
+        input:
+          - {action: accept, connection_state: [established, related], comment: answers to what I asked}
+          - {action: accept, protocol: icmp, comment: diagnostics}
+          # A desk that cannot get an address cannot be told apart from a broken
+          # cable, so DHCP is answered before any drop.
+          - {action: accept, protocol: udp, in_interface: oficina, dst_port: 67,
+             comment: the office asks for an address}
+          # DNS is both: queries travel over UDP and, when the answer does not fit
+          # or the client is being careful, over TCP.
+          - {action: accept, protocol: udp, in_interface: oficina, dst_port: 53,
+             comment: the office resolves through its gateway}
+          - {action: accept, protocol: tcp, in_interface: oficina, dst_port: 53,
+             comment: and asks the same question over TCP}
+          - {action: accept, protocol: udp, in_interface: sala_servidores, dst_port: 53,
+             comment: the server room resolves too}
+          - {action: accept, protocol: tcp, in_interface: sala_servidores, dst_port: 53,
+             comment: over either protocol}
+          # The office can route through this box and cannot log into it. This is
+          # the rule that makes "a compromised desk does not own the gateway" true
+          # instead of a hope; the management leg above is not filtered (ADR 0053).
+          - {action: drop, in_interface: oficina, log: true,
+             comment: the office does not administer its gateway}
+          - {action: drop, in_interface: transito, log: true,
+             comment: nor does the world}
+          - {action: drop, log: true, comment: and nothing else reaches the firewall}
+        # Traffic that crosses it. Order is the policy: what returns is never
+        # decided twice, then the four things the office is allowed to do, then
+        # what is refused — in that order, because the first match wins.
+        forward:
+          - {action: accept, connection_state: [established, related], comment: what comes back costs nothing}
+          # The two services the office is allowed to use, by port: the shared
+          # folder and the intranet page. Not "the server" — the two services on it.
+          # A rule that says `dst_address: 10.112.0.11` alone would also open the
+          # SSH it runs, and the point of this lab is that ports are named.
+          - {action: accept, in_interface: oficina, out_interface: sala_servidores,
+             protocol: tcp, dst_port: [445, 80], comment: files and the intranet page}
+          # Out to the world. This is the rule that lets the office work at all:
+          # without it, closing the front door also closes the way out.
+          - {action: accept, in_interface: oficina, out_interface: transito,
+             comment: the office goes out}
+          # The server room patches itself. A server that cannot reach a repository
+          # is a server that gets compromised by a bug somebody else fixed in 2023.
+          - {action: accept, in_interface: sala_servidores, out_interface: transito,
+             comment: the server room updates and resolves}
+          # The other half of the lateral-movement policy: the server never starts
+          # a conversation with a desk. Everything above is the office asking; this
+          # is the answer to the reverse, and the log line is how you notice a
+          # server that has started trying.
+          - {action: drop, in_interface: sala_servidores, out_interface: oficina, log: true,
+             comment: the server does not reach into the office}
+          # The door lets packets in — it is a router, it forwards — and this is
+          # where they stop. One rule, one log line: the alarm on "drop from the
+          # WAN side" is a subscription to exactly this.
+          - {action: drop, in_interface: transito, log: true,
+             comment: the world does not come in}
+          - {action: drop, log: true, comment: and nothing else crosses the firewall}
+
+  # --- the door ---------------------------------------------------------------
+  # One leg outside, one leg towards the firewall. No forward rules at all: the
+  # policy of the office is not his. Its own input is locked — answers, diagnostics,
+  # and the management leg the engine keeps for itself — because a router with a
+  # public address that answers everything is the same mistake as an office that
+  # answers everything, one device further out.
+  - role: rte1
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: salida_wan, ether2: transito}
+    address: 172.30.80.2/24
+    configure:
+      addresses:
+        - {network: salida_wan, address: 172.30.80.2/24}
+        - {network: transito, address: 10.111.99.1/30}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 172.30.80.1}
+        # Both zones hang from the same leg: the door does not choose, it delivers.
+        - {destination: 10.111.10.0/24, gateway: 10.111.99.2}
+        - {destination: 10.112.0.0/24, gateway: 10.111.99.2}
+      nat:
+        - {out: salida_wan}
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related], comment: answers to what I asked}
+          - {action: accept, protocol: icmp, comment: diagnostics}
+          - {action: drop, log: true, comment: nobody talks to the door}
+      # No DNS here: the office asks `fwe1`, which is its gateway. A resolver on the
+      # door would be a second place to keep, and the door has one job.
+      services: {telnet: false, ftp: false}
+
+  # --- the switch -------------------------------------------------------------
+  # Unchanged in spirit from `k`: one broadcast domain, nothing else. It has one
+  # port freer than before — the server moved off it — and that is the only
+  # difference a switch is allowed to notice.
+  - role: swc1
+    stage: 3
+    after: [fwe1]
+    resources: {cores: 1, memory: 128, disk: 1}
+    networks:
+      ether1: oficina
+      ether2: oficina
+      ether3: oficina
+      ether4: oficina
+      ether5: oficina
+      ether6: oficina
+      sfp-sfpplus1: oficina
+
+  # --- six desks --------------------------------------------------------------
+  # Same six people as `k`, same last octets, same way of getting them: a lease
+  # nobody configures by hand, pinned to the MAC the engine derived. What changed
+  # is what they can reach; how they are numbered is not part of this round.
+  - role: wsp1
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.21
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Antonio, who runs the company.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Out to the world and into the server room — and nowhere else.
+
+  - role: wsp2
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.22
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Arnau.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+
+  - role: wsp3
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.23
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Mouad.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+
+  - role: wsp4
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.24
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Yu Zhou.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+
+  - role: wsp5
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.25
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Joan.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+
+  - role: wsp6
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.111.10.26
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            Spare desk: configured, plugged in and ready for the next hire.
+            Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
+            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+
+  # --- the server room --------------------------------------------------------
+  # The same box, the same two services, and one difference that is the whole
+  # point: it is not on the office wire any more. Its address is static because a
+  # server is found by address —a mounted drive, a bookmark, a backup job— and it
+  # is now in a block of its own, behind the firewall.
+  #
+  # The share is still open: hardening the application is the next round, and this
+  # one is about the network. A rule about who may reach the server is not the same
+  # question as who may read a file on it, and mixing them here would hide both.
+  - role: svs1
+    stage: 4
+    after: [fwe1]
+    resources: {cores: 1, memory: 512, disk: 4}
+    networks: [sala_servidores]
+    address: 10.112.0.11/24
+    configure:
+      packages:
+        - samba
+        - nginx
+      files:
+        # A static host cannot learn its resolver over DHCP, and its gateway is the
+        # firewall: the server room resolves through the same box that filters it.
+        - path: /etc/resolv.conf
+          content: |
+            # Resolver for a static host: it is not learned over DHCP.
+            nameserver 10.111.20.1
+        - path: /etc/samba/smb.conf
+          restart: smbd
+          content: |
+            [global]
+               workgroup = OFICINA
+               server string = File server
+               map to guest = Bad User
+               dns proxy = no
+
+            [shared]
+               path = /srv/shared
+               browseable = yes
+               read only = no
+               guest ok = yes
+        - path: /var/www/intranet/index.html
+          content: |
+            <!doctype html>
+            <html lang="en">
+              <head><meta charset="utf-8"><title>Office intranet</title></head>
+              <body>
+                <h1>Small business intranet</h1>
+                <p>This page is served by <code>svs1</code> at 10.112.0.11, in the
+                   server room: its own network, behind the firewall.</p>
+                <p>The office is 10.111.10.0/24. The gateway is <code>fwe1</code>,
+                   at 10.111.10.1 — the device that decides what the office may
+                   reach, and the reason this page is reachable on port 80 and
+                   nothing else.</p>
+                <p>The shared folder is on the same box:
+                   <code>\\10.112.0.11\shared</code>.</p>
+              </body>
+            </html>
+        - path: /etc/nginx/sites-available/default
+          restart: nginx
+          content: |
+            server {
+                listen 80 default_server;
+                listen [::]:80 default_server;
+                root /var/www/intranet;
+                index index.html;
+                server_name _;
+            }
+        - path: /srv/shared/README.txt
+          content: |
+            Shared folder of the office.
+      # `read only = no` is a promise Samba makes to itself; the folder's owner and
+      # mode are a promise the filesystem makes, and the second does not follow from
+      # the first. The guest identity writes here, so the folder is declared with
+      # that owner and a group-writable mode.
+      directories:
+        - {path: /srv/shared, owner: nobody, group: nogroup, mode: "0775"}
+      services: {smbd: true, nginx: true}
+
+# Every cable, by its two ends. The engine turns each one into a dumb bridge on the
+# hypervisor named after the lab and both endpoints, so two labs never share a wire.
+cables:
+  # The door leads to the firewall, and the firewall leads to the office. Nothing
+  # is plugged into two things at once: a cable is a cable, and the device in the
+  # middle is what makes "who may talk to whom" a question with an answer.
+  - rte1:ether2 -> fwe1:ether1
+  # The office uplink is the 10G cage on both ends, as in `k`.
+  - fwe1:sfp-sfpplus1 -> swc1:sfp-sfpplus1
+  # The server room is one cable and one server: no switch, because there is
+  # nothing to switch. This is the cheapest boundary in the whole lab and the one
+  # that changes the most.
+  - fwe1:ether2 -> svs1:1
+  - swc1:ether1 -> wsp1:1
+  - swc1:ether2 -> wsp2:1
+  - swc1:ether3 -> wsp3:1
+  - swc1:ether4 -> wsp4:1
+  - swc1:ether5 -> wsp5:1
+  - swc1:ether6 -> wsp6:1
+  # ether7 and ether8 of swc1 stay unwired: one is free now that the server left,
+  # the other is the switch's management port and never a lab port.
