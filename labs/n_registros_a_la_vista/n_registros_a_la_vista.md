@@ -108,3 +108,9 @@ El parser que convierte la línea en evento y la regla de la política que lo el
 los deja el sitio al desplegarse (`./netlabs apply a_bootstrap`), una vez y de forma
 idempotente: la segunda pasada no escribe nada. La alarma se agrupa por equipo
 (`NETLABS_FW_%i`), así que un rechazo repetido no fabrica una alarma por paquete.
+
+Y **la alarma llega al móvil** por un bot de Telegram propio de la vista: el canal
+`netlabs-telegram` y la acción que cuelga de la regla. El mismo rechazo dejó dos filas en
+`notification_log` con `success=1` hacia el chat de quien lo recibe, y el mensaje salió con
+`rte1 — Rechazo del cortafuegos: …`. Repetir el `apply` no vuelve a escribir: se converge por
+la huella de la clave y de la línea de órdenes, y el chat que recibe va en ella.

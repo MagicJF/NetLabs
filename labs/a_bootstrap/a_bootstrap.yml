@@ -322,6 +322,157 @@ nodes:
 
             if __name__ == "__main__":
                 sys.exit(main())
+        # La alarma llega a la vista; que además suene en el móvil es una notificación, y
+        # NetXMS la manda por un canal (driver Telegram) con una acción colgada de la regla.
+        # El canal sí está en el API (`/v1/notification-channels`), pero la acción no
+        # (`/v1/actions` → 404), así que las dos se escriben en la base, como la alarma.
+        # El token del bot entra por la entrada estándar y el destinatario por la línea de
+        # órdenes; ninguno de los dos se escribe en el repositorio.
+        - path: /usr/local/sbin/netlabs-netxms-avisa
+          mode: '0755'
+          content: |
+            #!/usr/bin/env python3
+            """Deja en la vista el canal de Telegram y la acción que manda la alarma al móvil.
+
+            Uso: netlabs-netxms-avisa <destinatario>
+            El token del bot entra por la entrada estándar (nunca por `ps`). El destinatario
+            es un @usuario o un id de chat de Telegram: el bot no puede empezar una
+            conversación, así que esa persona tiene que haberle escrito antes.
+
+            Dos piezas: el canal (`netlabs-telegram`, driver Telegram) y la acción
+            (`netlabs-avisa-telegram`, tipo 3 = notificación) colgada de la regla de alarma
+            `NETLABS_FW_%i`. Idempotente: si el canal ya tiene ese token, y la acción, su
+            destinatario y su enlace ya están, no escribe nada ni reinicia el servicio.
+            Imprime CAMBIO:1 sólo cuando escribe.
+            """
+            import os, sqlite3, subprocess, sys, time, uuid
+
+            DB = os.environ.get("NETLABS_NETXMS_DB", "/var/lib/netxms/netxms.db")
+            SYSTEMCTL = os.environ.get("NETLABS_SYSTEMCTL", "systemctl")
+            SERVICIO = os.environ.get("NETLABS_NETXMS_SERVICIO", "netxms-server")
+
+            CANAL = "netlabs-telegram"
+            ACCION = "netlabs-avisa-telegram"
+            CLAVE_REGLA = "NETLABS_FW_%i"
+            MENSAJE = "%n — %m"
+            GUID_ACCION = str(uuid.uuid5(uuid.NAMESPACE_URL, "netlabs/accion/telegram"))
+            TIPO_NOTIFICACION = 3      # ServerActionType::NOTIFICATION
+
+
+            def falta(con, token, destinatario):
+                fuera = []
+                canal = con.execute("select driver_name, configuration from notification_channels "
+                                    "where name = ?", (CANAL,)).fetchone()
+                if not canal:
+                    fuera.append("canal")
+                elif canal[0] != "Telegram" or f"AuthToken={token}" not in (canal[1] or ""):
+                    fuera.append("canal")
+                accion = con.execute("select action_id, channel_name, action_type, rcpt_addr "
+                                     "from actions where action_name = ?", (ACCION,)).fetchone()
+                if not accion:
+                    fuera.append("acción")
+                elif (accion[3] or "") != destinatario:
+                    # El chat es parte de lo declarado: el mismo token con otro
+                    # destinatario avisa a quien no debe. Sin compararlo, la acción
+                    # anterior pasaba por buena y el aviso seguía yendo al chat viejo.
+                    fuera.append("destinatario")
+                regla = con.execute(
+                    "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
+                    (CLAVE_REGLA,)).fetchone()
+                if regla and accion and not con.execute(
+                        "select 1 from policy_action_list where chain_id = 0 and rule_id = ? "
+                        "and action_id = ?", (regla[0], accion[0])).fetchone():
+                    fuera.append("enlace")
+                return fuera
+
+
+            def escribe(con, token, destinatario):
+                if "canal" in falta(con, token, destinatario) or not con.execute(
+                        "select 1 from notification_channels where name = ?", (CANAL,)).fetchone():
+                    if con.execute("select 1 from notification_channels where name = ?",
+                                   (CANAL,)).fetchone():
+                        con.execute("update notification_channels set driver_name = 'Telegram', "
+                                    "description = ?, configuration = ? where name = ?",
+                                    ("netlabs — avisos al móvil", f"AuthToken={token}", CANAL))
+                    else:
+                        con.execute("insert into notification_channels (name, driver_name, "
+                                    "description, configuration) values (?, 'Telegram', ?, ?)",
+                                    (CANAL, "netlabs — avisos al móvil", f"AuthToken={token}"))
+                accion = con.execute("select action_id from actions where action_name = ?",
+                                     (ACCION,)).fetchone()
+                if not accion:
+                    accion_id = (con.execute("select max(action_id) from actions")
+                                 .fetchone()[0] or 0) + 1
+                    con.execute(
+                        "insert into actions (action_id, guid, action_name, action_type, is_disabled, "
+                        "rcpt_addr, email_subject, action_data, channel_name, is_markdown, "
+                        "send_geolocation) values (?, ?, ?, ?, 0, ?, '', ?, ?, 0, 0)",
+                        (accion_id, GUID_ACCION, ACCION, TIPO_NOTIFICACION, destinatario,
+                         MENSAJE, CANAL))
+                else:
+                    accion_id = accion[0]
+                    con.execute("update actions set rcpt_addr = ?, action_data = ?, "
+                                "channel_name = ? where action_id = ?",
+                                (destinatario, MENSAJE, CANAL, accion_id))
+                regla = con.execute(
+                    "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
+                    (CLAVE_REGLA,)).fetchone()
+                if not regla:
+                    raise RuntimeError("no está la regla de alarma: ¿se ejecutó el ayudante antes?")
+                if not con.execute("select 1 from policy_action_list where chain_id = 0 "
+                                   "and rule_id = ? and action_id = ?",
+                                   (regla[0], accion_id)).fetchone():
+                    registro = (con.execute("select max(record_id) from policy_action_list "
+                                            "where chain_id = 0").fetchone()[0] or 0) + 1
+                    con.execute(
+                        "insert into policy_action_list (chain_id, record_id, rule_id, action_id, "
+                        "timer_delay, timer_key, blocking_timer_key, snooze_time, active) "
+                        "values (0, ?, ?, ?, 0, '', '', 0, 1)",
+                        (registro, regla[0], accion_id))
+
+
+            def main(argv):
+                if len(argv) != 1 or not argv[0].strip():
+                    print("uso: netlabs-netxms-avisa <destinatario>", file=sys.stderr)
+                    return 2
+                destinatario = argv[0].strip()
+                token = sys.stdin.readline().strip()
+                if not token:
+                    print("sin token de Telegram en la entrada estándar", file=sys.stderr)
+                    return 2
+                con = sqlite3.connect(DB)
+                try:
+                    faltan = falta(con, token, destinatario)
+                finally:
+                    con.close()
+                if not faltan:
+                    print("el aviso al móvil ya está puesto")
+                    return 0
+                print("falta: " + ", ".join(faltan))
+                subprocess.run([SYSTEMCTL, "stop", SERVICIO], check=True)
+                fallo = None
+                try:
+                    con = sqlite3.connect(DB)
+                    try:
+                        escribe(con, token, destinatario)
+                        con.commit()
+                    finally:
+                        con.close()
+                except BaseException as exc:
+                    fallo = exc
+                arranque = subprocess.run([SYSTEMCTL, "start", SERVICIO], check=False)
+                if fallo is not None:
+                    raise fallo
+                if arranque.returncode != 0:
+                    print("el servicio no volvió a arrancar", file=sys.stderr)
+                    return 1
+                print("CAMBIO:1")
+                print("la vista avisará al móvil de cada rechazo del cortafuegos")
+                return 0
+
+
+            if __name__ == "__main__":
+                sys.exit(main(sys.argv[1:]))
         # La vista fija (TOFU) la huella del certificado del agente en el primer contacto.
         # Si el agente se reinstala o el invitado se rehace, el certificado es otro, la
         # vista rechaza el canal y el equipo se queda en MAJOR con el evento
@@ -526,6 +677,16 @@ nodes:
         # ficheros porque es su propio fichero el que se ejecuta.
         - run: /usr/local/sbin/netlabs-netxms-alarma && touch /var/lib/netxms/netlabs-alarma
           creates: /var/lib/netxms/netlabs-alarma
+        # El aviso al móvil: el canal de Telegram y la acción que cuelga de la regla de
+        # arriba. Se converge por la huella de la clave y de esta línea de órdenes —el
+        # destinatario va en ella—, así que un apply que repita no escribe nada, cambiarlo
+        # en `secrets.yml` lo vuelve a poner y cambiar de chat lo vuelve a ejecutar. El
+        # destinatario es el chat id de quien recibe; el bot no puede empezar la
+        # conversación, así que esa persona ya le habló antes (si no, el driver falla con
+        # un 403 y lo dice).
+        - run: /usr/local/sbin/netlabs-netxms-avisa 1611009098
+          stamp: /var/lib/netxms/netlabs-avisa
+          secret: netxms_telegram
       services:
         netxms-server: true
         tomcat11: true
