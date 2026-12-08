@@ -48,6 +48,12 @@ nodes:
         # `restart` no es un lujo: sin releer, el fichero nuevo no cambia nada.
         - path: /etc/netxmsd.conf
           restart: netxms-server
+          # La clave de OpenRouter no se escribe aquí: el fichero deja la marca y el
+          # motor la sustituye al escribir, con el valor de `secrets.yml`
+          # (`credenciales.netxms_ia`). Así el YAML no lleva la clave y el comando que
+          # escribe el fichero no la lleva en su línea de órdenes: viaja por la entrada
+          # estándar, como cualquier credencial.
+          content_secret: netxms_ia
           content: |
             ## Logging
             LogFile=/var/log/netxmsd
@@ -59,6 +65,22 @@ nodes:
 
             ## API REST (module webapi): /v1/... en 127.0.0.1:8000
             Module = webapi
+
+            ## Inteligencia artificial (ADR 0062): un proveedor compatible con OpenAI
+            ## sobre OpenRouter. Sin proveedor por defecto, las funciones de IA del
+            ## asistente quedan apagadas y lo dicen; con él, la consola puede resumir
+            ## alarmas y analizar incidentes. El nombre del modelo es el que el
+            ## proveedor publica y el que el motor eligió para sí: el mismo.
+            [AI]
+            DefaultProvider = openrouter
+
+            [AI/Provider/openrouter]
+            Type = openai
+            URL = https://openrouter.ai/api/v1/chat/completions
+            Model = deepseek/deepseek-v4.1-flash-1017
+            Token = %NETLABS_SECRETO%
+            Timeout = 180
+            Slots = default,interactive,analytical
         # El subagente SSH es lo que convierte al agente en el proxy de la consola:
         # es él quien abre la sesión hacia el equipo. Va en el directorio de ficheros
         # adicionales que lee el agente, y no tocando el del paquete: sus valores
@@ -143,6 +165,163 @@ nodes:
             bien = (not agotado) and b"changed successfully" in salida
             sys.exit(0 if bien and estado is not None
                      and os.WIFEXITED(estado) and os.WEXITSTATUS(estado) == 0 else 1)
+        # El registro llega a la vista y se queda en su tabla; que una línea se eleve a
+        # alarma es una regla de proceso de eventos. El API de esta versión no expone ni
+        # esa política ni el parser de syslog (medido: `/v1/event-policy` y `/v1/epp`
+        # responden 404 con un testigo válido), así que las dos piezas se dejan en la base
+        # con el servidor parado —el mismo camino que la huella— y se vuelve a arrancar.
+        # El ayudante es idempotente: si ya están, no escribe ni reinicia.
+        - path: /usr/local/sbin/netlabs-netxms-alarma
+          mode: '0755'
+          content: |
+            #!/usr/bin/env python3
+            """Deja en la vista la alarma del cortafuegos, y sólo si falta.
+
+            El motor cuenta cada rechazo desde el equipo (ADR 0061) y la vista lo guarda en
+            su tabla de syslog, pero una línea guardada no es una alarma: para eso hacen
+            falta dos piezas que el API de esta versión no escribe —el parser que convierte
+            la línea en evento, y la regla de la política de proceso de eventos que eleva el
+            evento a alarma—. Se escriben aquí, en la base, con el servidor parado, y se
+            vuelve a arrancar pase lo que pase.
+
+            Es idempotente: si el evento, la regla del parser y la regla de la política ya
+            están, no escribe nada y no reinicia el servicio. Imprime CAMBIO:1 sólo cuando
+            ha escrito, que es lo que el motor cuenta como cambio.
+            """
+            import os, sqlite3, subprocess, sys, time, uuid
+
+            DB = os.environ.get("NETLABS_NETXMS_DB", "/var/lib/netxms/netxms.db")
+            SYSTEMCTL = os.environ.get("NETLABS_SYSTEMCTL", "systemctl")
+            SERVICIO = os.environ.get("NETLABS_NETXMS_SERVICIO", "netxms-server")
+
+            EVENTO = 100200
+            NOMBRE_EVENTO = "NETLABS_FIREWALL_DROP"
+            MENSAJE_EVENTO = "Rechazo del cortafuegos: %1"
+            DESCRIPCION = ("Generado por el motor netlabs cuando un equipo de red cuenta un "
+                           "rechazo (topic firewall). Parámetro 1: la línea del equipo, tal "
+                           "y como llegó.")
+            CLAVE_ALARMA = "NETLABS_FW_%i"
+            SEVERIDAD = 3          # minor: un rechazo suelto informa, no tumba nada
+            FLAGS_REGLA = 7944     # los mismos que las reglas de alarma de la casa
+            COMENTARIO = "netlabs — rechazo del cortafuegos"
+            NOMBRE_REGLA = "netlabs — rechazo del cortafuegos"
+
+            # Guids derivados del nombre: el mismo ayudante produce los mismos en cada
+            # sitio, así que dos instalaciones no chocan y una repetición reconoce lo suyo.
+            GUID_EVENTO = str(uuid.uuid5(uuid.NAMESPACE_URL, "netlabs/evento/firewall"))
+            GUID_PARSER = str(uuid.uuid5(uuid.NAMESPACE_URL, "netlabs/parser/firewall"))
+            GUID_REGLA = str(uuid.uuid5(uuid.NAMESPACE_URL, "netlabs/politica/firewall"))
+
+            REGLA_PARSER = (
+                f'\t\t<rule guid="{GUID_PARSER}" name="{NOMBRE_REGLA}">\n'
+                '\t\t\t<match repeatInterval="0" reset="false">^firewall,info (.+)$</match>\n'
+                f'\t\t\t<event>{NOMBRE_EVENTO}</event>\n'
+                '\t\t\t<facility>1</facility>\n'
+                '\t\t\t<agentAction action="" />\n'
+                '\t\t</rule>\n')
+
+
+            def falta(con):
+                """Qué piezas de la alarma no están. Lista vacía = ya está puesta."""
+                fuera = []
+                if not con.execute("select 1 from event_cfg where event_code = ?",
+                                   (EVENTO,)).fetchone():
+                    fuera.append("evento")
+                regla = con.execute(
+                    "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
+                    (CLAVE_ALARMA,)).fetchone()
+                if not regla:
+                    fuera.append("regla")
+                elif not con.execute(
+                        "select 1 from policy_event_list where chain_id = 0 and rule_id = ? "
+                        "and event_code = ?", (regla[0], EVENTO)).fetchone():
+                    fuera.append("evento de la regla")
+                xml = con.execute("select var_value from config_clob "
+                                  "where var_name = 'SyslogParser'").fetchone()
+                if not xml or GUID_PARSER not in xml[0]:
+                    fuera.append("parser")
+                return fuera
+
+
+            def escribe(con):
+                """Escribe lo que falta. Cada pieza se comprueba por separado: una base a
+                medio hacer se completa sin duplicar lo que ya estaba."""
+                ahora = int(time.time())
+                if not con.execute("select 1 from event_cfg where event_code = ?",
+                                   (EVENTO,)).fetchone():
+                    con.execute(
+                        "insert into event_cfg (event_code, event_name, guid, severity, flags, "
+                        "message, description, tags) values (?, ?, ?, ?, 1, ?, ?, '')",
+                        (EVENTO, NOMBRE_EVENTO, GUID_EVENTO, SEVERIDAD, MENSAJE_EVENTO,
+                         DESCRIPCION))
+                regla = con.execute(
+                    "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
+                    (CLAVE_ALARMA,)).fetchone()
+                if not regla:
+                    regla_id = (con.execute(
+                        "select max(rule_id) from event_policy where chain_id = 0")
+                        .fetchone()[0] or 0) + 1
+                    con.execute(
+                        "insert into event_policy (chain_id, rule_id, rule_guid, flags, comments, "
+                        "filter_script, alarm_message, alarm_impact, alarm_severity, alarm_key, "
+                        "alarm_timeout, alarm_timeout_event, downtime_tag, rca_script_name, "
+                        "alarm_category_script, action_script, ai_instructions, incident_delay, "
+                        "incident_title, incident_description, incident_ai_depth, "
+                        "incident_ai_prompt, modified_by_guid, modified_by_name, modification_time) "
+                        "values (0, ?, ?, ?, ?, '', '%m', '', ?, ?, 0, 43, '', '', '', '', '', 0, "
+                        "'', '', 0, '', '00000000-0000-0000-0000-000000000000', 'System', ?)",
+                        (regla_id, GUID_REGLA, FLAGS_REGLA, COMENTARIO, SEVERIDAD, CLAVE_ALARMA,
+                         ahora))
+                else:
+                    regla_id = regla[0]
+                if not con.execute("select 1 from policy_event_list where chain_id = 0 "
+                                   "and rule_id = ? and event_code = ?",
+                                   (regla_id, EVENTO)).fetchone():
+                    con.execute("insert into policy_event_list (chain_id, rule_id, event_code) "
+                                "values (0, ?, ?)", (regla_id, EVENTO))
+                xml = con.execute("select var_value from config_clob "
+                                  "where var_name = 'SyslogParser'").fetchone()[0]
+                if GUID_PARSER not in xml:
+                    if "\t</rules>" not in xml:
+                        raise RuntimeError("el parser de syslog no tiene la forma esperada")
+                    con.execute("update config_clob set var_value = ? where var_name = 'SyslogParser'",
+                                (xml.replace("\t</rules>", REGLA_PARSER + "\t</rules>", 1),))
+
+
+            def main():
+                con = sqlite3.connect(DB)
+                try:
+                    faltan = falta(con)
+                finally:
+                    con.close()
+                if not faltan:
+                    print("la alarma del cortafuegos ya está puesta")
+                    return 0
+                print("falta: " + ", ".join(faltan))
+                subprocess.run([SYSTEMCTL, "stop", SERVICIO], check=True)
+                fallo = None
+                try:
+                    con = sqlite3.connect(DB)
+                    try:
+                        escribe(con)
+                        con.commit()
+                    finally:
+                        con.close()
+                except BaseException as exc:   # también al interrumpir: el servicio arranca
+                    fallo = exc
+                arranque = subprocess.run([SYSTEMCTL, "start", SERVICIO], check=False)
+                if fallo is not None:
+                    raise fallo
+                if arranque.returncode != 0:
+                    print("el servicio no volvió a arrancar", file=sys.stderr)
+                    return 1
+                print("CAMBIO:1")
+                print("la vista elevará a alarma el rechazo del cortafuegos")
+                return 0
+
+
+            if __name__ == "__main__":
+                sys.exit(main())
         # La vista fija (TOFU) la huella del certificado del agente en el primer contacto.
         # Si el agente se reinstala o el invitado se rehace, el certificado es otro, la
         # vista rechaza el canal y el equipo se queda en MAJOR con el evento
@@ -340,6 +519,13 @@ nodes:
         - run: "systemctl stop netxms-server; sleep 1; /usr/local/sbin/netlabs-netxms-password admin; rc=$?; systemctl start netxms-server; [ $rc -eq 0 ]"
           stamp: /var/lib/netxms/netlabs-admin-password
           secret: netxms
+        # La alarma del cortafuegos se pone una vez y la marca —que escribe el propio
+        # comando, como las demás de esta lista— dice que se puso. El ayudante no escribe
+        # si ya está, así que un apply que repita no cambia nada.
+        # Va después de la clave porque necesita la base inicializada, y después de los
+        # ficheros porque es su propio fichero el que se ejecuta.
+        - run: /usr/local/sbin/netlabs-netxms-alarma && touch /var/lib/netxms/netlabs-alarma
+          creates: /var/lib/netxms/netlabs-alarma
       services:
         netxms-server: true
         tomcat11: true

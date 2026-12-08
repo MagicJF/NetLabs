@@ -11,8 +11,9 @@
 #              Deja hecho: `netxms_api`, `netxms_usuario`, `netxms_clave`, `netxms_testigo`.
 # LÍMITES:     no registra ni retira nada —eso lo hacen quienes la incluyen, `netxms.yml` y
 #              `netxms_retirar.yml`— ni decide con qué se entra: la credencial es del sitio
-#              (`netlabs.yml` → `management.api`, `secrets.yml`) y sin ella se para. No
-#              comprueba que el API esté en pie: si no contesta, el fallo es de quien entra.
+#              (`netlabs.yml` → `management.api`, `secrets.yml`) y sin ella se para. Antes de
+#              entrar se espera con tope a que el API conteste, porque un `try-restart` de la
+#              misma pasada lo deja unos segundos sin escuchar.
 # VER:         docs/diseno.md §2.8, §3.4, §7
 
 - name: netxms · el sitio declara dónde está el API de su servicio de gestión
@@ -48,6 +49,26 @@
   no_log: "{{ calla | default(true) | bool }}"
 
 # --- entrar ----------------------------------------------------------------
+# Un fichero de configuración del servicio se releyó hace un instante (`try-restart` en la
+# misma pasada) y el API tarda en volver a escuchar: entrar en ese hueco da «Connection
+# refused» y el apply se para por una carrera, no por un fallo. Se espera con tope —30
+# intentos de 2 s— a que el puerto conteste; agotarlo sí es un fallo, y lo dice.
+- name: netxms · esperar a que el API vuelva a escuchar
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · esperar al API"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    comando:
+      - sh
+      - -c
+      # ssh pega los argumentos con espacios y sin entrecomillar, así que el script va
+      # entrecomillado a mano —como el del login— o el shell remoto lo parte por el `do`.
+      - >-
+        'for i in $(seq 1 30); do curl -sS --max-time 3 -o /dev/null "{{ netxms_api }}" && exit 0;
+        sleep 2; done; echo "el API de la vista no contestó en 60 s" >&2; exit 1'
+
 # El cuerpo del login —usuario y clave— entra por la entrada estándar, nunca por la
 # línea de órdenes. La respuesta trae el testigo de la sesión: no se imprime.
 - name: netxms · entrar por el API del servicio de gestión

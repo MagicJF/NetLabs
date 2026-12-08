@@ -27,10 +27,10 @@ import shlex
 from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
-                      LabError, PROTOCOLOS_DE_FILTRO, REGISTRO_PUERTO_POR_DEFECTO,
-                      ROS_SECRET, SNMP_V3_AUTENTICACION,
-                      SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES, estado_de_bocas,
-                      lab_from_comment, normalizar)
+                      LabError, MARCA_SECRETO, PROTOCOLOS_DE_FILTRO,
+                      REGISTRO_PUERTO_POR_DEFECTO, ROS_SECRET,
+                      SNMP_V3_AUTENTICACION, SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES,
+                      estado_de_bocas, lab_from_comment, normalizar)
 
 import mapa
 import modelos
@@ -2241,20 +2241,29 @@ def _modo_igual(fichero: dict, current: dict) -> bool:
         return False
 
 
-def _file_script(fichero: dict) -> str:
+def _file_script(fichero: dict, contenido: str | None = None,
+                 por_entrada: bool = False) -> str:
     """El script que deja un fichero con su contenido exacto.
 
     El contenido viaja en base64: entrecomillarlo a mano rompe con cualquier
     apóstrofo, salto de línea o `$` que lleve dentro, y un fichero de
     configuración los lleva. Base64 no tiene ninguno de esos caracteres.
+
+    Un fichero que declara `content_secret` no puede llevar su contenido en la
+    línea de órdenes —acabaría en `ps` y en el informe—, así que se escribe por la
+    entrada estándar: el motor manda el base64 y aquí sólo queda el decodificador.
     """
-    payload = base64.b64encode(fichero["content"].encode("utf-8")).decode("ascii")
     ruta = shlex.quote(fichero["path"])
     lineas = [
         "set -e",
         f"install -d {shlex.quote(os.path.dirname(fichero['path']))}",
-        f"printf '%s' {shlex.quote(payload)} | base64 -d > {ruta}",
     ]
+    if por_entrada:
+        lineas.append(f"base64 -d > {ruta}")
+    else:
+        payload = base64.b64encode((contenido if contenido is not None
+                                    else fichero["content"]).encode("utf-8")).decode("ascii")
+        lineas.append(f"printf '%s' {shlex.quote(payload)} | base64 -d > {ruta}")
     if fichero.get("mode"):
         lineas.append(f"chmod {shlex.quote(fichero['mode'])} {ruta}")
     return "\n".join(lineas)
@@ -2501,14 +2510,30 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
     # inicialización lee su configuración, y un servicio que arranca con una
     # configuración que aún no está escrita falla y se queda en bucle de reinicio.
     for fichero in configure.get("files") or []:
-        esperado = _sha256(fichero["content"])
+        contenido = fichero["content"]
+        por_entrada = bool(fichero.get("content_secret"))
+        if por_entrada:
+            if MARCA_SECRETO not in contenido:
+                raise LabError(
+                    f"el fichero {fichero['path']} declara content_secret "
+                    f"{fichero['content_secret']!r} pero su contenido no lleva "
+                    f"{MARCA_SECRETO}: no hay dónde poner la credencial")
+            contenido = contenido.replace(
+                MARCA_SECRETO, _credencial(credenciales or {}, fichero["content_secret"]))
+        esperado = _sha256(contenido)
         coincide = ((current.get("files") or {}).get(fichero["path"]) == esperado
                     and _modo_igual(fichero, current))
         if not coincide:
-            ops.append({
-                "cmd": _sh(_file_script(fichero)),
+            op = {
+                "cmd": _sh(_file_script(fichero, contenido, por_entrada)),
                 "effect": f"fichero {fichero['path']}",
-            })
+            }
+            if por_entrada:
+                # El contenido del fichero va por la entrada estándar, igual que una
+                # clave: lo que se transporta es su base64, no el fichero en claro.
+                op["contenido"] = base64.b64encode(
+                    contenido.encode("utf-8")).decode("ascii")
+            ops.append(op)
         if not fichero.get("restart"):
             continue
         # Un fichero que **es** la configuración de un servicio no se nota hasta que el

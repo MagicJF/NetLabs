@@ -72,6 +72,10 @@ CAMPOS_DE_FILTRO = {"action", "protocol", "dst_port", "src_address", "dst_addres
                     "in_interface", "out_interface", "connection_state", "log", "comment"}
 SNMP_V3_AUTENTICACION = ("MD5", "SHA1", "SHA256", "SHA512")
 SNMP_V3_CIFRADO = ("DES", "AES")
+# Marca que un fichero declarado deja donde va una credencial: el motor la sustituye
+# por el valor de `content_secret` en el momento de escribir, así que la clave nunca
+# está en el YAML ni en la línea de órdenes.
+MARCA_SECRETO = "%NETLABS_SECRETO%"
 
 # Las áreas de configuración que el motor entiende, por clase de equipo. Una clave
 # fuera de su lista es un error con mensaje (§2.13), no una nota al pie.
@@ -2220,11 +2224,22 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
         # Las claves son un vocabulario cerrado: `desprende`, cuando el servicio que relee
         # el fichero corta la conexión por la que se le pidió —el túnel que lleva al
         # invitado—, deja el reinicio en manos de systemd en vez del cliente que se corta.
-        permitidas = {"path", "content", "mode", "restart", "desprende"}
+        permitidas = {"path", "content", "content_secret", "mode", "restart", "desprende"}
         for item in body:
             if not isinstance(item, dict) or not {"path", "content"} <= set(item) \
                     or set(item) - permitidas:
-                raise LabError(f"cada fichero de {role!r} es {{path, content, mode?, restart?, desprende?}}")
+                raise LabError(f"cada fichero de {role!r} es "
+                               "{path, content, mode?, restart?, desprende?, content_secret?}")
+            # Un fichero que lleva una clave no puede llevarla escrita: declara de dónde
+            # sale (`content_secret`, el nombre en secrets.yml) y deja la marca donde va.
+            # Si falta la marca no hay dónde ponerla y el motor no adivina.
+            if "content_secret" in item:
+                if not isinstance(item["content_secret"], str) or not item["content_secret"]:
+                    raise LabError(f"el 'content_secret' de {item.get('path')!r} de {role!r} "
+                                   "tiene que ser el nombre de una credencial de secrets.yml")
+                if MARCA_SECRETO not in str(item.get("content", "")):
+                    raise LabError(f"el fichero {item.get('path')!r} de {role!r} declara "
+                                   f"'content_secret' y su contenido no lleva {MARCA_SECRETO}")
             if "desprende" in item and "restart" not in item:
                 raise LabError(f"el 'desprende' de {item.get('path')!r} de {role!r} no tiene "
                                "sentido sin 'restart': es la recarga la que se desprende")

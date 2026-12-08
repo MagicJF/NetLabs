@@ -93,6 +93,18 @@ reintento— en la vista:
 La línea llega con el nombre del equipo (`rte1`), su severidad y su instalación, y la hora
 del equipo. El objeto 2291 es el nodo que el motor dio de alta en la vista al desplegar.
 
-Lo que **no** está medido, y por eso no se dice: que la línea se eleve a alarma. La vista
-la guarda; convertirla en alarma es una regla de proceso de eventos de la consola, que hoy
-no escribe el motor (ADR 0061).
+Y **la línea se eleva a alarma**, que era el paso que faltaba (ADR 0062). La misma pasada,
+con el rechazo del 08-dic a las 10:53:30 y 10:53:31:
+
+```
+syslog   10:53:30  rte1  firewall,info input: in:ether1 ... 10.113.1.199:...->10.113.1.1:2241
+syslog   10:53:31  rte1  firewall,info ... (reintento)
+evento   100200 NETLABS_FIREWALL_DROP × 2
+alarma   1274  objeto 2297 (rte1)  severidad 3 (menor)  estado 0 (activa)
+         «Rechazo del cortafuegos: input: in:ether1 out:(unknown 0), connect…»
+```
+
+El parser que convierte la línea en evento y la regla de la política que lo eleva a alarma
+los deja el sitio al desplegarse (`./netlabs apply a_bootstrap`), una vez y de forma
+idempotente: la segunda pasada no escribe nada. La alarma se agrupa por equipo
+(`NETLABS_FW_%i`), así que un rechazo repetido no fabrica una alarma por paquete.
