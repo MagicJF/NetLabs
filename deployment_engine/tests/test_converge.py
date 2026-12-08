@@ -4718,12 +4718,12 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
         return {"destino": "10.30.0.103", "puerto": 514}
 
     @staticmethod
-    def accion(target="10.30.0.103", puerto="514"):
-        return [{"name": "netlabs-syslog", "target": target, "remote-port": puerto,
-                 ".id": "*1"}]
+    def accion(destino="10.30.0.103", puerto="514"):
+        return [{"name": "netlabsSyslog", "target": "remote", "remote": destino,
+                 "remote-port": puerto, ".id": "*1"}]
 
     @staticmethod
-    def regla(topics=None, action="netlabs-syslog", **extra):
+    def regla(topics=None, action="netlabsSyslog", **extra):
         return [{"topics": topics or converge.LOGGING_TEMAS, "action": action,
                  ".id": "*2", **extra}]
 
@@ -4734,13 +4734,13 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
     def test_la_primera_pasada_crea_el_destino_y_su_regla(self):
         ops = converge._logging_ops({"enabled": True}, self.registro(), [], [])
         self.assertEqual([o["method"] for o in ops], ["POST", "POST"])
-        self.assertEqual(ops[0]["path"], "/rest/system/logging/action")
+        self.assertEqual(ops[0]["path"], "/rest/system/logging/action/add")
         self.assertEqual(ops[0]["body"],
-                         {"name": "netlabs-syslog", "target": "10.30.0.103",
-                          "remote-port": "514"})
-        self.assertEqual(ops[1]["path"], "/rest/system/logging")
+                         {"name": "netlabsSyslog", "target": "remote",
+                          "remote": "10.30.0.103", "remote-port": "514"})
+        self.assertEqual(ops[1]["path"], "/rest/system/logging/add")
         self.assertEqual(ops[1]["body"], {"topics": converge.LOGGING_TEMAS,
-                                          "action": "netlabs-syslog"})
+                                          "action": "netlabsSyslog"})
 
     def test_la_segunda_pasada_con_lo_escrito_no_escribe_nada(self):
         # La idempotencia: el mismo plan contra lo que acaba de escribir no toca nada.
@@ -4757,9 +4757,9 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
 
     def test_cambiar_el_destino_reescribe_la_accion(self):
         ops = converge._logging_ops({"enabled": True}, self.registro(),
-                                    self.regla(), self.accion(target="10.30.0.9"))
+                                    self.regla(), self.accion(destino="10.30.0.9"))
         self.assertEqual([o["method"] for o in ops], ["PATCH"])
-        self.assertEqual(ops[0]["body"], {"target": "10.30.0.103", "remote-port": "514"})
+        self.assertEqual(ops[0]["body"], {"remote": "10.30.0.103", "remote-port": "514"})
 
     def test_una_regla_con_un_tema_de_mas_se_rehace(self):
         # Dentro de lo declarado, lo que sobra se quita: un `debug` añadido a mano haría
@@ -4770,7 +4770,7 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
         self.assertEqual([o["method"] for o in ops], ["DELETE", "POST"])
 
     def test_una_segunda_regla_para_lo_mismo_se_retira(self):
-        reglas = self.regla() + [{"topics": "error", "action": "netlabs-syslog",
+        reglas = self.regla() + [{"topics": "error", "action": "netlabsSyslog",
                                   ".id": "*3"}]
         ops = converge._logging_ops({"enabled": True}, self.registro(),
                                     reglas, self.accion())

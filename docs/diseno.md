@@ -1009,7 +1009,7 @@ dice `logging: {enabled: true}` y **nada más**. A dónde va —la dirección de
 del servicio, derivada de su vmid— y por qué puerto —`observabilidad.registro.puerto`, 514 si no
 se declara— lo dice el **entorno**, y los temas son del motor: lo que puede hacer daño
 (`critical`, `error`, `warning`), lo que el cortafuegos decide (`firewall`) y los cambios que
-RouterOS cuenta por `info`. Lo que es del motor —la acción `netlabs-syslog` y las reglas que la
+RouterOS cuenta por `info`. Lo que es del motor —la acción `netlabsSyslog` y las reglas que la
 citan— se converge entero; al retirar el área se retiran las dos, y una regla que va a la memoria
 del equipo o a una acción ajena no se toca (ADR 0061).
 

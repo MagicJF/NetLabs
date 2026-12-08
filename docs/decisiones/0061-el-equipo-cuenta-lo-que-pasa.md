@@ -51,8 +51,9 @@ configuración, y sin él un registro «encendido» no diría si el equipo sigue
 se midió contra la vista: es la que llega y se guarda.
 
 **4. Lo que es del motor se reconoce por su marca, no por su posición.** La acción se
-llama `netlabs-syslog` (el prefijo de siempre) y las reglas se reconocen porque **citan esa
-acción**. Dentro del área declarada, una regla que sobra —un tema añadido a mano, una
+llama `netlabsSyslog` (el prefijo de siempre, sin guion porque RouterOS no lo admite en el
+nombre de una acción —medido: «action name can contain only letters and numbers»—) y las
+reglas se reconocen porque **citan esa acción**. Dentro del área declarada, una regla que sobra —un tema añadido a mano, una
 segunda regla para lo mismo— se retira y se reescribe la declarada; una regla que va a
 `memory` o a una acción ajena no se toca. Es la frontera de siempre: dentro se quita lo que
 sobra, fuera no se entra.

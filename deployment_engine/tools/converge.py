@@ -84,8 +84,10 @@ PREFIX = "netlabs-"
 
 # La acción de registro con la que un equipo manda sus registros al servicio de gestión.
 # Lleva el prefijo del motor porque es la marca que separa lo suyo de lo que ya estaba:
-# las reglas que la citan se reconocen por ella, no por su posición (ADR 0061).
-LOGGING_ACCION = PREFIX + "syslog"
+# las reglas que la citan se reconocen por ella, no por su posición (ADR 0061). Va sin
+# guion porque RouterOS no lo admite en el nombre de una acción —medido: «action name
+# can contain only letters and numbers»—, y el prefijo sigue leyéndose igual.
+LOGGING_ACCION = "netlabsSyslog"
 
 # Los temas que el motor manda al sitio. Fijos, y no los elige el laboratorio: una
 # alarma es lo que puede hacer daño (`critical`, `error`, `warning`), lo que el
@@ -1589,15 +1591,15 @@ def _logging_ops(declarado: dict, registro: dict | None,
     puerto = str(registro["puerto"])
     ops: list[dict] = []
     if accion is None:
-        ops.append({"method": "POST", "path": "/rest/system/logging/action",
-                    "body": {"name": LOGGING_ACCION, "target": destino,
-                             "remote-port": puerto},
+        ops.append({"method": "POST", "path": "/rest/system/logging/action/add",
+                    "body": {"name": LOGGING_ACCION, "target": "remote",
+                             "remote": destino, "remote-port": puerto},
                     "effect": f"registros -> {destino}:{puerto}"})
-    elif (str(accion.get("target", "")).strip() != destino
+    elif (str(accion.get("remote", "")).strip() != destino
           or str(accion.get("remote-port", "")).strip() != puerto):
         ops.append({"method": "PATCH",
                     "path": f"/rest/system/logging/action/{accion['.id']}",
-                    "body": {"target": destino, "remote-port": puerto},
+                    "body": {"remote": destino, "remote-port": puerto},
                     "effect": f"registros -> {destino}:{puerto}"})
 
     deseadas = _temas_de_registro(LOGGING_TEMAS)
@@ -1612,7 +1614,7 @@ def _logging_ops(declarado: dict, registro: dict | None,
         ops.append({"method": "DELETE", "path": f"/rest/system/logging/{regla['.id']}",
                     "effect": "retirar una regla de registro que el laboratorio no declara"})
     if len(iguales) != 1:
-        ops.append({"method": "POST", "path": "/rest/system/logging",
+        ops.append({"method": "POST", "path": "/rest/system/logging/add",
                     "body": {"topics": LOGGING_TEMAS, "action": LOGGING_ACCION},
                     "effect": f"contar al sitio {LOGGING_TEMAS.replace(',', ', ')}"})
     return ops
