@@ -72,8 +72,8 @@ class ElAvisoAlMovil(unittest.TestCase):
                     (CANAL, "netlabs — avisos al móvil", f"AuthToken={token}"))
         con.execute("insert into actions values (1, 'guid', ?, 3, 0, ?, '', '%n — %m', ?, 0, 0)",
                     (ACCION, destinatario, CANAL))
-        con.execute("insert into policy_action_list values (0, 1, ?, 1, 0, '', '', 0, 1)",
-                    (REGLA,))
+        con.execute("insert into policy_action_list values (0, 1, ?, 1, 0, '', 'netlabs_fw_%i', "
+                    "900, 1)", (REGLA,))
         con.commit()
         con.close()
 
@@ -122,6 +122,21 @@ class ElAvisoAlMovil(unittest.TestCase):
         self.assertIn("AuthToken=nuevo",
                       self._valor("select configuration from notification_channels"))
         self.assertEqual(self._valor("select rcpt_addr from actions"), "111")
+
+    def test_un_enlace_sin_bloqueo_se_reescribe(self):
+        """Un enlace viejo, sin clave de bloqueo, no pasa por bueno: el aviso repetiría."""
+        self._siembra("tok", "111")
+        con = sqlite3.connect(self.db)
+        con.execute("update policy_action_list set snooze_time = 0, blocking_timer_key = ''")
+        con.commit()
+        con.close()
+        r = self._ejecuta("111")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("falta: enlace", r.stdout)
+        self.assertIn("CAMBIO:1", r.stdout)
+        self.assertEqual(self._valor("select snooze_time from policy_action_list"), 900)
+        self.assertEqual(self._valor("select blocking_timer_key from policy_action_list"),
+                         "netlabs_fw_%i")
 
     def test_sin_la_regla_de_alarma_el_servicio_se_arranca_igual(self):
         """Un ayudante que no puede colgar la acción no puede dejar la vista apagada."""

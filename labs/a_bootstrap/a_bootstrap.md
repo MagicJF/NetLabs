@@ -82,6 +82,12 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   El canal está en el API (`/v1/notification-channels`), la acción no
   (`/v1/actions` → 404). Medido: un rechazo del 08-dic a las 16:34 dejó **dos** filas en
   `notification_log` con `success=1` hacia `1611009098` y el móvil las recibió.
+- **El aviso no repite sin motivo.** `snooze_time = 900` con clave de bloqueo por equipo
+  (`netlabs_fw_%i`). Van juntos porque en esta versión el `snooze` sin `blocking_timer_key` no
+  bloquea nada (leído en `epp.cpp`). Medido: cinco pings seguidos → **una** notificación.
+- **Cambiar el ayudante no lo vuelve a ejecutar.** Su marca guarda la huella del token; si se
+  toca el guion y no la clave, hay que borrar `/var/lib/netxms/netlabs-avisa` y volver a aplicar.
+  Es el mismo trato que la marca de la alarma (`creates`), y está dicho aquí para no buscarlo.
 - **La vista usa un bot propio, no el del agente.** El driver Telegram lee las actualizaciones
   del bot; con el mismo token que Hermes, la vista se comería los mensajes del agente. Y un bot
   no puede iniciar la conversación: quien recibe tiene que haberle escrito antes.
