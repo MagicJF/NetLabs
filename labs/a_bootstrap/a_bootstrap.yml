@@ -201,7 +201,12 @@ nodes:
                            "rechazo (topic firewall). Parámetro 1: la línea del equipo, tal "
                            "y como llegó.")
             CLAVE_ALARMA = "NETLABS_FW_%i"
-            SEVERIDAD = 3          # minor: un rechazo suelto informa, no tumba nada
+            # Severidad del evento y de la alarma: 0 = informativa, 1 = aviso, 2 = menor,
+            # 3 = mayor, 4 = crítica. Un rechazo suelto no es un fallo del equipo, y la
+            # severidad de una alarma activa es lo que pinta su nodo en el mapa: con 3 el
+            # fwe1 salía en rojo por un paquete. Informativa deja la alarma en la lista
+            # —se puede leer, cerrar y contar— sin teñir el aparato.
+            SEVERIDAD = 0
             FLAGS_REGLA = 7944     # los mismos que las reglas de alarma de la casa
             COMENTARIO = "netlabs — rechazo del cortafuegos"
             NOMBRE_REGLA = "netlabs — rechazo del cortafuegos"
@@ -224,14 +229,19 @@ nodes:
             def falta(con):
                 """Qué piezas de la alarma no están. Lista vacía = ya está puesta."""
                 fuera = []
-                if not con.execute("select 1 from event_cfg where event_code = ?",
-                                   (EVENTO,)).fetchone():
+                evento = con.execute("select severity from event_cfg where event_code = ?",
+                                     (EVENTO,)).fetchone()
+                if not evento:
                     fuera.append("evento")
+                elif int(evento[0]) != SEVERIDAD:
+                    fuera.append("severidad del evento")
                 regla = con.execute(
-                    "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
-                    (CLAVE_ALARMA,)).fetchone()
+                    "select rule_id, alarm_severity from event_policy where chain_id = 0 "
+                    "and alarm_key = ?", (CLAVE_ALARMA,)).fetchone()
                 if not regla:
                     fuera.append("regla")
+                elif int(regla[1] or 0) != SEVERIDAD:
+                    fuera.append("severidad de la alarma")
                 elif not con.execute(
                         "select 1 from policy_event_list where chain_id = 0 and rule_id = ? "
                         "and event_code = ?", (regla[0], EVENTO)).fetchone():
@@ -254,6 +264,9 @@ nodes:
                         "message, description, tags) values (?, ?, ?, ?, 1, ?, ?, '')",
                         (EVENTO, NOMBRE_EVENTO, GUID_EVENTO, SEVERIDAD, MENSAJE_EVENTO,
                          DESCRIPCION))
+                else:
+                    con.execute("update event_cfg set severity = ? where event_code = ?",
+                                (SEVERIDAD, EVENTO))
                 regla = con.execute(
                     "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
                     (CLAVE_ALARMA,)).fetchone()
@@ -274,6 +287,9 @@ nodes:
                          ahora))
                 else:
                     regla_id = regla[0]
+                    con.execute("update event_policy set alarm_severity = ?, comments = ?, "
+                                "modification_time = ? where chain_id = 0 and rule_id = ?",
+                                (SEVERIDAD, COMENTARIO, ahora, regla_id))
                 if not con.execute("select 1 from policy_event_list where chain_id = 0 "
                                    "and rule_id = ? and event_code = ?",
                                    (regla_id, EVENTO)).fetchone():

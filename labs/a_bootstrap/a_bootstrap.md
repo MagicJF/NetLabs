@@ -70,7 +70,7 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   válido—, así que un ayudante del invitado escribe las dos piezas en la base
   con el servidor parado y lo vuelve a arrancar. Deja el evento 100200
   `NETLABS_FIREWALL_DROP`, la regla del parser `^firewall,info (.+)$` y una
-  regla de alarma menor por equipo (`NETLABS_FW_%i`). Comprueba las cuatro
+  regla de alarma informativa por equipo (`NETLABS_FW_%i`). Comprueba las cuatro
   piezas por separado y sólo escribe las que faltan; la marca la escribe el
   propio comando, como las demás de la lista. Medido: el rechazo del 08-dic a
   las 10:53:30 aparece como evento ×2 y como alarma 1274 sobre `rte1`.
