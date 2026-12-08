@@ -1008,10 +1008,12 @@ El área `logging` hace que el equipo **cuente lo que pasa y lo mande al sitio**
 dice `logging: {enabled: true}` y **nada más**. A dónde va —la dirección de gestión del invitado
 del servicio, derivada de su vmid— y por qué puerto —`observabilidad.registro.puerto`, 514 si no
 se declara— lo dice el **entorno**, y los temas son del motor: lo que puede hacer daño
-(`critical`, `error`, `warning`), lo que el cortafuegos decide (`firewall`) y los cambios que
-RouterOS cuenta por `info`. Lo que es del motor —la acción `netlabsSyslog` y las reglas que la
-citan— se converge entero; al retirar el área se retiran las dos, y una regla que va a la memoria
-del equipo o a una acción ajena no se toca (ADR 0061).
+(`critical`, `error`, `warning`) y lo que el cortafuegos decide (`firewall`), con una regla
+por tema porque RouterOS sólo manda un mensaje a la regla cuyos temas están todos presentes
+(`info` se queda fuera: es el tema de cada sesión del API y llenaría la vista de ruido). Lo
+que es del motor —la acción `netlabsSyslog` y las reglas que la citan— se converge entero; al
+retirar el área se retiran todas, y una regla que va a la memoria del equipo o a una acción
+ajena no se toca (ADR 0061).
 
 El área `directories` declara una carpeta con el dueño y el modo que debe tener, y los
 converge en cada pasada. No es un detalle de comodidad: `mkdir -p` crea con la umask de

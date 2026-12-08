@@ -4723,75 +4723,91 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
                  "remote-port": puerto, ".id": "*1"}]
 
     @staticmethod
-    def regla(topics=None, action="netlabsSyslog", **extra):
-        return [{"topics": topics or converge.LOGGING_TEMAS, "action": action,
-                 ".id": "*2", **extra}]
+    def reglas(temas=converge.LOGGING_TEMAS, action="netlabsSyslog", **extra):
+        return [{"topics": t, "action": action, ".id": f"*{i + 2}", **extra}
+                for i, t in enumerate(temas)]
 
     def test_sin_el_area_el_motor_no_toca_el_registro(self):
         # La frontera: no declarar `logging` no es mandar los registros a la memoria.
         self.assertEqual(converge._logging_ops({}, self.registro(), [], []), [])
 
-    def test_la_primera_pasada_crea_el_destino_y_su_regla(self):
+    def test_la_primera_pasada_crea_el_destino_y_una_regla_por_tema(self):
         ops = converge._logging_ops({"enabled": True}, self.registro(), [], [])
-        self.assertEqual([o["method"] for o in ops], ["POST", "POST"])
+        self.assertEqual([o["method"] for o in ops], ["POST"] * 5)
         self.assertEqual(ops[0]["path"], "/rest/system/logging/action/add")
         self.assertEqual(ops[0]["body"],
                          {"name": "netlabsSyslog", "target": "remote",
                           "remote": "10.30.0.103", "remote-port": "514"})
-        self.assertEqual(ops[1]["path"], "/rest/system/logging/add")
-        self.assertEqual(ops[1]["body"], {"topics": converge.LOGGING_TEMAS,
-                                          "action": "netlabsSyslog"})
+        for op, tema in zip(ops[1:], converge.LOGGING_TEMAS):
+            self.assertEqual(op["path"], "/rest/system/logging/add")
+            self.assertEqual(op["body"], {"topics": tema, "action": "netlabsSyslog"})
 
     def test_la_segunda_pasada_con_lo_escrito_no_escribe_nada(self):
-        # La idempotencia: el mismo plan contra lo que acaba de escribir no toca nada.
         self.assertEqual(
             converge._logging_ops({"enabled": True}, self.registro(),
-                                  self.regla(), self.accion()), [])
+                                  self.reglas(), self.accion()), [])
 
-    def test_los_temas_se_comparan_como_conjunto_y_no_como_cadena(self):
-        # RouterOS puede devolver los temas en otro orden; reordenarlos no es un cambio.
-        desordenados = "firewall,info,warning,error,critical"
+    def test_el_orden_de_las_reglas_no_es_un_cambio(self):
+        desordenadas = self.reglas()[-1:] + self.reglas()[:-1]
         self.assertEqual(
             converge._logging_ops({"enabled": True}, self.registro(),
-                                  self.regla(topics=desordenados), self.accion()), [])
+                                  desordenadas, self.accion()), [])
 
     def test_cambiar_el_destino_reescribe_la_accion(self):
         ops = converge._logging_ops({"enabled": True}, self.registro(),
-                                    self.regla(), self.accion(destino="10.30.0.9"))
+                                    self.reglas(), self.accion(destino="10.30.0.9"))
         self.assertEqual([o["method"] for o in ops], ["PATCH"])
         self.assertEqual(ops[0]["body"], {"remote": "10.30.0.103", "remote-port": "514"})
 
-    def test_una_regla_con_un_tema_de_mas_se_rehace(self):
-        # Dentro de lo declarado, lo que sobra se quita: un `debug` añadido a mano haría
-        # que la vista recibiera lo que nadie pidió y el registro dejaría de ser legible.
-        ops = converge._logging_ops(
-            {"enabled": True}, self.registro(),
-            self.regla(topics=converge.LOGGING_TEMAS + ",debug"), self.accion())
-        self.assertEqual([o["method"] for o in ops], ["DELETE", "POST"])
-
-    def test_una_segunda_regla_para_lo_mismo_se_retira(self):
-        reglas = self.regla() + [{"topics": "error", "action": "netlabsSyslog",
-                                  ".id": "*3"}]
+    def test_una_regla_con_un_tema_de_mas_se_retira(self):
+        # Dentro de lo declarado, lo que sobra se quita: una regla de `debug` mandaría a
+        # la vista lo que nadie pidió y el registro dejaría de ser legible.
+        con_debug = self.reglas() + [{"topics": "debug", "action": "netlabsSyslog",
+                                      ".id": "*9"}]
         ops = converge._logging_ops({"enabled": True}, self.registro(),
-                                    reglas, self.accion())
+                                    con_debug, self.accion())
         self.assertEqual([(o["method"], o["path"]) for o in ops],
-                         [("DELETE", "/rest/system/logging/*3")])
+                         [("DELETE", "/rest/system/logging/*9")])
+
+    def test_una_regla_con_varios_temas_se_reescribe_por_temas(self):
+        # Medido en RouterOS: una regla con cinco temas no recibe una línea que sólo
+        # lleva dos, así que la regla con varios temas es una que no manda nada.
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    [{"topics": "error,warning",
+                                      "action": "netlabsSyslog", ".id": "*9"}],
+                                    self.accion())
+        self.assertEqual([o["method"] for o in ops], ["DELETE"] + ["POST"] * 4)
+
+    def test_una_segunda_regla_para_el_mismo_tema_se_retira(self):
+        repetidas = self.reglas() + [{"topics": "error", "action": "netlabsSyslog",
+                                      ".id": "*9"}]
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    repetidas, self.accion())
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("DELETE", "/rest/system/logging/*9")])
+
+    def test_una_regla_apagada_se_vuelve_a_escribir(self):
+        apagada = [{"topics": "firewall", "action": "netlabsSyslog", ".id": "*9",
+                    "disabled": "true"}]
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    apagada, self.accion())
+        self.assertEqual(ops[0]["method"], "DELETE")
+        self.assertEqual(sum(o["method"] == "POST" for o in ops), 4)
 
     def test_una_regla_ajena_no_se_toca(self):
-        # Una regla que va a la memoria del equipo, o a otra acción, no es del área.
         ajenas = [{"topics": "info", "action": "memory", ".id": "*9"}]
         self.assertEqual(
             converge._logging_ops({"enabled": True}, self.registro(),
-                                  ajenas + self.regla(), self.accion()), [])
+                                  ajenas + self.reglas(), self.accion()), [])
 
     def test_apagar_el_area_retira_sus_reglas_y_su_destino(self):
         # Un destino se retira después de las reglas que lo citan: al revés RouterOS
         # puede negarse a borrar una acción que alguien usa.
         ops = converge._logging_ops({"enabled": False}, None,
-                                    self.regla(), self.accion())
+                                    self.reglas(), self.accion())
         self.assertEqual([(o["method"], o["path"]) for o in ops],
-                         [("DELETE", "/rest/system/logging/*2"),
-                          ("DELETE", "/rest/system/logging/action/*1")])
+                         [("DELETE", f"/rest/system/logging/*{i}") for i in range(2, 6)]
+                         + [("DELETE", "/rest/system/logging/action/*1")])
 
     def test_apagar_un_area_que_no_estaba_no_escribe_nada(self):
         self.assertEqual(converge._logging_ops({"enabled": False}, None, [], []), [])

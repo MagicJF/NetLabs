@@ -89,11 +89,17 @@ PREFIX = "netlabs-"
 # can contain only letters and numbers»—, y el prefijo sigue leyéndose igual.
 LOGGING_ACCION = "netlabsSyslog"
 
-# Los temas que el motor manda al sitio. Fijos, y no los elige el laboratorio: una
-# alarma es lo que puede hacer daño (`critical`, `error`, `warning`), lo que el
-# cortafuegos decide (`firewall`) y los cambios que RouterOS cuenta por `info` —sin
-# `info` un registro «encendido» no diría si el equipo sigue vivo—.
-LOGGING_TEMAS = "critical,error,warning,info,firewall"
+# Los temas que el motor manda al sitio. Fijos, y no los elige el laboratorio: lo que
+# puede hacer daño (`critical`, `error`, `warning`) y lo que el cortafuegos decide
+# (`firewall`). `info` se queda fuera a propósito, y se midió el porqué: es el tema de
+# cada sesión del API —«logged in via api», «log rule added by api:admin»—, así que una
+# regla de `info` inunda la vista con una línea por lectura del motor. La línea de un
+# rechazo del cortafuegos lleva `firewall,info`, y la regla de `firewall` la recoge sin
+# arrastrar el resto. Una regla por tema: RouterOS manda un mensaje a la regla cuyos
+# temas están *todos* presentes —medido: una regla con cinco temas no recibió una línea
+# que sólo tenía dos, y una por tema sí—, y un mensaje que casa con dos reglas que citan
+# la misma acción se manda una sola vez.
+LOGGING_TEMAS = ("critical", "error", "warning", "firewall")
 
 # Las condiciones de una regla de traducción: lo que RouterOS compara para decidir si
 # la regla toca un paquete. El motor sólo escribe `out-interface`, así que cualquier
@@ -1550,17 +1556,18 @@ def _logging_ops(declarado: dict, registro: dict | None,
     invitado del servicio —su dirección de gestión, la misma por la que entra el motor—.
     No hay ninguna dirección que un YAML pueda llevar.
 
-    Lo que es del motor es la acción con su prefijo (`netlabs-syslog`) y las reglas que la
-    citan: se reconocen por la acción, no por su posición ni por un número. Dentro del
+    Lo que es del motor es la acción con su prefijo (`netlabsSyslog`) y las reglas que
+    la citan: se reconocen por la acción, no por su posición ni por un número. Dentro del
     área declarada, una regla que sobra —un tema añadido a mano, una segunda regla para
-    los mismos temas— se retira; fuera de ella no se entra, y las reglas que van a la
-    memoria del equipo o a otra acción ajena se quedan como están.
+    el mismo tema, una regla con varios temas— se retira; fuera de ella no se entra, y
+    las reglas que van a la memoria del equipo o a otra acción ajena se quedan como
+    están.
 
-    Los temas son fijos y no los elige el laboratorio: lo que una alarma necesita es lo
-    que puede hacer daño —`critical`, `error`, `warning`— y lo que el cortafuegos decide
-    —`firewall`—, más `info`, que es donde RouterOS cuenta sus propios cambios de
-    configuración y sin el cual el registro no diría si la escucha está viva. No es una
-    lista de deseos: es la que se midió que llega a la vista.
+    Los temas son fijos y no los elige el laboratorio: lo que puede hacer daño
+    —`critical`, `error`, `warning`— y lo que el cortafuegos decide —`firewall`—. Se
+    escribe una regla por tema porque RouterOS sólo manda un mensaje a la regla cuyos
+    temas están *todos* presentes, y un mensaje que casa con dos reglas de la misma
+    acción se manda una vez.
     """
     habilitado = bool(declarado.get("enabled"))
     accion = next((a for a in acciones or []
@@ -1602,21 +1609,29 @@ def _logging_ops(declarado: dict, registro: dict | None,
                     "body": {"remote": destino, "remote-port": puerto},
                     "effect": f"registros -> {destino}:{puerto}"})
 
-    deseadas = _temas_de_registro(LOGGING_TEMAS)
-    iguales = [r for r in nuestras
-               if _temas_de_registro(r.get("topics")) == deseadas
-               and str(r.get("disabled", "false")).lower() not in ("true", "yes")]
-    # Una sola regla con todos los temas: si hay dos que juntas los cubren, o una con
-    # uno de más, se retiran las dos y se escribe la declarada. Una regla duplicada no
-    # manda dos veces lo mismo: manda lo mismo dos veces, y el registro se lee peor.
-    sobran = nuestras if len(iguales) != 1 else [r for r in nuestras if r is not iguales[0]]
-    for regla in sobran:
-        ops.append({"method": "DELETE", "path": f"/rest/system/logging/{regla['.id']}",
-                    "effect": "retirar una regla de registro que el laboratorio no declara"})
-    if len(iguales) != 1:
-        ops.append({"method": "POST", "path": "/rest/system/logging/add",
-                    "body": {"topics": LOGGING_TEMAS, "action": LOGGING_ACCION},
-                    "effect": f"contar al sitio {LOGGING_TEMAS.replace(',', ', ')}"})
+    # Una regla por tema, y ninguna de más. Una regla con varios temas no manda nunca
+    # una línea que no los tenga todos, y una repetida no manda dos veces lo mismo; las
+    # dos son una diferencia que se corrige reescribiéndolas.
+    deseados = set(LOGGING_TEMAS)
+    por_tema: dict[str, list[dict]] = {t: [] for t in LOGGING_TEMAS}
+    for regla in nuestras:
+        temas = _temas_de_registro(regla.get("topics"))
+        if (len(temas) == 1 and temas <= deseados
+                and str(regla.get("disabled", "false")).lower() not in ("true", "yes")):
+            por_tema[temas.pop()].append(regla)
+        else:
+            ops.append({"method": "DELETE",
+                        "path": f"/rest/system/logging/{regla['.id']}",
+                        "effect": "retirar una regla de registro que el laboratorio no declara"})
+    for tema, escritas in por_tema.items():
+        for regla in escritas[1:]:
+            ops.append({"method": "DELETE",
+                        "path": f"/rest/system/logging/{regla['.id']}",
+                        "effect": "retirar una regla de registro repetida"})
+        if not escritas:
+            ops.append({"method": "POST", "path": "/rest/system/logging/add",
+                        "body": {"topics": tema, "action": LOGGING_ACCION},
+                        "effect": f"contar al sitio {tema}"})
     return ops
 
 

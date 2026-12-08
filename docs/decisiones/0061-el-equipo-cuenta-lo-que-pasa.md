@@ -44,17 +44,26 @@ escuchar (`recoger: false`) o el invitado todavía no existe, un laboratorio que
 a un buzón que nadie abre.
 
 **3. Los temas son del motor y no se negocian por laboratorio.** El motor manda
-`critical,error,warning,info,firewall` en una sola regla. `critical`, `error` y `warning`
-son lo que puede hacer daño; `firewall` es la decisión del cortafuegos —la línea que la
-alarma de `m` necesita—; `info` es donde RouterOS cuenta sus propios cambios de
-configuración, y sin él un registro «encendido» no diría si el equipo sigue vivo. La lista
-se midió contra la vista: es la que llega y se guarda.
+`critical`, `error`, `warning` y `firewall`, **una regla por tema**. `critical`, `error` y
+`warning` son lo que puede hacer daño; `firewall` es la decisión del cortafuegos —la línea
+que la alarma de `m` necesita—. `info` se queda fuera a propósito, y se midió el porqué: es
+el tema de cada sesión del API —«user admin logged in via api», «log rule added by
+api:admin»—, así que una regla de `info` inunda la vista con una línea por lectura del
+motor. La línea de un rechazo lleva `firewall,info`, y la regla de `firewall` la recoge sin
+arrastrar el resto.
+
+Una regla por tema, y no una con la lista, porque se midió contra el equipo: una regla con
+cinco temas **no recibió** una línea que sólo llevaba dos, y una regla por tema sí. RouterOS
+manda un mensaje a la regla cuyos temas están *todos* presentes, y un mensaje que casa con
+dos reglas que citan la misma acción se manda una vez —verificado con dos acciones y dos
+puertos distintos—.
 
 **4. Lo que es del motor se reconoce por su marca, no por su posición.** La acción se
 llama `netlabsSyslog` (el prefijo de siempre, sin guion porque RouterOS no lo admite en el
 nombre de una acción —medido: «action name can contain only letters and numbers»—) y las
-reglas se reconocen porque **citan esa acción**. Dentro del área declarada, una regla que sobra —un tema añadido a mano, una
-segunda regla para lo mismo— se retira y se reescribe la declarada; una regla que va a
+reglas se reconocen porque **citan esa acción**. Dentro del área declarada, una regla que
+sobra —un tema añadido a mano, una regla con varios temas, una segunda regla para el mismo
+tema, una apagada— se retira y se vuelve a escribir la declarada; una regla que va a
 `memory` o a una acción ajena no se toca. Es la frontera de siempre: dentro se quita lo que
 sobra, fuera no se entra.
 
@@ -68,10 +77,15 @@ vuelve a leer lo escrito y se para si la diferencia sigue ahí, como con cualqui
 ## Lo que esto no hace
 
 - **No comprueba que un mensaje llegue y se guarde en la vista.** El motor verifica que el
-  equipo tiene el destino y la regla; que la línea aparezca en la consola se mide sobre un
-  laboratorio desplegado (en `n_registros_a_la_vista`), porque para verla hace falta que
-  algo ocurra y no se puede fabricar un mensaje sin inventarlo. La escucha de la vista ya
-  está puesta y medida por el ADR 0021.
+  equipo tiene el destino y las reglas; que la línea aparezca en la consola se midió sobre un
+  laboratorio desplegado (`n_registros_a_la_vista`), porque para verla hace falta que algo
+  ocurra y no se puede fabricar un mensaje sin inventarlo. Medido: un rechazo del cortafuegos
+  del puesto aparece en la tabla `syslog` de la vista, atado a `rte1` por su dirección de
+  origen y con la hora del equipo.
+- **No convierte la línea en una alarma.** La vista guarda el registro; que un mensaje se
+  eleve a alarma es una regla de proceso de eventos de la consola, y esa regla es del sitio y
+  no del motor, que sólo da de alta equipos y deja puesta la escucha. Queda dicho aquí para
+  que nadie confunda «llega y se guarda» —medido— con «suena» —todavía no—.
 - **No manda los registros de los nodos finales Linux.** El agente de la vista (P2, ADR
   0019) ya lleva su propio registro a la consola por su protocolo; el syslog es la vía de
   los aparatos que no tienen agente.

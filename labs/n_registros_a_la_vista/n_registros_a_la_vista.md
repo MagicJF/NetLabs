@@ -55,17 +55,44 @@ no aparece en ningún YAML. El puerto sale de `observabilidad.registro`.
 
 ## Cómo se mide
 
-1. Se despliega el laboratorio y se comprueba que el router tiene el destino y la regla:
-   `/system logging action print` enseña `netlabs-syslog` con el destino, y
-   `/system logging print` la regla que la cita.
-2. Se provoca el rechazo desde el puesto, contra un puerto que el cortafuegos no abre:
+1. Se despliega el laboratorio y se lee lo que el router tiene puesto. El destino y las
+   cuatro reglas —una por tema— están ahí sin que el YAML los nombre:
 
    ```
-   ssh -p 2210 root@127.0.0.1   # al invitado de gestión; de ahí, al puesto
-   nc -w 1 10.113.1.1 2222
+   [{'name': 'netlabsSyslog', 'target': 'remote', 'remote': '10.30.0.103',
+     'remote-port': '514', 'remote-protocol': 'udp'}]
+   [('critical', 'netlabsSyslog'), ('error', 'netlabsSyslog'),
+    ('warning', 'netlabsSyslog'), ('firewall', 'netlabsSyslog')]
    ```
 
-3. Se lee la línea en la vista. La consola la guarda en su tabla `syslog`, atada al
+2. Se provoca el rechazo desde el puesto, contra un puerto que el cortafuegos no abre. Se
+   entra al invitado de gestión por el túnel del sitio y de ahí al puesto:
+
+   ```
+   ssh -p 2211 root@192.168.1.155
+   ssh root@10.113.1.199
+   timeout 2 bash -c 'echo > /dev/tcp/10.113.1.1/2233'
+   ```
+
+3. Se lee la línea en la vista: la consola la guarda en su tabla `syslog`, atada al
    equipo por su dirección de origen.
 
-Lo medido, con la fecha, va aquí debajo. Un «ya funciona» sin esta salida no cuenta.
+## Lo medido
+
+El 8 de diciembre de 2026, con el laboratorio desplegado y el `apply` ya idempotente
+(`changed=0`), un SYN del puesto al puerto 2233 del router produjo dos líneas —el SYN y su
+reintento— en la vista:
+
+```
+2026-12-08 10:21:34  rte1  sev 5  fac 1  obj 2285  | firewall,info input: in:ether1
+  out:(unknown 0), connection-state:new src-mac BC:24:11:00:84:00, proto TCP (SYN),
+  10.113.1.199:3531->10.113.1.1:2233, len 60
+2026-12-08 10:21:35  rte1  sev 5  fac 1  obj 2285  | firewall,info ... (reintento)
+```
+
+La línea llega con el nombre del equipo (`rte1`), su severidad y su instalación, y la hora
+del equipo. El objeto 2285 es el nodo que el motor dio de alta en la vista al desplegar.
+
+Lo que **no** está medido, y por eso no se dice: que la línea se eleve a alarma. La vista
+la guarda; convertirla en alarma es una regla de proceso de eventos de la consola, que hoy
+no escribe el motor (ADR 0061).
