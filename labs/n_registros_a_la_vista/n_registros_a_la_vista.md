@@ -84,14 +84,14 @@ El 8 de diciembre de 2026, con el laboratorio desplegado y el `apply` ya idempot
 reintento— en la vista:
 
 ```
-2026-12-08 10:21:34  rte1  sev 5  fac 1  obj 2285  | firewall,info input: in:ether1
+2026-12-08 10:29:42  rte1  sev 5  fac 1  obj 2291  | firewall,info input: in:ether1
   out:(unknown 0), connection-state:new src-mac BC:24:11:00:84:00, proto TCP (SYN),
-  10.113.1.199:3531->10.113.1.1:2233, len 60
-2026-12-08 10:21:35  rte1  sev 5  fac 1  obj 2285  | firewall,info ... (reintento)
+  10.113.1.199:42236->10.113.1.1:2240, len 60
+2026-12-08 10:29:43  rte1  sev 5  fac 1  obj 2291  | firewall,info ... (reintento)
 ```
 
 La línea llega con el nombre del equipo (`rte1`), su severidad y su instalación, y la hora
-del equipo. El objeto 2285 es el nodo que el motor dio de alta en la vista al desplegar.
+del equipo. El objeto 2291 es el nodo que el motor dio de alta en la vista al desplegar.
 
 Lo que **no** está medido, y por eso no se dice: que la línea se eleve a alarma. La vista
 la guarda; convertirla en alarma es una regla de proceso de eventos de la consola, que hoy
