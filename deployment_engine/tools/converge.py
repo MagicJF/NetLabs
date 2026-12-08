@@ -3131,6 +3131,243 @@ def netxms_config_cmd(api: str, nombre: str) -> list:
     return netxms_cmd(api, NETXMS_RUTA_CONFIG.format(nombre), metodo="PUT")
 
 
+# --- la vista se configura por su API ---------------------------------------
+# Una línea de un equipo no es una alarma: para eso hacen falta una plantilla de evento, una
+# regla del parser de syslog, una regla de la política de proceso de eventos y —si hay que
+# avisar al móvil— un canal de notificación y una acción. Todo eso lo expone el API del
+# servicio (`/v1/event-templates`, `/v1/log-parsers/...`, `/v1/event-processing-policy/...`,
+# `/v1/notification-channels`, `/v1/server-actions`), así que el motor lo escribe por ahí:
+# parar el servidor para tocar su base nunca fue necesario, y dejaba el aviso a merced de
+# una parada que se corta a medias.
+NETXMS_RUTA_PLANTILLAS = "/event-templates"
+NETXMS_RUTA_PARSER_SYSLOG = "/log-parsers/syslog"
+NETXMS_RUTA_CADENA = "/event-processing-policy/chains/0"
+NETXMS_RUTA_CANALES = "/notification-channels"
+NETXMS_RUTA_ACCIONES = "/server-actions"
+
+NETXMS_EVENTO = "NETLABS_FIREWALL_DROP"
+NETXMS_EVENTO_MENSAJE = "Rechazo del cortafuegos: %1"
+NETXMS_EVENTO_DESCRIPCION = (
+    "Generado por el motor netlabs cuando un equipo de red cuenta un rechazo (topic "
+    "firewall). Parámetro 1: la línea del equipo, tal y como llegó.")
+# El código del evento lo asigna el servicio al dar la plantilla de alta —no se elige—, así
+# que la regla de la política toma el que devuelve la lectura, nunca un número escrito aquí.
+NETXMS_CANAL = "netlabs-telegram"
+NETXMS_CANAL_DESCRIPCION = "netlabs — avisos al móvil"
+NETXMS_ACCION = "netlabs-avisa-telegram"
+NETXMS_ACCION_MENSAJE = "%n — %m"
+NETXMS_ALARMA_MENSAJE = "%m"
+NETXMS_ALARMA_CLAVE = "NETLABS_FW_%i"
+NETXMS_ALARMA_SEVERIDAD = 0
+NETXMS_SNOOZE = "900"
+NETXMS_BLOQUEO = "netlabs_fw_%i"
+# Los guids van escritos para que una instalación que ya los tiene se reconozca a sí misma en
+# vez de crear un gemelo: son la identidad de estas dos reglas, no un número derivable.
+NETXMS_GUID_PARSER = "c234b253-9e0f-5d3a-aac1-1054e8692b83"
+NETXMS_GUID_POLITICA = "52b3f2d8-1c4c-50e7-9d47-3ef79ea8b5df"
+NETXMS_PARSER_MATCH = "^firewall,info (.+)$"
+NETXMS_PARSER_FACILITY = 1
+NETXMS_POLITICA_FLAGS = 7944
+
+
+def _netxms_op(api: str, ruta: str, metodo: str, cuerpo, efecto: str) -> dict:
+    """Una escritura del plan: el comando que la hace, el cuerpo que viaja y qué es."""
+    return {
+        "cmd": netxms_cmd(api, ruta, metodo),
+        "metodo": metodo,
+        "ruta": ruta,
+        "cuerpo": json.dumps(cuerpo, ensure_ascii=False),
+        "effect": efecto,
+    }
+
+
+def _regla_del_parser(contenido: str) -> str:
+    """El XML del parser con la regla de netlabs dentro, si no estaba.
+
+    Se inserta antes de `</rules>`, que es donde el propio fichero cierra su lista: ni al
+    principio ni al final, y sin reescribir lo que ya hay. Si el documento no tiene esa forma,
+    se para en vez de escribir un XML a medias que el servicio rechazaría al arrancar.
+    """
+    if NETXMS_GUID_PARSER in contenido:
+        return contenido
+    if "\t</rules>" not in contenido:
+        raise ValueError("el parser de syslog no tiene la forma esperada: no hay </rules>")
+    regla = (
+        f'\t\t<rule guid="{NETXMS_GUID_PARSER}" name="netlabs — rechazo del cortafuegos">\n'
+        f'\t\t\t<match repeatInterval="0" reset="false">{NETXMS_PARSER_MATCH}</match>\n'
+        f"\t\t\t<event>{NETXMS_EVENTO}</event>\n"
+        f"\t\t\t<facility>{NETXMS_PARSER_FACILITY}</facility>\n"
+        '\t\t\t<agentAction action="" />\n'
+        "\t\t</rule>\n")
+    return contenido.replace("\t</rules>", regla + "\t</rules>", 1)
+
+
+def _regla_de_la_politica(codigo_evento: int, id_accion: int) -> dict:
+    """La regla de la política tal y como la devuelve el API, para comparar y para escribir."""
+    return {
+        "guid": NETXMS_GUID_POLITICA,
+        "chainCalls": [],
+        "sources": [],
+        "sourceExclusions": [],
+        "events": [int(codigo_evento)],
+        "timeFrames": [],
+        "actions": ([{
+            "id": int(id_accion),
+            "timerDelay": "0",
+            "timerKey": "",
+            "blockingTimerKey": NETXMS_BLOQUEO,
+            "snoozeTime": NETXMS_SNOOZE,
+            "active": True,
+        }] if id_accion else []),
+        "timerCancellations": [],
+        "comments": "netlabs — rechazo del cortafuegos",
+        "downtimeTag": "",
+        "filterScript": "",
+        "actionScript": "",
+        "rootCauseAnalysisScript": "",
+        "alarmCategories": [],
+        "alarmCategoryScript": "",
+        "pstorageSetActions": {},
+        "pstorageDeleteActions": [],
+        "customAttributeSetActions": {},
+        "customAttributeDeleteActions": [],
+        "aiAgentInstructions": "",
+        "flags": NETXMS_POLITICA_FLAGS,
+        "alarmSeverity": NETXMS_ALARMA_SEVERIDAD,
+        "alarmMessage": NETXMS_ALARMA_MENSAJE,
+        "alarmImpact": "",
+        "alarmKey": NETXMS_ALARMA_CLAVE,
+        "alarmTimeout": 0,
+        "alarmTimeoutEvent": 43,
+        "incidentDelay": 0,
+        "incidentTitle": "",
+        "incidentDescription": "",
+        "incidentAIAnalysisDepth": 0,
+        "incidentAIPrompt": "",
+    }
+
+
+def netxms_avisos_ops(plantillas, canales, acciones, parser, destinatario: str,
+                      token: str, api: str) -> dict:
+    """La plantilla del evento, el canal, la acción y la regla del parser: sólo la diferencia.
+
+    Cada pieza se compara con lo que la vista ya tiene y se escribe **por el API** cuando
+    falta o cuando no dice lo mismo. El token del bot no se imprime nunca: viaja en el cuerpo
+    del canal, que va por la entrada estándar como los demás secretos.
+    """
+    ops = []
+    plantilla = next((p for p in plantillas or [] if p.get("name") == NETXMS_EVENTO), None)
+    if plantilla is None:
+        ops.append(_netxms_op(api, NETXMS_RUTA_PLANTILLAS, "POST", {
+            "name": NETXMS_EVENTO,
+            "severity": 0,
+            "flags": 1,
+            "message": NETXMS_EVENTO_MENSAJE,
+            "description": NETXMS_EVENTO_DESCRIPCION,
+            "tags": [],
+        }, f"la plantilla del evento {NETXMS_EVENTO}"))
+    elif (plantilla.get("message") != NETXMS_EVENTO_MENSAJE
+          or int(plantilla.get("severity", 0)) != 0):
+        ops.append(_netxms_op(api, f"{NETXMS_RUTA_PLANTILLAS}/{int(plantilla['code'])}", "PUT", {
+            "name": NETXMS_EVENTO,
+            "severity": 0,
+            "message": NETXMS_EVENTO_MENSAJE,
+            "description": NETXMS_EVENTO_DESCRIPCION,
+        }, "la plantilla del evento, que no decía lo mismo"))
+    # Sin token en el sitio no hay a quién avisar: se deja la alarma, que no necesita bot, y
+    # se dice en el plan en vez de dar de alta un canal que fallaría en cada envío (un token
+    # vacío contesta 401 al bot). Un sitio sin móvil sigue teniendo sus alarmas.
+    if not token:
+        contenido = (parser or {}).get("content") or ""
+        if NETXMS_GUID_PARSER not in contenido:
+            ops.append(_netxms_op(api, NETXMS_RUTA_PARSER_SYSLOG, "PUT",
+                                  {"content": _regla_del_parser(contenido)},
+                                  "la regla del parser que convierte la línea en evento"))
+        return {"ops": ops, "efectos": [o["effect"] for o in ops]}
+    # El canal va antes que la acción: una acción no puede apuntar a un canal que no existe.
+    canal = next((c for c in canales or [] if c.get("name") == NETXMS_CANAL), None)
+    configuracion = f"AuthToken={token}"
+    if canal is None:
+        ops.append(_netxms_op(api, NETXMS_RUTA_CANALES, "POST", {
+            "name": NETXMS_CANAL,
+            "description": NETXMS_CANAL_DESCRIPCION,
+            "driverName": "Telegram",
+            "configuration": configuracion,
+        }, f"el canal {NETXMS_CANAL}"))
+    elif (canal.get("configuration") or "").strip() != configuracion:
+        ops.append(_netxms_op(api, f"{NETXMS_RUTA_CANALES}/{NETXMS_CANAL}", "PUT", {
+            "configuration": configuracion,
+        }, "el token del bot, que cambió"))
+    accion = next((a for a in acciones or [] if a.get("name") == NETXMS_ACCION), None)
+    if accion is None:
+        ops.append(_netxms_op(api, NETXMS_RUTA_ACCIONES, "POST", {
+            "name": NETXMS_ACCION,
+            "type": 3,
+            "recipientAddress": str(destinatario),
+            "message": NETXMS_ACCION_MENSAJE,
+            "notificationChannelName": NETXMS_CANAL,
+        }, f"la acción {NETXMS_ACCION}"))
+    else:
+        quiere = {
+            "type": 3,
+            "recipientAddress": str(destinatario),
+            "message": NETXMS_ACCION_MENSAJE,
+            "notificationChannelName": NETXMS_CANAL,
+        }
+        tiene = {
+            "type": int(accion.get("type", 0)),
+            "recipientAddress": str(accion.get("recipientAddress") or ""),
+            "message": str(accion.get("message") or ""),
+            "notificationChannelName": str(accion.get("notificationChannelName") or ""),
+        }
+        if tiene != quiere:
+            ops.append(_netxms_op(api, f"{NETXMS_RUTA_ACCIONES}/{int(accion['id'])}", "PUT",
+                                  quiere, f"la acción {NETXMS_ACCION}, que no decía lo mismo"))
+    contenido = (parser or {}).get("content") or ""
+    if NETXMS_GUID_PARSER not in contenido:
+        ops.append(_netxms_op(api, NETXMS_RUTA_PARSER_SYSLOG, "PUT",
+                              {"content": _regla_del_parser(contenido)},
+                              "la regla del parser que convierte la línea en evento"))
+    return {"ops": ops, "efectos": [o["effect"] for o in ops]}
+
+
+def netxms_regla_ops(cadena, plantillas, acciones, api: str) -> dict:
+    """La regla de la política que eleva el evento a alarma, con su silencio por equipo.
+
+    Se lee la cadena entera y se devuelve **entera** otra vez con nuestra regla dentro: el API
+    reemplaza la lista, no la mezcla, así que escribir sólo la nuestra se llevaría por delante
+    las demás. Se compara sin `ruleNumber` ni `errors`, que el servicio calcula él.
+    """
+    plantilla = next((p for p in plantillas or [] if p.get("name") == NETXMS_EVENTO), None)
+    accion = next((a for a in acciones or [] if a.get("name") == NETXMS_ACCION), None)
+    if plantilla is None:
+        # Sin plantilla no hay evento que elevar: la plantilla se da de alta en el mismo apply,
+        # y su código sólo se conoce después de leer.
+        return {"ops": [], "efectos": [], "esperando": True}
+    quiere = _regla_de_la_politica(int(plantilla["code"]),
+                                   int(accion["id"]) if accion is not None else 0)
+    reglas = list((cadena or {}).get("rules") or [])
+    actual = next((r for r in reglas if r.get("guid") == NETXMS_GUID_POLITICA), None)
+    if actual is not None:
+        # Se comparan sólo los campos que el motor escribe: el servicio añade los suyos
+        # (`chainId`, `ruleNumber`, `errors`) y compararlos enteros haría que la regla se
+        # reescribiera en cada pasada sin haber cambiado nada.
+        if all(actual.get(k) == v for k, v in quiere.items()):
+            return {"ops": [], "efectos": [], "esperando": False}
+        reglas = [quiere if r.get("guid") == NETXMS_GUID_POLITICA else r for r in reglas]
+    else:
+        reglas.append(quiere)
+    cuerpo = {"version": (cadena or {}).get("version"),
+              "rules": [{k: v for k, v in r.items() if k not in ("ruleNumber", "errors")}
+                        for r in reglas]}
+    return {
+        "ops": [_netxms_op(api, NETXMS_RUTA_CADENA + "/rules", "PUT", cuerpo,
+                           "la regla de la política que eleva el rechazo a alarma")],
+        "efectos": ["la regla de la política que eleva el rechazo a alarma"],
+        "esperando": False,
+    }
+
+
 def netxms_registro_puerto(declarado: dict | None) -> int:
     """El puerto en el que la vista escucha los registros: el declarado, o el de fábrica.
 

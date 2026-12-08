@@ -614,6 +614,31 @@ def _validate_topologia(topologia: dict) -> None:
         )
 
 
+def _validate_aviso(aviso: dict) -> None:
+    """A quién avisa la vista cuando una línea se eleva a alarma (`observabilidad.aviso`).
+
+    El destinatario es un chat de Telegram, no una credencial: el token del bot vive en
+    `secrets.yml` y se nombra aquí. Sin destinatario no hay canal —la alarma no lo necesita—,
+    así que el bloque entero es opcional y lo que se comprueba es su forma.
+    """
+    if not isinstance(aviso, dict):
+        raise LabError("'observabilidad.aviso' tiene que ser un mapa")
+    sobran = set(aviso) - {"destinatario"}
+    if sobran:
+        raise LabError(
+            f"'observabilidad.aviso' no entiende {', '.join(sorted(sobran))}: "
+            "es {destinatario}"
+        )
+    destinatario = aviso.get("destinatario")
+    if destinatario is not None:
+        texto = str(destinatario).strip()
+        if not texto or not texto.lstrip("-").isdigit():
+            raise LabError(
+                f"'observabilidad.aviso.destinatario' es un chat de Telegram (un número); dice "
+                f"{destinatario!r}"
+            )
+
+
 def validate_observabilidad(env: dict) -> None:
     """El bloque `observabilidad` del entorno: cómo se mira a los equipos (ADR 0019).
 
@@ -626,15 +651,18 @@ def validate_observabilidad(env: dict) -> None:
         return
     if not isinstance(bloque, dict):
         raise LabError("'observabilidad' del entorno tiene que ser un mapa")
-    sobran = set(bloque) - {"snmp", "registro", "agente", "topologia"}
+    sobran = set(bloque) - {"snmp", "registro", "agente", "topologia", "aviso"}
     if sobran:
         raise LabError(
             f"'observabilidad' del entorno no entiende {', '.join(sorted(sobran))}: es "
-            "{snmp, registro, agente, topologia}"
+            "{snmp, registro, agente, topologia, aviso}"
         )
     registro = bloque.get("registro")
     if registro is not None:
         _validate_registro(registro)
+    aviso = bloque.get("aviso")
+    if aviso is not None:
+        _validate_aviso(aviso)
     agente = bloque.get("agente")
     if agente is not None:
         _validate_agente_entorno(agente)

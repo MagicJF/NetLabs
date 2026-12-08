@@ -74,24 +74,23 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   (`secret: netxms`). La marca guarda el sha256 de la clave **y de la línea de
   órdenes**: si cambia la clave en `secrets.yml` o la línea en el laboratorio, el
   siguiente `apply` la aplica; si no, no escribe nada.
-- **La alarma del cortafuegos es de aquí, no del motor.** El API de NetXMS no
-  expone ni el parser de syslog ni la política de proceso de eventos —medido:
-  `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden 404 con un testigo
-  válido—, así que un ayudante del invitado escribe las dos piezas en la base
-  con el servidor parado y lo vuelve a arrancar. Deja el evento 100200
-  `NETLABS_FIREWALL_DROP`, la regla del parser `^firewall,info (.+)$` y una
-  regla de alarma informativa por equipo (`NETLABS_FW_%i`). Comprueba las cuatro
-  piezas por separado y sólo escribe las que faltan; la marca la escribe el
-  propio comando, como las demás de la lista. Medido: el rechazo del 08-dic a
-  las 10:53:30 aparece como evento ×2 y como alarma 1274 sobre `rte1`.
-- **El aviso al móvil es del sitio, y el bot es otro bot.** `netlabs-netxms-avisa` deja el
-  canal `netlabs-telegram` (driver Telegram) y la acción `netlabs-avisa-telegram` colgada de la
-  regla de alarma, con el mensaje `%n — %m`. El destinatario es un chat id y va en la línea de
-  órdenes; el token va por la entrada estándar desde `credenciales.netxms_telegram`, y el comando
-  se converge por la huella de la clave **y de la línea** —cambiar de chat lo vuelve a ejecutar—.
-  El canal está en el API (`/v1/notification-channels`), la acción no
-  (`/v1/actions` → 404). Medido: un rechazo del 08-dic a las 16:34 dejó **dos** filas en
-  `notification_log` con `success=1` hacia `1611009098` y el móvil las recibió.
+- **La alarma del cortafuegos es del sitio, y se escribe por el API.** El motor deja la plantilla
+  del evento, la regla del parser `^firewall,info (.+)$` y la regla de la política
+  `NETLABS_FW_%i` por las rutas del API del servicio (`/v1/event-templates`,
+  `/v1/log-parsers/syslog`, `/v1/event-processing-policy/chains/0`), leyendo antes y escribiendo
+  sólo la diferencia —sin parar el servidor—. Al principio se hizo escribiendo en la base con el
+  servidor parado, porque se midieron tres rutas con otros nombres y se concluyó mal que el API
+  no lo exponía; el ADR 0064 corrige la medida y retira los ayudantes. Medido: el rechazo del
+  08-dic a las 10:53:30 aparece como evento y como alarma 1274 sobre `rte1`.
+- **El aviso al móvil es del sitio, y el bot es otro bot.** El motor deja el canal
+  `netlabs-telegram` (driver Telegram, `/v1/notification-channels`) y la acción
+  `netlabs-avisa-telegram` (`/v1/server-actions`) colgada de la regla de alarma, con el mensaje
+  `%n — %m`. El destinatario se declara en `netlabs.yml` (`observabilidad.aviso.destinatario`) y
+  el token en `secrets.yml` (`credenciales.netxms_telegram`); ninguno de los dos se escribe en el
+  repositorio, y el token viaja por la entrada estándar. Sin destinatario no hay canal: la alarma
+  se queda y no se da de alta un bot que fallaría con 401. Medido: un rechazo del 08-dic a las
+  16:34 dejó **dos** filas en `notification_log` con `success=1` hacia `1611009098` y el móvil las
+  recibió.
 - **El aviso no repite sin motivo.** `snooze_time = 900` con clave de bloqueo por equipo
   (`netlabs_fw_%i`). Van juntos porque en esta versión el `snooze` sin `blocking_timer_key` no
   bloquea nada (leído en `epp.cpp`). Medido: cinco pings seguidos → **una** notificación.

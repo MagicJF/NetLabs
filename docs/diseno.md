@@ -1149,14 +1149,15 @@ al arrancar**. De ahí que la decisión (ADR 0021) no sea «escribir una variabl
   laboratorio escriba. Lo que el motor **no** puede demostrar solo es que un mensaje llegue y se
   guarde —para eso hace falta que algo ocurra—, y por eso se mide sobre un laboratorio desplegado
   (`n_registros_a_la_vista`): se provoca un rechazo del cortafuegos y se lee la línea en la vista.
-- **Y la línea se eleva a alarma, por dos piezas que deja el sitio** (ADR 0062). Un parser que
-  convierte `firewall,info …` en el evento 100200 y una regla de la política de proceso de eventos
+- **Y la línea se eleva a alarma, por dos piezas que deja el sitio** (ADR 0062, revisado por 0064). Un parser que
+  convierte `firewall,info …` en un evento y una regla de la política de proceso de eventos
   que lo eleva a una alarma informativa **por equipo** (`NETLABS_FW_%i`) —informativa porque una
-  alarma activa pinta su nodo con su severidad, y un rechazo suelto no es un aparato roto—. El API
-  de esta versión no
-  expone ninguna de las dos —medido: `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden
-  404—, así que las escribe un ayudante del laboratorio de control con el servidor parado, una
-  vez y de forma idempotente. El motor no las toca: son del sitio y sobreviven a los laboratorios.
+  alarma activa pinta su nodo con su severidad, y un rechazo suelto no es un aparato roto—. Las
+  dos, y el canal y la acción del aviso, se escriben **por el API del servicio**
+  (`/v1/log-parsers/syslog`, `/v1/event-processing-policy/chains/0`, `/v1/server-actions`,
+  `/v1/notification-channels`), leyendo antes y escribiendo sólo la diferencia: una vez, sin
+  parar el servidor. El motor las deja al aplicar el sitio: son del sitio y sobreviven a los
+  laboratorios.
 - **La consola piensa con el mismo modelo que el motor** (ADR 0062). `netxmsd.conf` declara un
   proveedor compatible con OpenAI sobre OpenRouter y el modelo del motor; la clave llega de
   `secrets.yml` por `content_secret`, una capacidad nueva: un fichero declarado cuyo contenido

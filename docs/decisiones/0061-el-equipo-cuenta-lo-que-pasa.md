@@ -83,13 +83,12 @@ vuelve a leer lo escrito y se para si la diferencia sigue ahí, como con cualqui
   del puesto aparece en la tabla `syslog` de la vista, atado a `rte1` por su dirección de
   origen y con la hora del equipo.
 - **No convierte la línea en una alarma, y no puede.** La vista guarda el registro; que un
-  mensaje se eleve a alarma es una regla de proceso de eventos de la consola. Se midió si el
-  motor podía escribirla por su quinta vía: el API del servicio **no tiene esa ruta** —
-  `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden 404 con un testigo válido, y la
-  política sólo se administra desde la consola—. Escribirla por la base sería la puerta de
-  atrás que el ADR 0021 ya descartó, y abrir una sexta vía no se hace por cuenta propia: si
-  se quiere automatizar, se plantea y se decide. Mientras tanto queda como paso de sitio,
-  dicho en voz alta: la línea llega y se guarda —medido—, y la alarma todavía no suena.
+  mensaje se eleve a alarma es una regla de proceso de eventos de la consola. Esa regla y el
+  parser **sí están en el API del servicio** (`/v1/event-processing-policy/chains/0`,
+  `/v1/log-parsers/syslog`), como corrigió el ADR 0064: aquí se midieron tres rutas con otros
+  nombres (`/v1/event-policy`, `/v1/epp`, `/v1/scripts`), las tres contestaron 404, y de ahí se
+  concluyó —mal— que la capacidad no existía. Las deja el sitio por esa vía al aplicarse; este
+  ADR no las escribe porque no era su trabajo.
 - **No manda los registros de los nodos finales Linux.** El agente de la vista (P2, ADR
   0019) ya lleva su propio registro a la consola por su protocolo; el syslog es la vía de
   los aparatos que no tienen agente.

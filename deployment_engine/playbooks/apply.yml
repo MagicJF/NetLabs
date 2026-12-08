@@ -507,6 +507,17 @@
       include_tasks: ../tasks/netxms_registro.yml
       when: env.observabilidad.registro | default({}) | length > 0
 
+    # Y una línea guardada no es una alarma: se deja puesta la cadena que la eleva —plantilla
+    # del evento, parser, regla de la política— y, si el sitio dice a quién avisar, el canal del
+    # bot y la acción. Todo por el API del servicio, sin pararlo (ADR 0063).
+    - name: apply · la cadena que eleva un rechazo a alarma
+      include_tasks: ../tasks/netxms_reglas.yml
+      vars:
+        aviso_destinatario: "{{ env.observabilidad.aviso.destinatario | default('') }}"
+      when:
+        - env.observabilidad.registro | default({}) | length > 0
+        - env.observabilidad.registro.recoger | default(true) | bool
+
     # --- el cruce ---------------------------------------------------------
     # Y se comprueba: una ruta puesta no es una red alcanzable. Si el router no
     # deja pasar el tráfico de la gestión, el laboratorio se despliega y no se ve,

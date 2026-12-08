@@ -1,0 +1,220 @@
+# PROPÓSITO:   dejar en la vista las piezas que convierten una línea del registro de un equipo
+#              en una alarma —y, si hay a quién avisar, en un mensaje al móvil—: la plantilla
+#              del evento, la regla del parser de syslog, la regla de la política que la eleva a
+#              alarma con su silencio por equipo, el canal de Telegram y la acción que avisa.
+# INVARIANTES: todo se escribe **por el API del servicio**, por la quinta vía (`netxms_entrar.yml`
+#              + `interior_ssh.yml`), desde dentro de su invitado. Nunca se para el servidor ni se
+#              toca su base: el API expone las cinco piezas (`/v1/event-templates`,
+#              `/v1/log-parsers/syslog`, `/v1/event-processing-policy/chains/0`,
+#              `/v1/notification-channels`, `/v1/server-actions`), así que pararlo era una
+#              costumbre, no una necesidad (ADR 0064).
+#              Sólo se escribe la diferencia: cada pieza se lee primero y se compara; un apply
+#              repetido no escribe nada.
+#              El testigo y el token del bot viajan por la entrada estándar, nunca en la línea de
+#              órdenes; las respuestas que traen el token no se imprimen (`no_log`).
+#              El código del evento lo asigna el servicio al dar la plantilla de alta: la regla
+#              toma el que devuelve la lectura, no un número escrito en el motor.
+# LÍMITES:     no comprueba que un rechazo llegue y suene —eso lo mide el laboratorio—: deja las
+#              piezas puestas. La cadena de la política se reescribe entera porque el API
+#              reemplaza la lista; las reglas de otros no se tocan, se devuelven tal cual.
+# VER:         docs/diseno.md §7; docs/decisiones/0064-la-vista-se-configura-por-su-api.md
+
+- name: netxms · entrar por el API del servicio de gestión
+  include_tasks: netxms_entrar.yml
+
+# --- leer lo que la vista tiene puesto --------------------------------------
+# Cinco lecturas: las colecciones enteras, para comparar sin adivinar. Las que traen el token
+# del bot (`/notification-channels`) no se imprimen ni se registran sin `no_log`.
+- name: netxms · leer las plantillas de evento
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer las plantillas de evento"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/event-templates') }}"
+
+- name: netxms · las plantillas que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_plantillas: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+- name: netxms · leer los canales de notificación
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer los canales de notificación"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/notification-channels') }}"
+  no_log: "{{ calla | default(true) | bool }}"
+
+- name: netxms · los canales que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_canales: "{{ interior.stdout | default('[]', true) | from_json }}"
+  no_log: "{{ calla | default(true) | bool }}"
+
+- name: netxms · leer las acciones de servidor
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer las acciones de servidor"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/server-actions') }}"
+
+- name: netxms · las acciones que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_acciones: "{{ interior.stdout | default('[]', true) | from_json }}"
+
+- name: netxms · leer el parser de syslog
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer el parser de syslog"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/log-parsers/syslog') }}"
+
+- name: netxms · el parser que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_parser: "{{ interior.stdout | default('{}', true) | from_json }}"
+
+- name: netxms · leer la cadena principal de la política de eventos
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · leer la cadena principal de la política de eventos"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/event-processing-policy/chains/0') }}"
+
+- name: netxms · la cadena que devolvió la vista
+  ansible.builtin.set_fact:
+    netxms_cadena: "{{ interior.stdout | default('{}', true) | from_json }}"
+
+# --- la diferencia: plantilla, canal, acción y parser ------------------------
+# El token del bot se resuelve por su nombre: el sitio lo declara en `secrets.yml` y aquí sólo
+# se lee. Si el sitio no dice a quién avisar, no se da de alta ningún canal —la alarma no
+# necesita bot— y el plan lo enseña.
+- name: netxms · el token del bot, si el sitio lo declara
+  ansible.builtin.set_fact:
+    netxms_bot: >-
+      {{ ((secrets.credenciales | default({})).get('netxms_telegram') | default('', true))
+         if (aviso_destinatario | default('') | length > 0) else '' }}
+  no_log: "{{ calla | default(true) | bool }}"
+
+- name: netxms · la diferencia del aviso
+  ansible.builtin.set_fact:
+    netxms_aviso_plan: >-
+      {{ netxms_plantillas | default([], true) | netlabs_netxms_avisos_ops(
+           netxms_canales | default([], true),
+           netxms_acciones | default([], true),
+           netxms_parser | default({}, true),
+           aviso_destinatario | default(''),
+           (netxms_bot.clave if netxms_bot is mapping else netxms_bot),
+           netxms_api) }}
+  no_log: "{{ calla | default(true) | bool }}"
+
+- name: netxms · lo que hay que poner para que el rechazo se eleve a aviso
+  ansible.builtin.debug:
+    msg: "{{ netxms_aviso_plan.efectos }}"
+  when: netxms_aviso_plan.ops | length > 0
+
+- name: netxms · escribir la diferencia del aviso
+  block:
+    - name: netxms · escribir la diferencia del aviso
+      include_tasks: interior_ssh.yml
+      vars:
+        interior_descripcion: "netxms · {{ netxms_aviso_op.effect }}"
+        interior_salto: false
+        objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+        interior_escribe: true
+        interior_secreto: "{{ netxms_testigo }}\n{{ netxms_aviso_op.cuerpo }}"
+        interior_imprime: false
+        comando: "{{ netxms_aviso_op.cmd }}"
+      loop: "{{ netxms_aviso_plan.ops }}"
+      loop_control: {loop_var: netxms_aviso_op, label: "{{ netxms_aviso_op.effect }}"}
+      no_log: "{{ calla | default(true) | bool }}"
+      when: netxms_aviso_plan.ops | length > 0
+  rescue:
+    - name: netxms · no se pudo escribir el aviso
+      ansible.builtin.fail:
+        msg: >-
+          Falló «{{ ansible_failed_task.name }}»:
+          {{ ansible_failed_result.msg | default('sin detalle', true) | netlabs_saneado(secrets) }}
+          {{ (ansible_failed_result.stderr | default('', true) | trim)
+             | netlabs_saneado(secrets) }}
+
+# --- la regla de la política, que necesita el código y el número de la acción -
+# Se releen las dos colecciones: si la plantilla o la acción acaban de nacer, su código y su
+# número sólo existen desde que el servicio contestó al alta.
+- name: netxms · releer plantillas y acciones tras el alta
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · releer plantillas y acciones tras el alta"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/event-templates') }}"
+  when: netxms_aviso_plan.ops | length > 0
+
+- name: netxms · las plantillas, releídas
+  ansible.builtin.set_fact:
+    netxms_plantillas: "{{ interior.stdout | default('[]', true) | from_json }}"
+  when: netxms_aviso_plan.ops | length > 0
+
+- name: netxms · releer las acciones de servidor
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · releer las acciones de servidor"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: false
+    interior_secreto: "{{ netxms_testigo }}\n"
+    interior_imprime: false
+    comando: "{{ netxms_api | netlabs_netxms_leer_cmd('/server-actions') }}"
+  when: netxms_aviso_plan.ops | length > 0
+
+- name: netxms · las acciones, releídas
+  ansible.builtin.set_fact:
+    netxms_acciones: "{{ interior.stdout | default('[]', true) | from_json }}"
+  when: netxms_aviso_plan.ops | length > 0
+
+- name: netxms · la diferencia de la regla de la política
+  ansible.builtin.set_fact:
+    netxms_regla_plan: >-
+      {{ netxms_cadena | default({}, true) | netlabs_netxms_regla_ops(
+           netxms_plantillas | default([], true),
+           netxms_acciones | default([], true),
+           netxms_api) }}
+
+- name: netxms · lo que hay que cambiar en la política de eventos
+  ansible.builtin.debug:
+    msg: "{{ netxms_regla_plan.efectos }}"
+  when: netxms_regla_plan.ops | length > 0
+
+- name: netxms · escribir la regla que eleva el rechazo a alarma
+  include_tasks: interior_ssh.yml
+  vars:
+    interior_descripcion: "netxms · {{ netxms_regla_op.effect }}"
+    interior_salto: false
+    objetivo: "{{ aterriza_el_tunel | default('127.0.0.1', true) }}"
+    interior_escribe: true
+    interior_secreto: "{{ netxms_testigo }}\n{{ netxms_regla_op.cuerpo }}"
+    interior_imprime: false
+    comando: "{{ netxms_regla_op.cmd }}"
+  loop: "{{ netxms_regla_plan.ops }}"
+  loop_control: {loop_var: netxms_regla_op, label: "{{ netxms_regla_op.effect }}"}
+  when: netxms_regla_plan.ops | length > 0
