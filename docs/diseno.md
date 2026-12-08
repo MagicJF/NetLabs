@@ -977,7 +977,8 @@ Tres vías, cada una en un fichero del motor:
   nodo, con la contraseña del fichero de secretos (§10).
 
 Lo configurable se declara por **áreas**, nombradas con el vocabulario de la API del equipo
-(`addresses`, `routes`, `nat`, `dhcp_server`, `services`, `users`, `snmp`, `dns`, `firewall`). Un área declarada se
+(`addresses`, `routes`, `nat`, `dhcp_server`, `services`, `users`, `snmp`, `dns`, `firewall`,
+`logging`). Un área declarada se
 converge entera; un área ausente se deja intacta. El **nombre del equipo no es un área**: sale del
 rol declarado y el motor lo escribe en todas partes (el hostname del invitado, la identidad del
 RouterOS), así que declararlo otra vez sería una segunda verdad esperando a contradecirse. Todas las
@@ -1002,6 +1003,18 @@ SNMP (ADR 0024). El motor deriva lo que no se declara: el router atiende a los s
 opción de la red servida. Así los puestos —que toman su dirección por DHCP— quedan resueltos solos:
 **nada se toca dentro del invitado**. Los servidores declaran dirección estática y no pasan por el
 DHCP, así que este anuncio no les llega: su resolutor queda fuera de este cambio.
+
+El área `logging` hace que el equipo **cuente lo que pasa y lo mande al sitio**: el laboratorio
+dice `logging: {enabled: true}` y **nada más**. A dónde va —la dirección de gestión del invitado
+del servicio, derivada de su vmid— y por qué puerto —`observabilidad.registro.puerto`, 514 si no
+se declara— lo dice el **entorno**, y los temas son del motor: lo que puede hacer daño
+(`critical`, `error`, `warning`) y lo que el cortafuegos decide (`firewall`), con una regla
+por tema porque RouterOS sólo manda un mensaje a la regla cuyos temas están todos presentes
+(`info` se queda fuera: es el tema de cada sesión del API y llenaría la vista de ruido). Lo
+que es del motor —la acción `netlabsSyslog` y las reglas que la citan— se converge entero; al
+declarar `logging: {enabled: false}` se retiran todas —omitir el área, o quitarla del YAML, la
+deja intacta (§6)—, y una regla que va a la memoria del equipo o a una acción ajena no se toca
+(ADR 0061).
 
 El área `directories` declara una carpeta con el dueño y el modo que debe tener, y los
 converge en cada pasada. No es un detalle de comodidad: `mkdir -p` crea con la umask de
@@ -1126,9 +1139,16 @@ al arrancar**. De ahí que la decisión (ADR 0021) no sea «escribir una variabl
   puerto (`ss -lun`) y, si el entorno pidió escuchar y no hay nadie escuchando, falta el reinicio
   aunque no hubiera nada que escribir. Lo que no se puede medir no se suple reiniciando a ciegas:
   reiniciar el servicio en cada pasada sería peor que el problema.
-- **Falta la otra mitad, y va aparte:** que los equipos **manden** sus registros a la vista (en
-  RouterOS, la acción de registro con destino remoto) y la comprobación de que un mensaje entra y
-  se guarda. La escucha queda puesta; el tráfico, todavía no.
+- **La otra mitad ya está, y es del laboratorio:** que los equipos **manden** sus registros a la
+  vista. El equipo declara `configure.logging: {enabled: true}`, y a dónde va, por qué puerto y
+  con qué temas lo deriva el motor (ADR 0061): el destino es la dirección de gestión del invitado
+  del servicio, y el puerto y la escucha son del entorno. Ese puerto es **uno solo para las dos
+  mitades** —el declarado, o el de fábrica si no se declara—: medir la escucha en el que la vista
+  tuviera guardado mientras los equipos mandan al de fábrica dejaba un `apply` en verde y la vista
+  vacía. No hay ninguna dirección que un
+  laboratorio escriba. Lo que el motor **no** puede demostrar solo es que un mensaje llegue y se
+  guarde —para eso hace falta que algo ocurra—, y por eso se mide sobre un laboratorio desplegado
+  (`n_registros_a_la_vista`): se provoca un rechazo del cortafuegos y se lee la línea en la vista.
 
 ### 7.3. El aspecto de la consola no lo pone el sitio
 

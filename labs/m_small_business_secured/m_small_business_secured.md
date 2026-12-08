@@ -214,7 +214,7 @@ Address spaces: `10.111.0.0/16`, `10.112.0.0/24`
 | `m_swc1e5_wsp5e1` | `swc1e5` (ether5) | `wsp5e1` (ether1) | `10.111.10.0/24` |
 | `m_swc1e6_wsp6e1` | `swc1e6` (ether6) | `wsp6e1` (ether1) | `10.111.10.0/24` |
 
-Configured areas: `addresses`, `agente`, `dhcp_server`, `directories`, `dns`, `files`, `firewall`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
+Configured areas: `addresses`, `agente`, `dhcp_server`, `directories`, `dns`, `files`, `firewall`, `logging`, `nat`, `packages`, `routes`, `services`, `snmp`, `users`.
 
 <!-- netlabs:end -->
 
@@ -311,7 +311,7 @@ Two of these deserve the sentence that makes them understandable:
   nothing else. It has no reason to open a connection to a desk; if one appears in
   the log, that is a sentence worth reading.
 
-### 4.4 The log line, and the alarm that is not ringing yet
+### 4.4 The log line, and the alarm that now leaves the device
 
 Rule 6 of `forward` is the one that refuses the world, and it is the one rule with a
 reason to be watched continuously: if it ever stops matching, either the office has
@@ -324,16 +324,23 @@ $ /ip firewall filter print where action=drop
  6  chain=forward action=drop in-interface=ether1 log=yes  ... the world does not come in
 ```
 
-**What is done:** the refusals are recorded, with the interface they came in on, on the
-device itself.
+**What is done:** the refusals are recorded with the interface they came in on, and the
+firewall now declares `logging: {enabled: true}`. The engine gives it the site's syslog
+destination —the management address of the console's guest, derived from its vmid— and
+one rule per topic (`critical`, `error`, `warning`, `firewall`), so a refusal leaves the
+device and is stored by the console (ADR 0061). Where it goes and on which port is the
+site's business: no address is written in this lab.
 
-**What is not done yet, said plainly:** shipping those lines to the console and raising
-the alarm. The site's console (NetXMS) does listen for syslog, but a router only sends
-its log somewhere if it is told to — and the engine today has no way to declare a syslog
-target: `configure.logging` does not exist. Adding it is a change to the engine, not to
-this lab, and it deserves its own step with its own tests, so it is written here as the
-next increment rather than pretended as part of this one. A firewall whose alarm is
-announced and never rings is worse than one that admits it is quiet.
+**What is measured, and where:** not in this lab. `n_registros_a_la_vista` is the MVP
+built for it —a router, a desk and one cable— and a refused connection from the desk was
+read back from the console's `syslog` table, tied to the router by its source address. The
+steps and the two lines are in that lab's page.
+
+**What is still not done, said plainly:** the alarm itself. The console stores the line;
+turning it into an alarm is a rule of the node's event processing policy, which the engine
+does not write. Until that rule exists, the log is kept and can be read, but nobody is
+woken up by it. A firewall whose alarm is announced and never rings is worse than one that
+admits it is quiet — and it still is, one step further along.
 
 ## 5. How the engine writes this
 
