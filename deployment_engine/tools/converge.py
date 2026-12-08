@@ -2387,6 +2387,19 @@ echo "CAMBIO:$cambio"
     return _sh(script)
 
 
+def _huella_de_credencial(comando: dict, valor: str) -> str:
+    """La huella que guarda la marca de un comando con credencial.
+
+    Cubre lo que el comando declara: la clave y su línea de órdenes. La clave no
+    viaja en el comando —va por la entrada estándar—, pero el argumento de la línea
+    sí, y es estado deseado: cambiar a quién avisa o qué cuenta toca tiene que volver
+    a ejecutar el comando aunque la clave sea la misma. El NUL separa las dos partes
+    porque no aparece ni en un `run` de YAML ni en una clave, así que dos parejas
+    distintas no dan el mismo texto.
+    """
+    return _sha256(comando["run"] + "\x00" + valor)
+
+
 def _credencial(credenciales: dict, nombre: str) -> str:
     """El valor de una credencial declarada en `secrets.yml`.
 
@@ -2596,12 +2609,14 @@ def linux_ops(node: dict, current: dict, credenciales: dict | None = None) -> li
                 "effect": f"comando: {comando['creates']}",
             })
             continue
-        # Una credencial se converge por su huella: si la marca guarda el sha256
-        # de la clave declarada, no hay nada que escribir. Si cambia la clave en
-        # secrets.yml, la huella cambia y el comando se vuelve a ejecutar. El
-        # valor nunca viaja en el comando: se pasa por la entrada estándar.
+        # Una credencial se converge por su huella, y la huella cubre las dos cosas
+        # que el comando declara: la clave —que viaja por la entrada estándar, nunca
+        # en la línea de órdenes— y la línea de órdenes misma, porque su argumento
+        # (a quién avisa, qué cuenta toca) es tan estado deseado como la clave. Con
+        # sólo la clave, cambiar el argumento en el laboratorio dejaba la marca buena
+        # y el comando no se volvía a ejecutar: el mundo se quedaba con el anterior.
         nombre = comando["secret"]
-        huella = _sha256(_credencial(credenciales or {}, nombre))
+        huella = _huella_de_credencial(comando, _credencial(credenciales or {}, nombre))
         if (current.get("stamps") or {}).get(comando["stamp"]) == huella:
             continue
         # La marca sólo se escribe si el comando salió bien: si falla, el

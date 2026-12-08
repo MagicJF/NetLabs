@@ -61,8 +61,9 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   el siguiente `apply` lo repite para siempre.
 - **La clave del administrador vive en `secrets.yml`**, en
   `credenciales.netxms`, y el laboratorio sólo la referencia por su nombre
-  (`secret: netxms`). La marca guarda el sha256 de la clave: si cambia en
-  `secrets.yml`, el siguiente `apply` la aplica; si no, no escribe nada.
+  (`secret: netxms`). La marca guarda el sha256 de la clave **y de la línea de
+  órdenes**: si cambia la clave en `secrets.yml` o la línea en el laboratorio, el
+  siguiente `apply` la aplica; si no, no escribe nada.
 - **La alarma del cortafuegos es de aquí, no del motor.** El API de NetXMS no
   expone ni el parser de syslog ni la política de proceso de eventos —medido:
   `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden 404 con un testigo
@@ -77,7 +78,8 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   canal `netlabs-telegram` (driver Telegram) y la acción `netlabs-avisa-telegram` colgada de la
   regla de alarma, con el mensaje `%n — %m`. El destinatario es un chat id y va en la línea de
   órdenes; el token va por la entrada estándar desde `credenciales.netxms_telegram`, y el comando
-  se converge por su huella. El canal está en el API (`/v1/notification-channels`), la acción no
+  se converge por la huella de la clave **y de la línea** —cambiar de chat lo vuelve a ejecutar—.
+  El canal está en el API (`/v1/notification-channels`), la acción no
   (`/v1/actions` → 404). Medido: un rechazo del 08-dic a las 16:34 dejó **dos** filas en
   `notification_log` con `success=1` hacia `1611009098` y el móvil las recibió.
 - **La vista usa un bot propio, no el del agente.** El driver Telegram lee las actualizaciones

@@ -113,4 +113,4 @@ Y **la alarma llega al móvil** por un bot de Telegram propio de la vista: el ca
 `netlabs-telegram` y la acción que cuelga de la regla. El mismo rechazo dejó dos filas en
 `notification_log` con `success=1` hacia el chat de quien lo recibe, y el mensaje salió con
 `rte1 — Rechazo del cortafuegos: …`. Repetir el `apply` no vuelve a escribir: se converge por
-la huella del token.
+la huella de la clave y de la línea de órdenes, y el chat que recibe va en ella.

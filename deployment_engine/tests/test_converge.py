@@ -1101,31 +1101,60 @@ class ElInteriorLinux(unittest.TestCase):
         ops = converge.linux_ops(nodo, {"hostname": "netxms", "commands": {}, "services": {"x": "inactive"}})
         self.assertEqual([o["effect"].split()[0] for o in ops], ["comando:", "servicio"])
 
-    def test_una_credencial_se_converge_por_la_huella_de_la_clave(self):
+    def test_una_credencial_se_converge_por_la_huella_de_la_clave_y_del_comando(self):
         # La clave nunca viaja en el comando: se lee de secrets.yml por su
-        # nombre y lo que se compara con la marca es su sha256.
-        nodo = self.nodo(commands=[{
-            "run": "cambiar admin", "stamp": "/var/lib/x/clave", "secret": "netxms",
-        }])
+        # nombre y lo que se compara con la marca es su sha256 junto al de la
+        # línea de órdenes, que es lo otro que el comando declara.
+        comando = {"run": "cambiar admin", "stamp": "/var/lib/x/clave", "secret": "netxms"}
+        nodo = self.nodo(commands=[comando])
         credenciales = {"netxms": {"usuario": "admin", "clave": "s3cr3t"}}
         ops = converge.linux_ops(nodo, {"hostname": "netxms", "stamps": {}}, credenciales)
         self.assertEqual(len(ops), 1)
         self.assertEqual(ops[0]["secret"], "netxms")
         self.assertIn("credencial netxms", ops[0]["effect"])
+        # La marca cubre las dos partes: la clave y la línea, separadas por NUL.
         self.assertNotIn("s3cr3t", ops[0]["cmd"][2])
-        huella = __import__("hashlib").sha256(b"s3cr3t").hexdigest()
+        huella = __import__("hashlib").sha256(b"cambiar admin\x00s3cr3t").hexdigest()
         self.assertIn(huella, ops[0]["cmd"][2])
 
     def test_la_credencial_ya_aplicada_no_escribe(self):
-        nodo = self.nodo(commands=[{
-            "run": "cambiar admin", "stamp": "/var/lib/x/clave", "secret": "netxms",
-        }])
-        huella = __import__("hashlib").sha256(b"s3cr3t").hexdigest()
+        comando = {"run": "cambiar admin", "stamp": "/var/lib/x/clave", "secret": "netxms"}
+        nodo = self.nodo(commands=[comando])
+        huella = __import__("hashlib").sha256(b"cambiar admin\x00s3cr3t").hexdigest()
         credenciales = {"netxms": {"usuario": "admin", "clave": "s3cr3t"}}
         self.assertEqual(
             converge.linux_ops(nodo, {"hostname": "netxms", "stamps": {"/var/lib/x/clave": huella}}, credenciales),
             [],
         )
+
+    def test_cambiar_el_argumento_del_comando_lo_vuelve_a_ejecutar(self):
+        """Mismo token y otra línea de órdenes: el apply no puede saltarse el comando.
+
+        La huella cubría sólo la clave, así que cambiar el destinatario —un argumento
+        de la línea— dejaba la marca buena: el comando no se ejecutaba y el mundo se
+        quedaba avisando al destinatario anterior.
+        """
+        credenciales = {"netxms_telegram": "token"}
+        antes = {"run": "avisa 111", "stamp": "/var/lib/x/avisa", "secret": "netxms_telegram"}
+        despues = {"run": "avisa 222", "stamp": "/var/lib/x/avisa", "secret": "netxms_telegram"}
+        ops = converge.linux_ops(self.nodo(commands=[antes]),
+                                 {"hostname": "netxms", "stamps": {}}, credenciales)
+        marca = re.search(r"([0-9a-f]{64})", ops[0]["cmd"][2])
+        if marca is None:
+            self.fail("la orden no escribe la marca de la credencial")
+        marca = marca.group(1)
+        # Con la marca que dejó el comando anterior no queda nada por hacer.
+        self.assertEqual(
+            converge.linux_ops(self.nodo(commands=[antes]),
+                               {"hostname": "netxms", "stamps": {"/var/lib/x/avisa": marca}},
+                               credenciales),
+            [])
+        # Y con el destinatario cambiado, la misma marca ya no vale.
+        self.assertEqual(
+            len(converge.linux_ops(self.nodo(commands=[despues]),
+                                   {"hostname": "netxms", "stamps": {"/var/lib/x/avisa": marca}},
+                                   credenciales)),
+            1)
 
     def test_una_credencial_que_no_esta_en_secrets_es_un_fallo(self):
         nodo = self.nodo(commands=[{
