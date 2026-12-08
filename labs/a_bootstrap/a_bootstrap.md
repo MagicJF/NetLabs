@@ -44,6 +44,16 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
 - **La consola necesita saber a qué servidor hablar.** Sin
   `/usr/share/tomcat11/lib/nxmc.properties` (`server=127.0.0.1`) no arranca la
   aplicación. Es el classpath común de Tomcat, no el directorio del WAR.
+- **El canal SSH de la consola se paga en el registro del equipo.** Con
+  `SubAgent=ssh` el agente abre la sesión y la mantiene —medido: `ss` la enseña
+  colgada de `nxagentd` hacia `10.30.0.122`, `.123` y `.124`—, y al identificar
+  el aparato la vista le manda un `version` de estilo Cisco, que RouterOS no
+  conoce: una línea `script,error,debug (ssh-cmd:admin@10.30.0.103) bad command
+  name version` por equipo y hora. No es un fallo del canal: la sesión autentica
+  y sigue abierta, y la terminal de la consola funciona. Tampoco llega a alarma
+  ni al móvil, porque la línea no casa con el parser (`^firewall,info`). Se deja
+  dicho aquí para que nadie lo confunda con un rechazo ni apague el subagente
+  creyendo que arregla algo: sin él la terminal contesta «Unknown command».
 - **El orden importa y no es cosmético.** Los ficheros se escriben antes que
   los comandos: `nxdbmgr init` lee `/etc/netxmsd.conf` para saber dónde está
   la base de datos. Con el orden inverso funcionó por casualidad —el fichero
