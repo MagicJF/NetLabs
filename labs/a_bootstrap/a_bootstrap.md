@@ -63,6 +63,27 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   `credenciales.netxms`, y el laboratorio sólo la referencia por su nombre
   (`secret: netxms`). La marca guarda el sha256 de la clave: si cambia en
   `secrets.yml`, el siguiente `apply` la aplica; si no, no escribe nada.
+- **La alarma del cortafuegos es de aquí, no del motor.** El API de NetXMS no
+  expone ni el parser de syslog ni la política de proceso de eventos —medido:
+  `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden 404 con un testigo
+  válido—, así que un ayudante del invitado escribe las dos piezas en la base
+  con el servidor parado y lo vuelve a arrancar. Deja el evento 100200
+  `NETLABS_FIREWALL_DROP`, la regla del parser `^firewall,info (.+)$` y una
+  regla de alarma menor por equipo (`NETLABS_FW_%i`). Comprueba las cuatro
+  piezas por separado y sólo escribe las que faltan; la marca la escribe el
+  propio comando, como las demás de la lista. Medido: el rechazo del 08-dic a
+  las 10:53:30 aparece como evento ×2 y como alarma 1274 sobre `rte1`.
+- **El proveedor de IA se declara, y su clave no se escribe.** `netxmsd.conf`
+  lleva `[AI]` con `DefaultProvider = openrouter` y el modelo del motor
+  (`deepseek/deepseek-v4.1-flash-1017`, comprobado en el catálogo del
+  proveedor). La clave está en `secrets.yml` (`credenciales.netxms_ia`) y el
+  fichero la pide con `content_secret`: el motor sustituye la marca y manda el
+  contenido por la entrada estándar. Medido: el registro del servidor carga el
+  proveedor al arrancar y el proveedor responde 200 con ese modelo.
+- **Un reintento del API tras releer la configuración.** El `try-restart` de
+  `netxmsd.conf` deja el API sin escuchar unos segundos, y entrar en ese hueco
+  daba «Connection refused» y paraba el `apply` por una carrera. La puerta del
+  API espera ahora con tope (30 × 2 s) a que conteste antes de entrar.
 - **El 502 era del proxy, no del invitado.** Caddy apuntaba a
   `10.10.10.254:8080`, una dirección que ya no responde. Se cambió a
   `10.30.0.103:8080` (el invitado de gestión) con copia de seguridad del

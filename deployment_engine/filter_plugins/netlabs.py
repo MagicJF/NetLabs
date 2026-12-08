@@ -246,7 +246,7 @@ class FilterModule:
             "netlabs_secreto": lambda secrets, nombre: converge.secreto(secrets, nombre),
             "netlabs_bocas_descolocadas": lambda node, interfaces=None: converge.bocas_descolocadas(node, interfaces),
             "netlabs_remedio_de_bocas": lambda bocas, recien_nacido=False, intentos=0, tope=3: converge.remedio_de_bocas(bocas, recien_nacido, intentos, tope),
-            "netlabs_ros_ops": lambda node, current, secret, secrets=None, cidr=None, observabilidad=None, dns=None: converge.ros_ops(node, current, secret, secrets, cidr, observabilidad, dns),
+            "netlabs_ros_ops": lambda node, current, secret, secrets=None, cidr=None, observabilidad=None, dns=None, registro=None: converge.ros_ops(node, current, secret, secrets, cidr, observabilidad, dns, registro),
             "netlabs_linux_ops": lambda node, current, credenciales=None: converge.linux_ops(node, current, credenciales),
             # Las recargas desprendidas de un nodo y el sondeo de su marca: el cliente que
             # las pidió vuelve antes de que terminen, así que hay que reentrar a esperarlas.
@@ -333,8 +333,8 @@ class FilterModule:
             # La configuración del propio servicio: la escucha de registros se declara en el
             # entorno y el motor la deja puesta, reiniciando sólo si de verdad hace falta.
             "netlabs_netxms_configs_cmd": lambda api: converge.netxms_configs_cmd(api),
-            "netlabs_netxms_registro_puerto": lambda declarado, actuales:
-                converge.netxms_registro_puerto(declarado, actuales),
+            "netlabs_netxms_registro_puerto": lambda declarado:
+                converge.netxms_registro_puerto(declarado),
             "netlabs_netxms_registro_ops": lambda declarado, actuales, api, escuchando=None:
                 converge.netxms_registro_ops(declarado, actuales, api, escuchando),
             "netlabs_netxms_reinicio_cmd": lambda _=None: converge.netxms_reinicio_cmd(),

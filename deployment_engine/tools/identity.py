@@ -72,6 +72,10 @@ CAMPOS_DE_FILTRO = {"action", "protocol", "dst_port", "src_address", "dst_addres
                     "in_interface", "out_interface", "connection_state", "log", "comment"}
 SNMP_V3_AUTENTICACION = ("MD5", "SHA1", "SHA256", "SHA512")
 SNMP_V3_CIFRADO = ("DES", "AES")
+# Marca que un fichero declarado deja donde va una credencial: el motor la sustituye
+# por el valor de `content_secret` en el momento de escribir, así que la clave nunca
+# está en el YAML ni en la línea de órdenes.
+MARCA_SECRETO = "%NETLABS_SECRETO%"
 
 # Las áreas de configuración que el motor entiende, por clase de equipo. Una clave
 # fuera de su lista es un error con mensaje (§2.13), no una nota al pie.
@@ -80,7 +84,7 @@ SNMP_V3_CIFRADO = ("DES", "AES")
 # declararlo otra vez sería una segunda verdad esperando a contradecirse.
 AREAS = {
     "routeros": {"addresses", "routes", "nat", "dns", "dhcp_server", "services", "users", "snmp",
-                 "firewall"},
+                 "firewall", "logging"},
     "linux": {"repositories", "packages", "directories", "files", "commands",
               "services", "agente"},
 }
@@ -741,6 +745,39 @@ def _agente_del_entorno(env: dict) -> dict:
             "`observabilidad.agente`: no se inventa con qué instalarlo (ADR 0019)"
         )
     return bloque
+
+
+# El puerto en el que el servicio de gestión escucha registros cuando el sitio no declara otro:
+# el de syslog, el de siempre. Es la única copia de ese número: el receptor (`converge`) importa
+# ésta, para que los dos extremos no puedan resolverlo de dos maneras (ADR 0061).
+REGISTRO_PUERTO_POR_DEFECTO = 514
+
+
+def destino_de_registro(world: dict, env: dict) -> dict | None:
+    """A dónde mandan los equipos sus registros, y por qué puerto (ADR 0061).
+
+    No se declara: se deriva. El destino es la dirección de gestión del invitado del
+    servicio —la misma que el motor usa para entrar en él— y el puerto, el que el sitio
+    declara en `observabilidad.registro` —o el de fábrica si no lo declara, que es el que
+    el receptor se compromete a escuchar—. Devuelve `None` cuando el sitio no pidió
+    escuchar o el invitado todavía no existe: entonces un laboratorio que encienda su
+    área `logging` no tiene a dónde mandar, y eso se dice antes de desplegar nada en vez
+    de inventar una dirección que nadie escucha.
+    """
+    registro = (env.get("observabilidad") or {}).get("registro") or {}
+    if not registro.get("recoger"):
+        return None
+    gestion = env["management"]
+    invitado = next(
+        (g for g in world.get("invitados") or [] if g.get("name") == gestion["guest"]),
+        None,
+    )
+    if invitado is None:
+        return None
+    return {
+        "destino": str(derive_management(int(invitado["vmid"]), gestion["address_space"])),
+        "puerto": int(registro.get("puerto") or REGISTRO_PUERTO_POR_DEFECTO),
+    }
 
 
 def _expandir_agente(configure: dict, env: dict) -> None:
@@ -2187,11 +2224,22 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
         # Las claves son un vocabulario cerrado: `desprende`, cuando el servicio que relee
         # el fichero corta la conexión por la que se le pidió —el túnel que lleva al
         # invitado—, deja el reinicio en manos de systemd en vez del cliente que se corta.
-        permitidas = {"path", "content", "mode", "restart", "desprende"}
+        permitidas = {"path", "content", "content_secret", "mode", "restart", "desprende"}
         for item in body:
             if not isinstance(item, dict) or not {"path", "content"} <= set(item) \
                     or set(item) - permitidas:
-                raise LabError(f"cada fichero de {role!r} es {{path, content, mode?, restart?, desprende?}}")
+                raise LabError(f"cada fichero de {role!r} es "
+                               "{path, content, mode?, restart?, desprende?, content_secret?}")
+            # Un fichero que lleva una clave no puede llevarla escrita: declara de dónde
+            # sale (`content_secret`, el nombre en secrets.yml) y deja la marca donde va.
+            # Si falta la marca no hay dónde ponerla y el motor no adivina.
+            if "content_secret" in item:
+                if not isinstance(item["content_secret"], str) or not item["content_secret"]:
+                    raise LabError(f"el 'content_secret' de {item.get('path')!r} de {role!r} "
+                                   "tiene que ser el nombre de una credencial de secrets.yml")
+                if MARCA_SECRETO not in str(item.get("content", "")):
+                    raise LabError(f"el fichero {item.get('path')!r} de {role!r} declara "
+                                   f"'content_secret' y su contenido no lleva {MARCA_SECRETO}")
             if "desprende" in item and "restart" not in item:
                 raise LabError(f"el 'desprende' de {item.get('path')!r} de {role!r} no tiene "
                                "sentido sin 'restart': es la recarga la que se desprende")
@@ -2264,6 +2312,23 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
             )
         if not isinstance(body.get("enabled"), bool):
             raise LabError(f"el área 'snmp' de {role!r} declara 'enabled' sí o no")
+    elif area == "logging":
+        # El laboratorio dice si el equipo cuenta lo que pasa; A DÓNDE lo cuenta y por
+        # qué puerto lo declara el sitio (`observabilidad.registro`), por el mismo motivo
+        # que la identidad SNMP: no es de un laboratorio. El destino tampoco se escribe
+        # aquí —es la dirección de gestión del invitado del servicio, derivada de su
+        # vmid—, así que no hay ninguna dirección que un YAML pueda llevar.
+        if not isinstance(body, dict):
+            raise LabError(f"el área 'logging' de {role!r} tiene que ser un mapa")
+        sobran = set(body) - {"enabled"}
+        if sobran:
+            raise LabError(
+                f"el área 'logging' de {role!r} no entiende {', '.join(sorted(sobran))}: "
+                "es {enabled}. A dónde van los registros y por qué puerto lo declara el "
+                "sitio (`observabilidad.registro`), no el laboratorio"
+            )
+        if not isinstance(body.get("enabled"), bool):
+            raise LabError(f"el área 'logging' de {role!r} declara 'enabled' sí o no")
     elif area == "agente":
         # El laboratorio sólo dice si el nodo se mira por dentro; con qué se instala y
         # desde dónde se le sondea es del entorno (`observabilidad.agente`, ADR 0019).
@@ -2884,6 +2949,28 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             "de salida en el nodo"
         )
 
+    # Los equipos que declaran el área `logging` mandan sus registros a la vista. A dónde
+    # y por qué puerto sale del sitio, y el destino se deriva del invitado del servicio:
+    # no hay ninguna dirección que el laboratorio pueda declarar (ADR 0061). Si lo pide y
+    # el sitio no tiene a quién mandarlos, se para aquí y se dice —no se despliega un
+    # equipo que cuenta lo que pasa a un buzón que no existe—.
+    registro = destino_de_registro(world, env)
+    cuentan = [n["name"] for n in nodes
+               if ((n.get("configure") or {}).get("logging") or {}).get("enabled")]
+    if cuentan and registro is None:
+        raise LabError(
+            "los equipos " + ", ".join(cuentan) + " declaran el área 'logging' y el sitio "
+            "no tiene a quién mandar sus registros: `observabilidad.registro.recoger` no "
+            "está encendido en netlabs.yml o el invitado de gestión "
+            f"({management['guest']}) todavía no existe. Se enciende la escucha y se "
+            "despliega el servicio antes (ADR 0019)"
+        )
+    if cuentan and registro is not None:
+        effects.append(
+            f"registros de {', '.join(cuentan)} -> {registro['destino']}:{registro['puerto']}: "
+            "el equipo cuenta lo que pasa y la vista lo guarda"
+        )
+
     return {
         "lab": name,
         "pool": pool,
@@ -2894,6 +2981,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
         "surplus": [int(g["vmid"]) for g in sobra],
         "rutas": rutas,
         "salidas": salidas,
+        "registro": registro,
         "tunnel_forwards": [
             {"vmid": n["vmid"], "role": n["role"], "address": n["mgmt_address"]}
             for n in nodes

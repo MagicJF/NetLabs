@@ -88,6 +88,10 @@ por_defecto:
       users:
         - {name: admin, password_from: secrets.routeros_clave}
       snmp: {enabled: true}
+      # The refusals carry `log: true`; this is what ships those lines to the site's
+      # console. Where they go and on which port is the site's business, not the lab's
+      # (ADR 0061): the lab only says that this device tells what it does.
+      logging: {enabled: true}
   workstation:
     configure:
       agente: {enabled: true}
