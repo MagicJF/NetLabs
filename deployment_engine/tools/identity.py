@@ -80,7 +80,7 @@ SNMP_V3_CIFRADO = ("DES", "AES")
 # declararlo otra vez sería una segunda verdad esperando a contradecirse.
 AREAS = {
     "routeros": {"addresses", "routes", "nat", "dns", "dhcp_server", "services", "users", "snmp",
-                 "firewall"},
+                 "firewall", "logging"},
     "linux": {"repositories", "packages", "directories", "files", "commands",
               "services", "agente"},
 }
@@ -741,6 +741,37 @@ def _agente_del_entorno(env: dict) -> dict:
             "`observabilidad.agente`: no se inventa con qué instalarlo (ADR 0019)"
         )
     return bloque
+
+
+# El puerto en el que el servicio de gestión escucha registros cuando el sitio no
+# declara otro: el de syslog, el de siempre.
+REGISTRO_PUERTO_POR_DEFECTO = 514
+
+
+def destino_de_registro(world: dict, env: dict) -> dict | None:
+    """A dónde mandan los equipos sus registros, y por qué puerto (ADR 0061).
+
+    No se declara: se deriva. El destino es la dirección de gestión del invitado del
+    servicio —la misma que el motor usa para entrar en él— y el puerto, el que el sitio
+    declara en `observabilidad.registro`. Devuelve `None` cuando el sitio no pidió
+    escuchar o el invitado todavía no existe: entonces un laboratorio que encienda su
+    área `logging` no tiene a dónde mandar, y eso se dice antes de desplegar nada en vez
+    de inventar una dirección que nadie escucha.
+    """
+    registro = (env.get("observabilidad") or {}).get("registro") or {}
+    if not registro.get("recoger"):
+        return None
+    gestion = env["management"]
+    invitado = next(
+        (g for g in world.get("invitados") or [] if g.get("name") == gestion["guest"]),
+        None,
+    )
+    if invitado is None:
+        return None
+    return {
+        "destino": str(derive_management(int(invitado["vmid"]), gestion["address_space"])),
+        "puerto": int(registro.get("puerto") or REGISTRO_PUERTO_POR_DEFECTO),
+    }
 
 
 def _expandir_agente(configure: dict, env: dict) -> None:
@@ -2264,6 +2295,23 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
             )
         if not isinstance(body.get("enabled"), bool):
             raise LabError(f"el área 'snmp' de {role!r} declara 'enabled' sí o no")
+    elif area == "logging":
+        # El laboratorio dice si el equipo cuenta lo que pasa; A DÓNDE lo cuenta y por
+        # qué puerto lo declara el sitio (`observabilidad.registro`), por el mismo motivo
+        # que la identidad SNMP: no es de un laboratorio. El destino tampoco se escribe
+        # aquí —es la dirección de gestión del invitado del servicio, derivada de su
+        # vmid—, así que no hay ninguna dirección que un YAML pueda llevar.
+        if not isinstance(body, dict):
+            raise LabError(f"el área 'logging' de {role!r} tiene que ser un mapa")
+        sobran = set(body) - {"enabled"}
+        if sobran:
+            raise LabError(
+                f"el área 'logging' de {role!r} no entiende {', '.join(sorted(sobran))}: "
+                "es {enabled}. A dónde van los registros y por qué puerto lo declara el "
+                "sitio (`observabilidad.registro`), no el laboratorio"
+            )
+        if not isinstance(body.get("enabled"), bool):
+            raise LabError(f"el área 'logging' de {role!r} declara 'enabled' sí o no")
     elif area == "agente":
         # El laboratorio sólo dice si el nodo se mira por dentro; con qué se instala y
         # desde dónde se le sondea es del entorno (`observabilidad.agente`, ADR 0019).
@@ -2884,6 +2932,28 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
             "de salida en el nodo"
         )
 
+    # Los equipos que declaran el área `logging` mandan sus registros a la vista. A dónde
+    # y por qué puerto sale del sitio, y el destino se deriva del invitado del servicio:
+    # no hay ninguna dirección que el laboratorio pueda declarar (ADR 0061). Si lo pide y
+    # el sitio no tiene a quién mandarlos, se para aquí y se dice —no se despliega un
+    # equipo que cuenta lo que pasa a un buzón que no existe—.
+    registro = destino_de_registro(world, env)
+    cuentan = [n["name"] for n in nodes
+               if ((n.get("configure") or {}).get("logging") or {}).get("enabled")]
+    if cuentan and registro is None:
+        raise LabError(
+            "los equipos " + ", ".join(cuentan) + " declaran el área 'logging' y el sitio "
+            "no tiene a quién mandar sus registros: `observabilidad.registro.recoger` no "
+            "está encendido en netlabs.yml o el invitado de gestión "
+            f"({management['guest']}) todavía no existe. Se enciende la escucha y se "
+            "despliega el servicio antes (ADR 0019)"
+        )
+    if cuentan and registro is not None:
+        effects.append(
+            f"registros de {', '.join(cuentan)} -> {registro['destino']}:{registro['puerto']}: "
+            "el equipo cuenta lo que pasa y la vista lo guarda"
+        )
+
     return {
         "lab": name,
         "pool": pool,
@@ -2894,6 +2964,7 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
         "surplus": [int(g["vmid"]) for g in sobra],
         "rutas": rutas,
         "salidas": salidas,
+        "registro": registro,
         "tunnel_forwards": [
             {"vmid": n["vmid"], "role": n["role"], "address": n["mgmt_address"]}
             for n in nodes

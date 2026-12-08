@@ -4705,5 +4705,131 @@ class ApagarElAgenteDeLaVista(unittest.TestCase):
                                               "enabled": {"netxms-agent": "not-found"}}), [])
 
 
+class ElRouterCuentaLoQuePasa(unittest.TestCase):
+    """El área `logging`: el equipo manda sus registros al servicio de gestión (ADR 0061).
+
+    El laboratorio dice **si** cuenta lo que pasa; a dónde y por qué puerto lo declara el
+    sitio. El destino es la dirección de gestión del invitado del servicio, derivada de su
+    vmid: no hay ninguna dirección escrita en un YAML.
+    """
+
+    @staticmethod
+    def registro():
+        return {"destino": "10.30.0.103", "puerto": 514}
+
+    @staticmethod
+    def accion(target="10.30.0.103", puerto="514"):
+        return [{"name": "netlabs-syslog", "target": target, "remote-port": puerto,
+                 ".id": "*1"}]
+
+    @staticmethod
+    def regla(topics=None, action="netlabs-syslog", **extra):
+        return [{"topics": topics or converge.LOGGING_TEMAS, "action": action,
+                 ".id": "*2", **extra}]
+
+    def test_sin_el_area_el_motor_no_toca_el_registro(self):
+        # La frontera: no declarar `logging` no es mandar los registros a la memoria.
+        self.assertEqual(converge._logging_ops({}, self.registro(), [], []), [])
+
+    def test_la_primera_pasada_crea_el_destino_y_su_regla(self):
+        ops = converge._logging_ops({"enabled": True}, self.registro(), [], [])
+        self.assertEqual([o["method"] for o in ops], ["POST", "POST"])
+        self.assertEqual(ops[0]["path"], "/rest/system/logging/action")
+        self.assertEqual(ops[0]["body"],
+                         {"name": "netlabs-syslog", "target": "10.30.0.103",
+                          "remote-port": "514"})
+        self.assertEqual(ops[1]["path"], "/rest/system/logging")
+        self.assertEqual(ops[1]["body"], {"topics": converge.LOGGING_TEMAS,
+                                          "action": "netlabs-syslog"})
+
+    def test_la_segunda_pasada_con_lo_escrito_no_escribe_nada(self):
+        # La idempotencia: el mismo plan contra lo que acaba de escribir no toca nada.
+        self.assertEqual(
+            converge._logging_ops({"enabled": True}, self.registro(),
+                                  self.regla(), self.accion()), [])
+
+    def test_los_temas_se_comparan_como_conjunto_y_no_como_cadena(self):
+        # RouterOS puede devolver los temas en otro orden; reordenarlos no es un cambio.
+        desordenados = "firewall,info,warning,error,critical"
+        self.assertEqual(
+            converge._logging_ops({"enabled": True}, self.registro(),
+                                  self.regla(topics=desordenados), self.accion()), [])
+
+    def test_cambiar_el_destino_reescribe_la_accion(self):
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    self.regla(), self.accion(target="10.30.0.9"))
+        self.assertEqual([o["method"] for o in ops], ["PATCH"])
+        self.assertEqual(ops[0]["body"], {"target": "10.30.0.103", "remote-port": "514"})
+
+    def test_una_regla_con_un_tema_de_mas_se_rehace(self):
+        # Dentro de lo declarado, lo que sobra se quita: un `debug` añadido a mano haría
+        # que la vista recibiera lo que nadie pidió y el registro dejaría de ser legible.
+        ops = converge._logging_ops(
+            {"enabled": True}, self.registro(),
+            self.regla(topics=converge.LOGGING_TEMAS + ",debug"), self.accion())
+        self.assertEqual([o["method"] for o in ops], ["DELETE", "POST"])
+
+    def test_una_segunda_regla_para_lo_mismo_se_retira(self):
+        reglas = self.regla() + [{"topics": "error", "action": "netlabs-syslog",
+                                  ".id": "*3"}]
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    reglas, self.accion())
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("DELETE", "/rest/system/logging/*3")])
+
+    def test_una_regla_ajena_no_se_toca(self):
+        # Una regla que va a la memoria del equipo, o a otra acción, no es del área.
+        ajenas = [{"topics": "info", "action": "memory", ".id": "*9"}]
+        self.assertEqual(
+            converge._logging_ops({"enabled": True}, self.registro(),
+                                  ajenas + self.regla(), self.accion()), [])
+
+    def test_apagar_el_area_retira_sus_reglas_y_su_destino(self):
+        # Un destino se retira después de las reglas que lo citan: al revés RouterOS
+        # puede negarse a borrar una acción que alguien usa.
+        ops = converge._logging_ops({"enabled": False}, None,
+                                    self.regla(), self.accion())
+        self.assertEqual([(o["method"], o["path"]) for o in ops],
+                         [("DELETE", "/rest/system/logging/*2"),
+                          ("DELETE", "/rest/system/logging/action/*1")])
+
+    def test_apagar_un_area_que_no_estaba_no_escribe_nada(self):
+        self.assertEqual(converge._logging_ops({"enabled": False}, None, [], []), [])
+
+    def test_encender_sin_destino_del_sitio_se_dice_y_no_se_inventa(self):
+        with self.assertRaises(converge.LabError) as ctx:
+            converge._logging_ops({"enabled": True}, None, [], [])
+        self.assertIn("observabilidad.registro.recoger", str(ctx.exception))
+
+    def test_el_destino_es_la_direccion_de_gestion_del_invitado_del_servicio(self):
+        env = entorno()
+        world = {"invitados": [{"vmid": 102, "name": env["management"]["guest"]}]}
+        destino = identity.destino_de_registro(world, env)
+        self.assertEqual(destino, {
+            "destino": str(identity.derive_management(102, env["management"]["address_space"])),
+            "puerto": env["observabilidad"]["registro"]["puerto"],
+        })
+
+    def test_sin_el_invitado_del_servicio_no_hay_destino(self):
+        # La primera vez que se despliega el sitio no hay a quién mandar: se dice antes
+        # de desplegar, en vez de escribir una dirección que nadie escucha.
+        self.assertIsNone(identity.destino_de_registro({"invitados": []}, entorno()))
+
+    def test_si_el_sitio_no_escucha_no_hay_destino(self):
+        env = entorno()
+        env["observabilidad"]["registro"]["recoger"] = False
+        world = {"invitados": [{"vmid": 102, "name": env["management"]["guest"]}]}
+        self.assertIsNone(identity.destino_de_registro(world, env))
+
+    def test_el_area_solo_admite_el_interruptor(self):
+        identity._validate_area("rte1", "logging", {"enabled": True}, set(), set(), set())
+        with self.assertRaises(identity.LabError) as ctx:
+            identity._validate_area("rte1", "logging", {"enabled": True, "port": 514},
+                                    set(), set(), set())
+        self.assertIn("observabilidad.registro", str(ctx.exception))
+        with self.assertRaises(identity.LabError):
+            identity._validate_area("rte1", "logging", {"enabled": "si"}, set(), set(), set())
+
+
 if __name__ == "__main__":
     unittest.main()

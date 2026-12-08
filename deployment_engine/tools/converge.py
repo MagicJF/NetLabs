@@ -72,9 +72,26 @@ ROS_READS = (
     # empiezan las de otro: nuestras van delante y no se mezclan con las de nadie.
     {"clave": "firewall_filter", "ruta": "/rest/ip/firewall/filter"},
     {"clave": "dns", "ruta": "/rest/ip/dns"},
+    # El registro del equipo: las acciones (a dónde) y las reglas (qué temas van a cada
+    # acción). Se leen juntas porque una regla sin su acción no dice nada, y para saber
+    # qué es del motor —la acción con su prefijo y las reglas que la citan— hay que ver
+    # las dos.
+    {"clave": "logging", "ruta": "/rest/system/logging"},
+    {"clave": "logging_actions", "ruta": "/rest/system/logging/action"},
 )
 
 PREFIX = "netlabs-"
+
+# La acción de registro con la que un equipo manda sus registros al servicio de gestión.
+# Lleva el prefijo del motor porque es la marca que separa lo suyo de lo que ya estaba:
+# las reglas que la citan se reconocen por ella, no por su posición (ADR 0061).
+LOGGING_ACCION = PREFIX + "syslog"
+
+# Los temas que el motor manda al sitio. Fijos, y no los elige el laboratorio: una
+# alarma es lo que puede hacer daño (`critical`, `error`, `warning`), lo que el
+# cortafuegos decide (`firewall`) y los cambios que RouterOS cuenta por `info` —sin
+# `info` un registro «encendido» no diría si el equipo sigue vivo—.
+LOGGING_TEMAS = "critical,error,warning,info,firewall"
 
 # Las condiciones de una regla de traducción: lo que RouterOS compara para decidir si
 # la regla toca un paquete. El motor sólo escribe `out-interface`, así que cualquier
@@ -583,7 +600,8 @@ def _quote(text: str) -> str:
 
 def ros_ops(node: dict, current: dict, routeros_clave: str,
             secrets: dict | None = None, mgmt_cidr: str | None = None,
-            observabilidad: dict | None = None, dns: dict | None = None) -> list[dict]:
+            observabilidad: dict | None = None, dns: dict | None = None,
+            registro: dict | None = None) -> list[dict]:
     """Las llamadas REST que llevan el router de lo que hay a lo declarado.
 
     `current` es lo que devolvieron las lecturas de ROS_READS. Cada llamada lleva
@@ -598,6 +616,10 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
     DNS es igual (ADR 0024): el laboratorio declara `dns: {enabled}` y nada más, y el
     resolutor aguas arriba sale del entorno (`dns.servers`), que es quien conoce una
     dirección alcanzable desde la salida de cada sede.
+
+    El registro también (ADR 0061): el laboratorio declara `logging: {enabled}` y nada
+    más. A dónde van los registros —la dirección de gestión del invitado del servicio— y
+    por qué puerto lo dice el sitio, y `registro` llega ya resuelto desde el plan.
     """
     ops: list[dict] = []
     configure = node.get("configure") or {}
@@ -699,6 +721,10 @@ def ros_ops(node: dict, current: dict, routeros_clave: str,
         ops += _dns_ops(configure["dns"], current.get("dns") or {}, dns)
     if "users" in configure:
         ops += _user_ops(configure["users"], current.get("users") or [], routeros_clave)
+    if "logging" in configure:
+        ops += _logging_ops(configure["logging"], registro,
+                            current.get("logging") or [],
+                            current.get("logging_actions") or [])
     return ops
 
 
@@ -1500,6 +1526,95 @@ def _dns_ops(declarado: dict, actual: dict, entorno: dict | None) -> list[dict]:
         ops.append({"method": "POST", "path": "/rest/ip/dns/set",
                     "body": {"allow-remote-requests": "no"},
                     "effect": "el resolutor no atiende a la red"})
+    return ops
+
+
+def _temas_de_registro(texto) -> set:
+    """Los temas de una regla de registro, como conjunto.
+
+    RouterOS los devuelve en una cadena separada por comas y puede reordenarla: comparar
+    la cadena literal daría una diferencia en cada pasada y escribiría la regla entera
+    cada vez. Lo que se declara es el conjunto de temas, no su orden.
+    """
+    return {t.strip().lower() for t in str(texto or "").replace(" ", "").split(",") if t.strip()}
+
+
+def _logging_ops(declarado: dict, registro: dict | None,
+                 reglas: list, acciones: list) -> list[dict]:
+    """El área `logging`: el equipo cuenta lo que pasa, y el sitio lo guarda (ADR 0061).
+
+    El laboratorio dice **si** el equipo manda sus registros; a dónde van y por qué puerto
+    lo declara el entorno (`observabilidad.registro`), y el destino llega ya derivado del
+    invitado del servicio —su dirección de gestión, la misma por la que entra el motor—.
+    No hay ninguna dirección que un YAML pueda llevar.
+
+    Lo que es del motor es la acción con su prefijo (`netlabs-syslog`) y las reglas que la
+    citan: se reconocen por la acción, no por su posición ni por un número. Dentro del
+    área declarada, una regla que sobra —un tema añadido a mano, una segunda regla para
+    los mismos temas— se retira; fuera de ella no se entra, y las reglas que van a la
+    memoria del equipo o a otra acción ajena se quedan como están.
+
+    Los temas son fijos y no los elige el laboratorio: lo que una alarma necesita es lo
+    que puede hacer daño —`critical`, `error`, `warning`— y lo que el cortafuegos decide
+    —`firewall`—, más `info`, que es donde RouterOS cuenta sus propios cambios de
+    configuración y sin el cual el registro no diría si la escucha está viva. No es una
+    lista de deseos: es la que se midió que llega a la vista.
+    """
+    habilitado = bool(declarado.get("enabled"))
+    accion = next((a for a in acciones or []
+                   if str(a.get("name", "")).strip() == LOGGING_ACCION), None)
+    nuestras = [r for r in reglas or []
+                if str(r.get("action", "")).strip() == LOGGING_ACCION]
+
+    if not habilitado:
+        # Un destino se retira después de las reglas que lo citan: al revés, RouterOS
+        # puede negarse a borrar una acción que todavía alguien usa.
+        ops = [{"method": "DELETE", "path": f"/rest/system/logging/{r['.id']}",
+                "effect": "el equipo deja de mandar sus registros al sitio"}
+               for r in nuestras]
+        if accion is not None:
+            ops.append({"method": "DELETE",
+                        "path": f"/rest/system/logging/action/{accion['.id']}",
+                        "effect": "retirar el destino de los registros del equipo"})
+        return ops
+
+    if registro is None:
+        raise LabError(
+            "el laboratorio enciende el área 'logging' y el sitio no declara a dónde "
+            "mandar los registros: falta `observabilidad.registro.recoger` en el entorno "
+            "o el invitado de gestión todavía no existe (ADR 0019)"
+        )
+
+    destino = str(registro["destino"])
+    puerto = str(registro["puerto"])
+    ops: list[dict] = []
+    if accion is None:
+        ops.append({"method": "POST", "path": "/rest/system/logging/action",
+                    "body": {"name": LOGGING_ACCION, "target": destino,
+                             "remote-port": puerto},
+                    "effect": f"registros -> {destino}:{puerto}"})
+    elif (str(accion.get("target", "")).strip() != destino
+          or str(accion.get("remote-port", "")).strip() != puerto):
+        ops.append({"method": "PATCH",
+                    "path": f"/rest/system/logging/action/{accion['.id']}",
+                    "body": {"target": destino, "remote-port": puerto},
+                    "effect": f"registros -> {destino}:{puerto}"})
+
+    deseadas = _temas_de_registro(LOGGING_TEMAS)
+    iguales = [r for r in nuestras
+               if _temas_de_registro(r.get("topics")) == deseadas
+               and str(r.get("disabled", "false")).lower() not in ("true", "yes")]
+    # Una sola regla con todos los temas: si hay dos que juntas los cubren, o una con
+    # uno de más, se retiran las dos y se escribe la declarada. Una regla duplicada no
+    # manda dos veces lo mismo: manda lo mismo dos veces, y el registro se lee peor.
+    sobran = nuestras if len(iguales) != 1 else [r for r in nuestras if r is not iguales[0]]
+    for regla in sobran:
+        ops.append({"method": "DELETE", "path": f"/rest/system/logging/{regla['.id']}",
+                    "effect": "retirar una regla de registro que el laboratorio no declara"})
+    if len(iguales) != 1:
+        ops.append({"method": "POST", "path": "/rest/system/logging",
+                    "body": {"topics": LOGGING_TEMAS, "action": LOGGING_ACCION},
+                    "effect": f"contar al sitio {LOGGING_TEMAS.replace(',', ', ')}"})
     return ops
 
 

@@ -1,0 +1,62 @@
+# El laboratorio mínimo que demuestra que un equipo cuenta lo que pasa.
+#
+# Dos máquinas y un cable: un router y un puesto. El router tiene un cortafuegos
+# que rechaza —y marca con `log`— lo que un puesto no debe poder hacer contra él,
+# y declara el área `logging` para que esas líneas salgan del equipo y lleguen a la
+# vista del sitio. Es el MVP de ADR 0061: no necesita la oficina entera para
+# demostrar que la alarma suena.
+#
+# A dónde van los registros no se escribe aquí: es la dirección de gestión del
+# invitado del servicio (derivada de su vmid) y el puerto que el sitio declara en
+# `observabilidad.registro`. El laboratorio sólo dice que cuenta lo que pasa.
+
+lab: n_registros_a_la_vista
+
+address_spaces:
+  - 10.113.0.0/16
+
+networks:
+  - {name: lan1, address: 10.113.1.0/24, title: Oficina}
+
+nodes:
+  - role: rte1
+    type: router
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: [lan1]
+    address: 10.113.1.1/24
+    configure:
+      addresses:
+        - {network: lan1, address: 10.113.1.1/24}
+      dhcp_server:
+        - {network: lan1, pool: 10.113.1.100-10.113.1.199, gateway: 10.113.1.1}
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      # El servicio de la vista pregunta por SNMP; sin él el equipo no se puede
+      # mirar y la línea del registro no tendría ficha a la que atarse.
+      snmp: {enabled: true}
+      # La capacidad que este laboratorio existe para demostrar: el router manda
+      # sus registros al servicio de gestión, que ya los escucha (ADR 0021).
+      logging: {enabled: true}
+      # El puesto puede pedir su dirección y hacer ping; no puede administrar el
+      # router. Cada rechazo deja una línea, y el log es lo que la alarma mira.
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related],
+             comment: lo que el router pidió}
+          - {action: accept, protocol: icmp, comment: diagnóstico}
+          - {action: accept, protocol: udp, dst_port: 67,
+             comment: el puesto pide su dirección}
+          - {action: drop, log: true,
+             comment: el puesto no administra su router}
+
+  - role: wsp1
+    type: workstation
+    stage: 2
+    after: [rte1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [lan1]
+    address: dhcp
+
+cables:
+  - rte1:1 -> wsp1:1
