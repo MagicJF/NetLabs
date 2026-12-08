@@ -52,7 +52,9 @@
     # estándar, nunca por la línea de órdenes: así no aparece en `ps` ni en el
     # informe. El resto de operaciones no recibe nada.
     interior_secreto: >-
-      {{ (secrets.credenciales[linux_op.secret].clave
+      {{ linux_op.contenido
+         if linux_op.contenido is defined
+         else (secrets.credenciales[linux_op.secret].clave
           if secrets.credenciales[linux_op.secret] is mapping
           else secrets.credenciales[linux_op.secret])
          if linux_op.secret is defined else '' }}

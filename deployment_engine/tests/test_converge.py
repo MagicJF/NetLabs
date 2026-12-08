@@ -5,6 +5,7 @@
 # VER:         deployment_engine/tools/converge.py
 
 import json
+import base64
 import pathlib
 import re
 import shlex
@@ -688,6 +689,34 @@ class ElInteriorLinux(unittest.TestCase):
         self.assertIn("/etc/x.conf", ops[0]["effect"])
         # El contenido viaja en base64: un `$` o un apóstrofo no rompen el comando.
         self.assertIn("base64 -d", ops[0]["cmd"][2])
+
+    def test_un_fichero_con_credencial_viaja_por_la_entrada(self):
+        # Una clave no se escribe en el laboratorio: el fichero deja la marca y el motor la
+        # sustituye al escribir. La orden no la lleva —acabaría en `ps` y en el informe—,
+        # así que el contenido va por la entrada estándar, en base64.
+        nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "Token = %NETLABS_SECRETO%\n",
+                                 "content_secret": "ia"}])
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "files": {"/etc/x.conf": "-"}},
+                                 {"ia": "sk-secreto"})
+        self.assertEqual(len(ops), 1)
+        self.assertNotIn("sk-secreto", json.dumps(ops[0]["cmd"]))
+        self.assertIn("base64 -d", ops[0]["cmd"][2])
+        self.assertEqual(base64.b64decode(ops[0]["contenido"]).decode("utf-8"),
+                         "Token = sk-secreto\n")
+
+    def test_un_fichero_con_credencial_ya_escrito_no_se_toca(self):
+        nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "Token = %NETLABS_SECRETO%\n",
+                                 "content_secret": "ia"}])
+        huella = converge._sha256("Token = sk-secreto\n")
+        ops = converge.linux_ops(nodo, {"hostname": "netxms", "files": {"/etc/x.conf": huella}},
+                                 {"ia": "sk-secreto"})
+        self.assertEqual(ops, [])
+
+    def test_una_credencial_declarada_que_no_esta_se_dice(self):
+        nodo = self.nodo(files=[{"path": "/etc/x.conf", "content": "Token = %NETLABS_SECRETO%\n",
+                                 "content_secret": "ia"}])
+        with self.assertRaises(LabError):
+            converge.linux_ops(nodo, {"hostname": "netxms", "files": {"/etc/x.conf": "-"}}, {})
 
     def test_un_paquete_se_instala_y_se_comprueba_el_efecto(self):
         # No basta con que `apt-get` salga 0: si el killer por memoria del invitado se llevó
