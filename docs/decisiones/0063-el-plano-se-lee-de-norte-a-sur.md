@@ -6,13 +6,17 @@ El plano de un laboratorio se compone en dos ejes, y cada uno tiene su regla:
 
 1. **De norte a sur.** Cada área se coloca según **a cuántos aparatos está de la salida a
    internet**: la nube queda arriba, después lo que cuelga directamente de ella, y así hacia
-   dentro. Dos áreas a la misma distancia comparten banda —van a la par, en la misma fila—,
-   porque cuelgan del mismo aparato y nada las separa. Un laboratorio sin salida declarada no
+   dentro. Dos áreas a la misma distancia comparten banda —van a la par, en la misma fila—:
+   la banda es la profundidad, no el aparato del que cuelgan, y dos áreas a la misma distancia
+   pueden llegar por tránsitos distintos. Un laboratorio sin salida declarada no
    tiene norte: no se ordena, y se queda la composición de siempre.
 2. **El área crece a lo ancho.** Dentro de un área con switch, el switch va arriba y centrado y
    sus clientes en una fila debajo, con el nombre de cada uno **bajo** su símbolo. El abanico de
    cables sale de un solo punto y no cruza por encima de ningún equipo, porque cada cliente es
-   el final de su propio cable.
+   el final de su propio cable. El centrado es la posición por defecto, y cede cuando el cable
+   de un tránsito tiene que pasar por el centro de un área estirada: se aparta el switch y queda
+   libre el paso. Manda el cable, no el centro, porque un cable encima de un equipo es un error
+   de lectura del plano y un switch descentrado no lo es.
 
 La distancia es una función del laboratorio, no del dibujo: se cuenta una vez, recorriendo el
 grafo de redes y aparatos desde las redes declaradas como salida, y se guarda en cada área.
