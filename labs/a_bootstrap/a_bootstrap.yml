@@ -357,6 +357,13 @@ nodes:
             MENSAJE = "%n — %m"
             GUID_ACCION = str(uuid.uuid5(uuid.NAMESPACE_URL, "netlabs/accion/telegram"))
             TIPO_NOTIFICACION = 3      # ServerActionType::NOTIFICATION
+            # El ruido no es información: un barrido produce una línea por paquete y la
+            # vista, una notificación por línea. NetXMS sólo «duerme» una acción si le das
+            # además una clave de bloqueo (leído en `epp.cpp`: sin `blockingTimerKey` el
+            # `snoozeTime` no hace nada), así que la clave es una por equipo y el margen
+            # de 15 minutos: la primera línea avisa y las que repiten la misma alarma no.
+            SNOOZE = 900
+            CLAVE_BLOQUEO = "netlabs_fw_%i"
 
 
             def falta(con, token, destinatario):
@@ -379,9 +386,12 @@ nodes:
                 regla = con.execute(
                     "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
                     (CLAVE_REGLA,)).fetchone()
-                if regla and accion and not con.execute(
-                        "select 1 from policy_action_list where chain_id = 0 and rule_id = ? "
-                        "and action_id = ?", (regla[0], accion[0])).fetchone():
+                enlace = con.execute(
+                    "select snooze_time, blocking_timer_key from policy_action_list "
+                    "where chain_id = 0 and rule_id = ? and action_id = ?",
+                    (regla[0], accion[0])).fetchone() if regla and accion else None
+                if (not enlace or int(enlace[0] or 0) != SNOOZE
+                        or (enlace[1] or "") != CLAVE_BLOQUEO):
                     fuera.append("enlace")
                 return fuera
 
@@ -419,16 +429,22 @@ nodes:
                     (CLAVE_REGLA,)).fetchone()
                 if not regla:
                     raise RuntimeError("no está la regla de alarma: ¿se ejecutó el ayudante antes?")
-                if not con.execute("select 1 from policy_action_list where chain_id = 0 "
-                                   "and rule_id = ? and action_id = ?",
-                                   (regla[0], accion_id)).fetchone():
+                registro = con.execute("select record_id from policy_action_list where chain_id = 0 "
+                                       "and rule_id = ? and action_id = ?",
+                                       (regla[0], accion_id)).fetchone()
+                if not registro:
                     registro = (con.execute("select max(record_id) from policy_action_list "
                                             "where chain_id = 0").fetchone()[0] or 0) + 1
                     con.execute(
                         "insert into policy_action_list (chain_id, record_id, rule_id, action_id, "
                         "timer_delay, timer_key, blocking_timer_key, snooze_time, active) "
-                        "values (0, ?, ?, ?, 0, '', '', 0, 1)",
-                        (registro, regla[0], accion_id))
+                        "values (0, ?, ?, ?, 0, '', ?, ?, 1)",
+                        (registro, regla[0], accion_id, CLAVE_BLOQUEO, SNOOZE))
+                else:
+                    con.execute("update policy_action_list set snooze_time = ?, "
+                                "blocking_timer_key = ?, active = 1 "
+                                "where chain_id = 0 and record_id = ?",
+                                (SNOOZE, CLAVE_BLOQUEO, registro[0]))
 
 
             def main(argv):

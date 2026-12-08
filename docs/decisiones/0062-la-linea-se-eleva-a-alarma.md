@@ -70,6 +70,14 @@ driver), pero la acción no (`/v1/actions` → 404), así que las dos piezas se 
 como la alarma. El comando se converge **por la huella del token**: si la clave cambia en
 `secrets.yml`, se vuelve a poner; si no, no escribe nada.
 
+**El aviso no repite sin motivo.** Una línea por paquete rechazado es un aviso por paquete, y un
+barrido convierte el móvil en ruido. La acción lleva `snooze` de **900 s con una clave de bloqueo
+por equipo** (`netlabs_fw_%i`): la primera línea avisa y las que repiten la misma alarma dentro del
+margen no. Las dos cosas van juntas porque en esta versión el `snooze` **solo** hace algo si hay
+clave de bloqueo —leído en `epp.cpp`, no supuesto: `snooze_time` sin `blocking_timer_key` no
+programa el bloqueo y la acción se ejecuta igual—. Medido: cinco pings seguidos desde `svs1`
+dejaron **una** fila en `notification_log`, no cinco.
+
 ## Alternativas descartadas
 
 - **Escribir la alarma desde el motor, al desplegar un laboratorio.** El motor no conoce la
