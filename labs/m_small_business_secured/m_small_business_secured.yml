@@ -158,6 +158,13 @@ nodes:
           # The office can route through this box and cannot log into it. This is
           # the rule that makes "a compromised desk does not own the gateway" true
           # instead of a hope; the management leg above is not filtered (ADR 0053).
+          # Los aparatos de MikroTik se anuncian por cada cable (MNDP: UDP 5678 al difusor).
+          # Aquí no hace falta: el laboratorio declara cada equipo y cada cable, y nadie
+          # descubre nada. Se descarta **sin log** y por cualquier boca, porque no es un
+          # rechazo que alguien deba leer —con log, los anuncios de `rte1` y `swc1` llegaban
+          # al móvil cada cuarto de hora—.
+          - {action: drop, protocol: udp, dst_port: 5678,
+             comment: neighbor discovery does not reach the firewall}
           - {action: drop, in_interface: oficina, log: true,
              comment: the office does not administer its gateway}
           - {action: drop, in_interface: transito, log: true,
