@@ -743,8 +743,9 @@ def _agente_del_entorno(env: dict) -> dict:
     return bloque
 
 
-# El puerto en el que el servicio de gestión escucha registros cuando el sitio no
-# declara otro: el de syslog, el de siempre.
+# El puerto en el que el servicio de gestión escucha registros cuando el sitio no declara otro:
+# el de syslog, el de siempre. Es la única copia de ese número: el receptor (`converge`) importa
+# ésta, para que los dos extremos no puedan resolverlo de dos maneras (ADR 0061).
 REGISTRO_PUERTO_POR_DEFECTO = 514
 
 
@@ -753,7 +754,8 @@ def destino_de_registro(world: dict, env: dict) -> dict | None:
 
     No se declara: se deriva. El destino es la dirección de gestión del invitado del
     servicio —la misma que el motor usa para entrar en él— y el puerto, el que el sitio
-    declara en `observabilidad.registro`. Devuelve `None` cuando el sitio no pidió
+    declara en `observabilidad.registro` —o el de fábrica si no lo declara, que es el que
+    el receptor se compromete a escuchar—. Devuelve `None` cuando el sitio no pidió
     escuchar o el invitado todavía no existe: entonces un laboratorio que encienda su
     área `logging` no tiene a dónde mandar, y eso se dice antes de desplegar nada en vez
     de inventar una dirección que nadie escucha.

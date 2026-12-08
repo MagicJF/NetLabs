@@ -1012,8 +1012,9 @@ se declara— lo dice el **entorno**, y los temas son del motor: lo que puede ha
 por tema porque RouterOS sólo manda un mensaje a la regla cuyos temas están todos presentes
 (`info` se queda fuera: es el tema de cada sesión del API y llenaría la vista de ruido). Lo
 que es del motor —la acción `netlabsSyslog` y las reglas que la citan— se converge entero; al
-retirar el área se retiran todas, y una regla que va a la memoria del equipo o a una acción
-ajena no se toca (ADR 0061).
+declarar `logging: {enabled: false}` se retiran todas —omitir el área, o quitarla del YAML, la
+deja intacta (§6)—, y una regla que va a la memoria del equipo o a una acción ajena no se toca
+(ADR 0061).
 
 El área `directories` declara una carpeta con el dueño y el modo que debe tener, y los
 converge en cada pasada. No es un detalle de comodidad: `mkdir -p` crea con la umask de
@@ -1141,7 +1142,10 @@ al arrancar**. De ahí que la decisión (ADR 0021) no sea «escribir una variabl
 - **La otra mitad ya está, y es del laboratorio:** que los equipos **manden** sus registros a la
   vista. El equipo declara `configure.logging: {enabled: true}`, y a dónde va, por qué puerto y
   con qué temas lo deriva el motor (ADR 0061): el destino es la dirección de gestión del invitado
-  del servicio, y el puerto y la escucha son del entorno. No hay ninguna dirección que un
+  del servicio, y el puerto y la escucha son del entorno. Ese puerto es **uno solo para las dos
+  mitades** —el declarado, o el de fábrica si no se declara—: medir la escucha en el que la vista
+  tuviera guardado mientras los equipos mandan al de fábrica dejaba un `apply` en verde y la vista
+  vacía. No hay ninguna dirección que un
   laboratorio escriba. Lo que el motor **no** puede demostrar solo es que un mensaje llegue y se
   guarde —para eso hace falta que algo ocurra—, y por eso se mide sobre un laboratorio desplegado
   (`n_registros_a_la_vista`): se provoca un rechazo del cortafuegos y se lee la línea en la vista.

@@ -4337,21 +4337,38 @@ class LaEscuchaDeLosRegistros(unittest.TestCase):
 
     def test_el_puerto_efectivo_es_el_declarado(self):
         """Con puerto declarado se mide ese: es el que el plan escribe, y el que la vista usará."""
-        self.assertEqual(
-            converge.netxms_registro_puerto({"puerto": 1514}, self.configs()), 1514)
+        self.assertEqual(converge.netxms_registro_puerto({"puerto": 1514}), 1514)
 
-    def test_sin_puerto_declarado_se_mide_el_que_la_vista_tiene(self):
-        """Sin declararlo, el efectivo es el guardado: medir el de fábrica daría por apagada una escucha que sí está."""
-        self.assertEqual(
-            converge.netxms_registro_puerto({}, self.configs(puerto="1514")), 1514)
+    def test_sin_puerto_declarado_los_dos_extremos_usan_el_de_fabrica(self):
+        """Sin puerto en el entorno, emisor y receptor coinciden en el de fábrica.
 
-    def test_sin_puerto_ni_guardado_se_mide_el_de_la_vista(self):
-        self.assertEqual(converge.netxms_registro_puerto({}, []), 514)
+        Es la diferencia que se colaba: el plan mandaba los registros a 514 mientras la
+        escucha se medía —y se dejaba— en el puerto que la vista tuviera guardado. El `apply`
+        quedaba en verde y no llegaba una línea.
+        """
+        self.assertEqual(converge.netxms_registro_puerto({}), 514)
+        self.assertEqual(identity.destino_de_registro(
+            {"invitados": [{"vmid": 102, "name": "svc1"}]},
+            {"management": {"guest": "svc1", "address_space": "10.30.0.0/16"},
+             "observabilidad": {"registro": {"recoger": True}}})["puerto"], 514)
 
-    def test_un_puerto_guardado_ilegible_no_tumba_el_apply(self):
-        """Un valor que no es un puerto no puede reventar la medida: se cae al de la vista."""
-        self.assertEqual(
-            converge.netxms_registro_puerto({}, self.configs(puerto="no")), 514)
+    def test_sin_puerto_declarado_se_escribe_el_de_fabrica_en_la_vista(self):
+        """El receptor converge al mismo puerto al que manda el emisor, no al que tuviera.
+
+        Una vista guardada en 1514 con el entorno sin puerto es una escucha que el emisor no
+        usa: se corrige en vez de darla por buena.
+        """
+        plan = self.plan(declarado={"recoger": True},
+                         actuales=self.configs(escucha="1", puerto="1514"))
+        self.assertEqual(json.loads(plan["ops"][0]["cuerpo"]), {"value": "514"})
+        self.assertIn("Syslog.ListenPort", " ".join(plan["ops"][0]["cmd"]))
+        self.assertTrue(plan["reiniciar"])
+
+    def test_sin_puerto_declarado_y_la_vista_en_el_de_fabrica_no_escribe_nada(self):
+        plan = self.plan(declarado={"recoger": True},
+                         actuales=self.configs(escucha="1", puerto="514"), escuchando=True)
+        self.assertEqual(plan["ops"], [])
+        self.assertFalse(plan["reiniciar"])
 
     def test_un_puerto_distinto_se_corrige(self):
         plan = self.plan(actuales=self.configs(escucha="1", puerto="1514"))
@@ -4757,7 +4774,41 @@ class ElRouterCuentaLoQuePasa(unittest.TestCase):
         ops = converge._logging_ops({"enabled": True}, self.registro(),
                                     self.reglas(), self.accion(destino="10.30.0.9"))
         self.assertEqual([o["method"] for o in ops], ["PATCH"])
-        self.assertEqual(ops[0]["body"], {"remote": "10.30.0.103", "remote-port": "514"})
+        self.assertEqual(ops[0]["body"],
+                         {"target": "remote", "remote": "10.30.0.103", "remote-port": "514"})
+
+    def test_un_destino_que_guarda_en_memoria_se_devuelve_al_sitio(self):
+        # `target=memory` deja los registros dentro del equipo: la dirección y el puerto son
+        # correctos y aun así no sale una línea. La acción se converge entera.
+        memoria = self.accion()
+        memoria[0]["target"] = "memory"
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    self.reglas(), memoria)
+        self.assertEqual([o["method"] for o in ops], ["PATCH"])
+        self.assertEqual(ops[0]["body"]["target"], "remote")
+
+    def test_una_regla_con_regex_no_es_una_regla_que_cuente(self):
+        # RouterOS no ejecuta la acción para un mensaje que no casa con el `regex`: la regla
+        # existe, dice `firewall` y no manda nada. Se reescribe sin el filtro.
+        filtrada = ([r for r in self.reglas() if r["topics"] != "firewall"]
+                    + [{"topics": "firewall", "action": "netlabsSyslog", ".id": "*9",
+                        "regex": "^NO_COINCIDE$"}])
+        ops = converge._logging_ops({"enabled": True}, self.registro(),
+                                    filtrada, self.accion())
+        self.assertEqual([(o["method"], o["path"]) for o in ops][0],
+                         ("DELETE", "/rest/system/logging/*9"))
+        creadas = [o for o in ops if o["method"] == "POST"]
+        self.assertEqual(len(creadas), 1)
+        self.assertEqual(creadas[0]["body"], {"topics": "firewall", "action": "netlabsSyslog"})
+
+    def test_un_regex_vacio_no_es_un_filtro(self):
+        # El API devuelve la regla escrita sin `regex` con el campo vacío: eso no es una
+        # restricción, y reescribirla en cada pasada rompería la idempotencia.
+        sin_filtro = self.reglas()
+        sin_filtro[0]["regex"] = ""
+        self.assertEqual(
+            converge._logging_ops({"enabled": True}, self.registro(),
+                                  sin_filtro, self.accion()), [])
 
     def test_una_regla_con_un_tema_de_mas_se_retira(self):
         # Dentro de lo declarado, lo que sobra se quita: una regla de `debug` mandaría a

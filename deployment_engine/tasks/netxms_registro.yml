@@ -14,8 +14,9 @@
 #              Sin declaración en el entorno, este fichero no toca nada.
 # LÍMITES:     no hace que los equipos **manden** sus registros —eso es la otra mitad y va aparte— ni
 #              comprueba que un mensaje llegue y se guarde: deja la escucha puesta, y nada más.
-#              Tampoco decide el puerto cuando el entorno no lo declara: se queda el que la vista
-#              tenga, que es el que el plan respeta.
+#              El puerto que la escucha usa es el mismo que el plan escribe en los equipos: el que
+#              el entorno declara, o el de fábrica si no lo declara. Los dos extremos no pueden
+#              resolverlo por su cuenta.
 # VER:         docs/diseno.md §7; docs/decisiones/0021-el-registro-lo-escucha-la-vista.md
 
 # --- entrar ----------------------------------------------------------------
@@ -42,15 +43,14 @@
     netxms_configs: "{{ interior.stdout | default('[]', true) | from_json }}"
 
 # --- medir la escucha (el valor dice lo escrito; esto, lo que pasa) ---------
-# Se mide el puerto **efectivo**: el declarado, o el que la vista ya tenga guardado. Medir el de
-# fábrica cuando el entorno no declara ninguno daría por apagada una escucha que sí está en pie
-# —el plan no escribe el puerto, así que el guardado es el que manda—, y el motor reiniciaría la
-# vista en cada pasada sin corregir nunca nada.
+# Se mide el puerto **efectivo**: el declarado, o el de fábrica, que es al que el plan manda los
+# registros de los equipos. Medir el que la vista tuviera guardado era medir una escucha que el
+# emisor no usa: el `apply` quedaba en verde con los equipos mandando a un puerto y la vista
+# escuchando en otro.
 - name: netxms · el puerto en el que la vista escucha los registros
   ansible.builtin.set_fact:
     netxms_registro_puerto: >-
-      {{ env.observabilidad.registro | default({}) | netlabs_netxms_registro_puerto(
-           netxms_configs | default([], true)) }}
+      {{ env.observabilidad.registro | default({}) | netlabs_netxms_registro_puerto() }}
 
 # El puerto por el que atiende el servicio no se escribe a mano: sale de la dirección del API que
 # declara el entorno, que es la única que sabe por dónde se entra. Se lee con un analizador de URL

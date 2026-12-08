@@ -27,7 +27,8 @@ import shlex
 from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
-                      LabError, PROTOCOLOS_DE_FILTRO, ROS_SECRET, SNMP_V3_AUTENTICACION,
+                      LabError, PROTOCOLOS_DE_FILTRO, REGISTRO_PUERTO_POR_DEFECTO,
+                      ROS_SECRET, SNMP_V3_AUTENTICACION,
                       SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES, estado_de_bocas,
                       lab_from_comment, normalizar)
 
@@ -1602,11 +1603,15 @@ def _logging_ops(declarado: dict, registro: dict | None,
                     "body": {"name": LOGGING_ACCION, "target": "remote",
                              "remote": destino, "remote-port": puerto},
                     "effect": f"registros -> {destino}:{puerto}"})
-    elif (str(accion.get("remote", "")).strip() != destino
+    elif (str(accion.get("target", "")).strip() != "remote"
+          or str(accion.get("remote", "")).strip() != destino
           or str(accion.get("remote-port", "")).strip() != puerto):
+        # `target` va en la comparación y en la corrección: un destino que quedó en
+        # `memory` guarda los registros dentro del equipo, y corregir sólo la dirección
+        # dejaría el `apply` en verde con los registros sin salir. Se converge entero.
         ops.append({"method": "PATCH",
                     "path": f"/rest/system/logging/action/{accion['.id']}",
-                    "body": {"remote": destino, "remote-port": puerto},
+                    "body": {"target": "remote", "remote": destino, "remote-port": puerto},
                     "effect": f"registros -> {destino}:{puerto}"})
 
     # Una regla por tema, y ninguna de más. Una regla con varios temas no manda nunca
@@ -1616,7 +1621,12 @@ def _logging_ops(declarado: dict, registro: dict | None,
     por_tema: dict[str, list[dict]] = {t: [] for t in LOGGING_TEMAS}
     for regla in nuestras:
         temas = _temas_de_registro(regla.get("topics"))
-        if (len(temas) == 1 and temas <= deseados
+        # Un `regex` es un filtro más estrecho que el tema: RouterOS no ejecuta la acción
+        # para un mensaje que no casa, así que la regla existe, dice `firewall` y no manda
+        # nada. Se reescribe sin él; una regla que no lo lleva —o lo lleva vacío, que es
+        # como devuelve el API la que escribimos— está entera.
+        sin_filtro = not str(regla.get("regex") or "").strip()
+        if (len(temas) == 1 and temas <= deseados and sin_filtro
                 and str(regla.get("disabled", "false")).lower() not in ("true", "yes")):
             por_tema[temas.pop()].append(regla)
         else:
@@ -3058,8 +3068,6 @@ NETXMS_RUTA_CONFIG = "/server-config/{}"
 # nombres son suyos, no del motor: cambiarlos es cambiar de versión de la vista.
 NETXMS_REGISTRO_ESCUCHA = "Syslog.EnableListener"
 NETXMS_REGISTRO_PUERTO = "Syslog.ListenPort"
-# El puerto en el que la vista escucha por defecto: el que trae el servicio sin que nadie lo cambie.
-NETXMS_REGISTRO_PUERTO_POR_DEFECTO = 514
 
 
 def netxms_configs_cmd(api: str) -> list:
@@ -3083,24 +3091,17 @@ def netxms_config_cmd(api: str, nombre: str) -> list:
     return netxms_cmd(api, NETXMS_RUTA_CONFIG.format(nombre), metodo="PUT")
 
 
-def netxms_registro_puerto(declarado: dict | None, actuales: list | None) -> int:
-    """El puerto en el que la vista escucha los registros: el declarado, o el que ya tiene.
+def netxms_registro_puerto(declarado: dict | None) -> int:
+    """El puerto en el que la vista escucha los registros: el declarado, o el de fábrica.
 
-    El plan sólo escribe el puerto si el entorno lo declara, así que cuando no lo declara el
-    efectivo es el que la vista tenga guardado —y su defecto si no aparece—. Medir el de fábrica
-    cuando no hay ninguno declarado daría por apagada una escucha que sí está, y el motor
-    reiniciaría la vista en cada pasada sin corregir nunca la diferencia.
+    Es la **misma** resolución que usa el emisor (`identity.destino_de_registro`): el puerto
+    explícito del sitio manda, y sin él los dos extremos se quedan en el de fábrica. Resolverlo
+    aquí a partir de lo que la vista tuviera guardado —como se hacía— dejaba pasar un `apply`
+    entero con los equipos mandando a 514 y la escucha en 1514: nada en la vista, y las dos
+    mitades convencidas de estar de acuerdo.
     """
     puerto = (declarado or {}).get("puerto")
-    if puerto is not None:
-        return int(puerto)
-    for variable in actuales or []:
-        if isinstance(variable, dict) and variable.get("name") == NETXMS_REGISTRO_PUERTO:
-            try:
-                return int(variable.get("value"))
-            except (TypeError, ValueError):
-                break
-    return NETXMS_REGISTRO_PUERTO_POR_DEFECTO
+    return int(puerto) if puerto is not None else REGISTRO_PUERTO_POR_DEFECTO
 
 
 def netxms_registro_ops(declarado: dict | None, actuales: list | None, api: str,
@@ -3134,8 +3135,11 @@ def netxms_registro_ops(declarado: dict | None, actuales: list | None, api: str,
     por_nombre = {v.get("name"): v for v in (actuales or []) if isinstance(v, dict)}
     encender = bool(declarado.get("recoger"))
     deseado = {NETXMS_REGISTRO_ESCUCHA: "1" if encender else "0"}
-    if declarado.get("puerto") is not None:
-        deseado[NETXMS_REGISTRO_PUERTO] = str(declarado["puerto"])
+    if encender or declarado.get("puerto") is not None:
+        # El puerto se escribe también cuando el entorno no lo declara: el efectivo es el de
+        # fábrica, el mismo al que el plan manda los registros de los equipos. Dejarlo «como
+        # esté» era la mitad que faltaba para que un `apply` en verde no dejara una línea.
+        deseado[NETXMS_REGISTRO_PUERTO] = str(netxms_registro_puerto(declarado))
     ops: list[dict] = []
     reiniciar = False
     for nombre, valor in deseado.items():
