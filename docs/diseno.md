@@ -1151,7 +1151,9 @@ al arrancar**. De ahí que la decisión (ADR 0021) no sea «escribir una variabl
   (`n_registros_a_la_vista`): se provoca un rechazo del cortafuegos y se lee la línea en la vista.
 - **Y la línea se eleva a alarma, por dos piezas que deja el sitio** (ADR 0062). Un parser que
   convierte `firewall,info …` en el evento 100200 y una regla de la política de proceso de eventos
-  que lo eleva a una alarma menor **por equipo** (`NETLABS_FW_%i`). El API de esta versión no
+  que lo eleva a una alarma informativa **por equipo** (`NETLABS_FW_%i`) —informativa porque una
+  alarma activa pinta su nodo con su severidad, y un rechazo suelto no es un aparato roto—. El API
+  de esta versión no
   expone ninguna de las dos —medido: `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden
   404—, así que las escribe un ayudante del laboratorio de control con el servidor parado, una
   vez y de forma idempotente. El motor no las toca: son del sitio y sobreviven a los laboratorios.

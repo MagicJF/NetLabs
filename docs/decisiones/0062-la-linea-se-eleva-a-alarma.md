@@ -30,7 +30,7 @@ laboratorio.** `a_bootstrap` declara un ayudante —`/usr/local/sbin/netlabs-net
 comando que lo ejecuta una vez, con su marca; el ayudante escribe, con el servidor parado y
 volviéndolo a arrancar pase lo que pase:
 
-- el evento **100200 `NETLABS_FIREWALL_DROP`**, severidad 3 (menor), mensaje
+- el evento **100200 `NETLABS_FIREWALL_DROP`**, severidad 0 (informativa), mensaje
   `Rechazo del cortafuegos: %1`;
 - la regla del parser `^firewall,info (.+)$` con instalación 1, que es la de los mensajes del
   equipo;
@@ -42,11 +42,16 @@ reconoce lo suyo: el ayudante comprueba las cuatro piezas por separado, escribe 
 faltan y no reinicia el servicio si no hay nada que escribir. La marca del comando es del propio
 comando, como las demás de la lista (§7 de `AGENTS.md`).
 
-**Es una alarma menor y agrupada, a propósito.** Un rechazo suelto informa; no tumba nada. La
-severidad mayor se reserva a lo que deja un servicio sin responder, y una regla que alarmara en
-mayor por cada paquete rechazado convertiría la consola en ruido y la alarma en algo que se
-aprende a ignorar. El tema `info` sigue fuera del registro (ADR 0061): lo que se eleva es el
-rechazo, que es el que el laboratorio provoca para medirse.
+**Es una alarma informativa y agrupada, a propósito.** Un rechazo suelto informa; no tumba
+nada, y **no debe teñir el aparato**: en NetXMS el estado de un nodo es la mayor severidad de sus
+alarmas activas, así que una alarma de severidad 3 —que es *mayor*, no *menor*: las severidades
+son 0 informativa, 1 aviso, 2 menor, 3 mayor, 4 crítica— pintaba el `fwe1` en rojo por un paquete
+rechazado y la gente mira el mapa, no la lista. Con severidad **0** la alarma sigue en la lista
+—se lee, se cierra, se cuenta— y el nodo sigue en verde. Medido: tras el cambio, `GET
+/v1/objects/2224` responde `status: 0, statusText: "Normal"` con la alarma activa.
+
+El tema `info` sigue fuera del registro (ADR 0061): lo que se eleva es
+el rechazo, que es el que el laboratorio provoca para medirse.
 
 **La IA es del sitio y su clave no se escribe.** `netxmsd.conf` gana `[AI]` con
 `DefaultProvider = openrouter` y un proveedor compatible con OpenAI sobre OpenRouter, con el
