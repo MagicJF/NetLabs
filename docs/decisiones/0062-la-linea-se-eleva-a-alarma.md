@@ -3,6 +3,9 @@
 ## Estado
 
 Aceptada el 08-dic-2026. Continúa el ADR 0061.
+**Revisada por el ADR 0064:** las piezas que aquí se escribían en la base con el servidor parado
+se escriben por el API del servicio, sin pararlo. Las medidas de este ADR que decían «el API no
+tiene esa ruta» eran un error de nombres de ruta, no un límite del producto.
 
 ## Contexto
 
@@ -15,9 +18,9 @@ dos piezas más, y las dos viven en la consola:
 
 Se midió si el motor podía escribirlas por su quinta vía, con un testigo de sesión válido contra
 el API del servicio: `/v1/event-policy`, `/v1/epp` y `/v1/scripts` responden **404**;
-`/v1/server-config` y `/v1/objects` responden 200. La política y el parser no están en el API.
-El parser, además, no es una variable de configuración: vive en el CLOB `SyslogParser` de la
-base, junto al de Windows.
+`/v1/server-config` y `/v1/objects` responden 200. Las rutas **con otro nombre** sí existen
+(`/v1/log-parsers/syslog`, `/v1/event-processing-policy/chains/0`), como corrigió el ADR 0064: lo
+que aquí se concluyó era falso, y la escritura por base que decidió este ADR se retiró por eso.
 
 En la misma pasada se pidió algo que sí es del sitio y no del laboratorio: que la consola tenga
 **un modelo de IA** para resumir alarmas y analizar incidentes. Es configuración del servicio
@@ -70,10 +73,10 @@ clave del bot) y la acción `netlabs-avisa-telegram` (tipo 3, notificación) col
 regla de alarma, con el mensaje `%n — %m`. El destinatario es el chat de quien recibe, que ya le
 habló al bot antes: un bot no puede empezar una conversación, y el driver lo dice con un `403`.
 
-El canal **sí** está en el API (`/v1/notification-channels` responde y hasta informa del estado del
-driver), pero la acción no (`/v1/actions` → 404), así que las dos piezas se escriben en la base
-como la alarma. El comando se converge **por la huella del token**: si la clave cambia en
-`secrets.yml`, se vuelve a poner; si no, no escribe nada.
+El canal **sí** está en el API (`/v1/notification-channels`) y la acción también
+(`/v1/server-actions`, ADR 0064), así que ya no se escribe nada en la base: el motor lee lo que
+hay y escribe la diferencia por el API. La contraseña del bot se converge por su huella: si la
+clave cambia en `secrets.yml`, se vuelve a poner; si no, no escribe nada.
 
 **El aviso no repite sin motivo.** Una línea por paquete rechazado es un aviso por paquete, y un
 barrido convierte el móvil en ruido. La acción lleva `snooze` de **900 s con una clave de bloqueo

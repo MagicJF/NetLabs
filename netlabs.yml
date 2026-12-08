@@ -139,6 +139,14 @@ observabilidad:
     recoger: true
     puerto: 514
 
+  # Cuando una línea del registro es un rechazo del cortafuegos, la vista la eleva a alarma; si
+  # además se declara a quién avisar, el aviso sale por Telegram. El chat no es un secreto —lo
+  # es el token del bot, que vive en `secrets.yml` como `credenciales.netxms_telegram`—, y sin
+  # esta dirección el motor deja la alarma y no da de alta ningún canal: un sitio sin móvil
+  # sigue teniendo sus alarmas.
+  aviso:
+    destinatario: '1611009098'
+
   # El agente de la vista en los nodos finales Linux (P2, ADR 0019). Un nodo final no
   # habla SNMP —con SNMP la vista le saca las interfaces, no la salud—, así que su CPU,
   # su memoria, su disco y sus procesos se leen con el agente nativo. El laboratorio

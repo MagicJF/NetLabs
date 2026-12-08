@@ -333,6 +333,15 @@ class FilterModule:
             # La configuración del propio servicio: la escucha de registros se declara en el
             # entorno y el motor la deja puesta, reiniciando sólo si de verdad hace falta.
             "netlabs_netxms_configs_cmd": lambda api: converge.netxms_configs_cmd(api),
+            # La vista se configura por su API: la plantilla del evento, el parser, la regla de
+            # la política, el canal del bot y la acción que avisa. Cada pieza se compara con lo
+            # que la vista tiene y sólo se escribe la diferencia (ADR 0064).
+            "netlabs_netxms_leer_cmd": lambda api, ruta: converge.netxms_cmd(api, ruta, "GET"),
+            "netlabs_netxms_avisos_ops": lambda plantillas, canales, acciones, parser,
+                destinatario, token, api: converge.netxms_avisos_ops(
+                    plantillas, canales, acciones, parser, destinatario, token, api),
+            "netlabs_netxms_regla_ops": lambda cadena, plantillas, acciones, api:
+                converge.netxms_regla_ops(cadena, plantillas, acciones, api),
             "netlabs_netxms_registro_puerto": lambda declarado:
                 converge.netxms_registro_puerto(declarado),
             "netlabs_netxms_registro_ops": lambda declarado, actuales, api, escuchando=None:
