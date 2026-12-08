@@ -477,3 +477,10 @@ Said plainly, because a security page that only lists wins is a sales page.
   is the first thing on it.
 - **No detection.** The firewall refuses and logs; it does not notice patterns. That
   is the tool that needs a person to read it, and this company does not have one yet.
+- **The devices are not hidden from each other, but their chatter is.** MikroTik boxes
+  announce themselves on every cable (MNDP, UDP 5678 to the broadcast address): `rte1`
+  on the transit and `swc1` in the office. That announcement is useless here —the lab
+  declares every device and every cable, so nothing is discovered— and, while the
+  firewall logged it, it reached the phone as an alarm every quarter of an hour. The
+  policy drops it **before** the logged refusals and without a log line: it is not a
+  refusal somebody should read. Measured: 369 lines before the rule, zero after.
