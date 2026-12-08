@@ -484,3 +484,11 @@ Said plainly, because a security page that only lists wins is a sales page.
   firewall logged it, it reached the phone as an alarm every quarter of an hour. The
   policy drops it **before** the logged refusals and without a log line: it is not a
   refusal somebody should read. Measured: 369 lines before the rule, zero after.
+- **`svs1` runs one of Samba's two daemons, not both.** `nmbd` is NetBIOS name
+  service: it shouts the server's name at its segment's broadcast (UDP 137/138) so a
+  Windows box can find `\\svs1\shared` without an address. Nobody here looks the share
+  up by name —it is reached at 10.112.0.11— and the shout never crosses the firewall
+  anyway. It was logged as a refusal and pushed to the phone every quarter of an hour,
+  so the cause is switched off instead of the symptom muted: `services: {nmbd: false}`
+  in the lab file, converged by the engine. Measured: `nmbd` `inactive`/`disabled`, no
+  socket on 138, and `smbclient -L 10.112.0.11 -N` from `wsp1` still lists `shared`.
