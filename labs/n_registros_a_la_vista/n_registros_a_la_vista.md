@@ -100,7 +100,7 @@ con el rechazo del 08-dic a las 10:53:30 y 10:53:31:
 syslog   10:53:30  rte1  firewall,info input: in:ether1 ... 10.113.1.199:...->10.113.1.1:2241
 syslog   10:53:31  rte1  firewall,info ... (reintento)
 evento   100200 NETLABS_FIREWALL_DROP × 2
-alarma   1274  objeto 2297 (rte1)  severidad 3 (menor)  estado 0 (activa)
+alarma   1274  objeto 2297 (rte1)  severidad 3 (mayor; hoy informativa)  estado 0 (activa)
          «Rechazo del cortafuegos: input: in:ether1 out:(unknown 0), connect…»
 ```
 
