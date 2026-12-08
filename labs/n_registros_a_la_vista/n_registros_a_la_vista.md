@@ -71,7 +71,7 @@ no aparece en ningún YAML. El puerto sale de `observabilidad.registro`.
    ```
    ssh -p 2211 root@192.168.1.155
    ssh root@10.113.1.199
-   timeout 2 bash -c 'echo > /dev/tcp/10.113.1.1/2233'
+   timeout 2 bash -c 'echo > /dev/tcp/10.113.1.1/2240'
    ```
 
 3. Se lee la línea en la vista: la consola la guarda en su tabla `syslog`, atada al
@@ -80,7 +80,7 @@ no aparece en ningún YAML. El puerto sale de `observabilidad.registro`.
 ## Lo medido
 
 El 8 de diciembre de 2026, con el laboratorio desplegado y el `apply` ya idempotente
-(`changed=0`), un SYN del puesto al puerto 2233 del router produjo dos líneas —el SYN y su
+(`changed=0`), un SYN del puesto al puerto 2240 del router produjo dos líneas —el SYN y su
 reintento— en la vista:
 
 ```

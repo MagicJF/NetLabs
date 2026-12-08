@@ -4,7 +4,7 @@
 # que rechaza —y marca con `log`— lo que un puesto no debe poder hacer contra él,
 # y declara el área `logging` para que esas líneas salgan del equipo y lleguen a la
 # vista del sitio. Es el MVP de ADR 0061: no necesita la oficina entera para
-# demostrar que la alarma suena.
+# demostrar que el registro sale del equipo y la vista lo guarda.
 #
 # A dónde van los registros no se escribe aquí: es la dirección de gestión del
 # invitado del servicio (derivada de su vmid) y el puerto que el sitio declara en
@@ -39,7 +39,7 @@ nodes:
       # sus registros al servicio de gestión, que ya los escucha (ADR 0021).
       logging: {enabled: true}
       # El puesto puede pedir su dirección y hacer ping; no puede administrar el
-      # router. Cada rechazo deja una línea, y el log es lo que la alarma mira.
+      # router. Cada rechazo deja una línea, y esa línea es la que la vista guarda.
       firewall:
         input:
           - {action: accept, connection_state: [established, related],
