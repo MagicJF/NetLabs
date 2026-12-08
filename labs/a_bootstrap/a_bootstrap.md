@@ -73,6 +73,16 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   piezas por separado y sólo escribe las que faltan; la marca la escribe el
   propio comando, como las demás de la lista. Medido: el rechazo del 08-dic a
   las 10:53:30 aparece como evento ×2 y como alarma 1274 sobre `rte1`.
+- **El aviso al móvil es del sitio, y el bot es otro bot.** `netlabs-netxms-avisa` deja el
+  canal `netlabs-telegram` (driver Telegram) y la acción `netlabs-avisa-telegram` colgada de la
+  regla de alarma, con el mensaje `%n — %m`. El destinatario es un chat id y va en la línea de
+  órdenes; el token va por la entrada estándar desde `credenciales.netxms_telegram`, y el comando
+  se converge por su huella. El canal está en el API (`/v1/notification-channels`), la acción no
+  (`/v1/actions` → 404). Medido: un rechazo del 08-dic a las 16:34 dejó **dos** filas en
+  `notification_log` con `success=1` hacia `1611009098` y el móvil las recibió.
+- **La vista usa un bot propio, no el del agente.** El driver Telegram lee las actualizaciones
+  del bot; con el mismo token que Hermes, la vista se comería los mensajes del agente. Y un bot
+  no puede iniciar la conversación: quien recibe tiene que haberle escrito antes.
 - **El proveedor de IA se declara, y su clave no se escribe.** `netxmsd.conf`
   lleva `[AI]` con `DefaultProvider = openrouter` y el modelo del motor
   (`deepseek/deepseek-v4.1-flash-1017`, comprobado en el catálogo del

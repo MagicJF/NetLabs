@@ -56,6 +56,20 @@ declara `content_secret`: el motor sustituye la marca `%NETLABS_SECRETO%` al esc
 contenido **por la entrada estándar**, nunca por la línea de órdenes. Es una capacidad nueva del
 motor, pequeña y general: un fichero declarado cuyo contenido lleva una credencial.
 
+## El aviso al móvil
+
+Una alarma que sólo se ve cuando alguien abre la consola no avisa. La vista sabe mandarla por
+un **canal de notificación**, y el canal es un bot de Telegram: un ayudante más
+(`netlabs-netxms-avisa`) deja el canal `netlabs-telegram` (driver `Telegram`, `AuthToken` con la
+clave del bot) y la acción `netlabs-avisa-telegram` (tipo 3, notificación) colgada de la misma
+regla de alarma, con el mensaje `%n — %m`. El destinatario es el chat de quien recibe, que ya le
+habló al bot antes: un bot no puede empezar una conversación, y el driver lo dice con un `403`.
+
+El canal **sí** está en el API (`/v1/notification-channels` responde y hasta informa del estado del
+driver), pero la acción no (`/v1/actions` → 404), así que las dos piezas se escriben en la base
+como la alarma. El comando se converge **por la huella del token**: si la clave cambia en
+`secrets.yml`, se vuelve a poner; si no, no escribe nada.
+
 ## Alternativas descartadas
 
 - **Escribir la alarma desde el motor, al desplegar un laboratorio.** El motor no conoce la

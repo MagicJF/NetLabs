@@ -672,6 +672,14 @@ nodes:
         # ficheros porque es su propio fichero el que se ejecuta.
         - run: /usr/local/sbin/netlabs-netxms-alarma && touch /var/lib/netxms/netlabs-alarma
           creates: /var/lib/netxms/netlabs-alarma
+        # El aviso al móvil: el canal de Telegram y la acción que cuelga de la regla de
+        # arriba. Se converge por la huella del token, así que un apply que repita no
+        # escribe nada y cambiarlo en `secrets.yml` lo vuelve a poner. El destinatario es
+        # el chat id de quien recibe; el bot no puede empezar la conversación, así que
+        # esa persona ya le habló antes (si no, el driver falla con un 403 y lo dice).
+        - run: /usr/local/sbin/netlabs-netxms-avisa 1611009098
+          stamp: /var/lib/netxms/netlabs-avisa
+          secret: netxms_telegram
       services:
         netxms-server: true
         tomcat11: true
