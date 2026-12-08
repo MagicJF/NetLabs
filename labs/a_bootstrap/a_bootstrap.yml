@@ -341,9 +341,9 @@ nodes:
 
             Dos piezas: el canal (`netlabs-telegram`, driver Telegram) y la acción
             (`netlabs-avisa-telegram`, tipo 3 = notificación) colgada de la regla de alarma
-            `NETLABS_FW_%i`. Idempotente: si el canal ya tiene ese token y la acción y su
-            enlace ya están, no escribe nada ni reinicia el servicio. Imprime CAMBIO:1 sólo
-            cuando escribe.
+            `NETLABS_FW_%i`. Idempotente: si el canal ya tiene ese token, y la acción, su
+            destinatario y su enlace ya están, no escribe nada ni reinicia el servicio.
+            Imprime CAMBIO:1 sólo cuando escribe.
             """
             import os, sqlite3, subprocess, sys, time, uuid
 
@@ -359,7 +359,7 @@ nodes:
             TIPO_NOTIFICACION = 3      # ServerActionType::NOTIFICATION
 
 
-            def falta(con, token):
+            def falta(con, token, destinatario):
                 fuera = []
                 canal = con.execute("select driver_name, configuration from notification_channels "
                                     "where name = ?", (CANAL,)).fetchone()
@@ -371,6 +371,11 @@ nodes:
                                      "from actions where action_name = ?", (ACCION,)).fetchone()
                 if not accion:
                     fuera.append("acción")
+                elif (accion[3] or "") != destinatario:
+                    # El chat es parte de lo declarado: el mismo token con otro
+                    # destinatario avisa a quien no debe. Sin compararlo, la acción
+                    # anterior pasaba por buena y el aviso seguía yendo al chat viejo.
+                    fuera.append("destinatario")
                 regla = con.execute(
                     "select rule_id from event_policy where chain_id = 0 and alarm_key = ?",
                     (CLAVE_REGLA,)).fetchone()
@@ -382,13 +387,13 @@ nodes:
 
 
             def escribe(con, token, destinatario):
-                if "canal" in falta(con, token) or not con.execute(
+                if "canal" in falta(con, token, destinatario) or not con.execute(
                         "select 1 from notification_channels where name = ?", (CANAL,)).fetchone():
                     if con.execute("select 1 from notification_channels where name = ?",
                                    (CANAL,)).fetchone():
                         con.execute("update notification_channels set driver_name = 'Telegram', "
                                     "description = ?, configuration = ? where name = ?",
-                                    (CANAL, "netlabs — avisos al móvil", f"AuthToken={token}", CANAL))
+                                    ("netlabs — avisos al móvil", f"AuthToken={token}", CANAL))
                     else:
                         con.execute("insert into notification_channels (name, driver_name, "
                                     "description, configuration) values (?, 'Telegram', ?, ?)",
@@ -437,7 +442,7 @@ nodes:
                     return 2
                 con = sqlite3.connect(DB)
                 try:
-                    faltan = falta(con, token)
+                    faltan = falta(con, token, destinatario)
                 finally:
                     con.close()
                 if not faltan:
@@ -673,10 +678,12 @@ nodes:
         - run: /usr/local/sbin/netlabs-netxms-alarma && touch /var/lib/netxms/netlabs-alarma
           creates: /var/lib/netxms/netlabs-alarma
         # El aviso al móvil: el canal de Telegram y la acción que cuelga de la regla de
-        # arriba. Se converge por la huella del token, así que un apply que repita no
-        # escribe nada y cambiarlo en `secrets.yml` lo vuelve a poner. El destinatario es
-        # el chat id de quien recibe; el bot no puede empezar la conversación, así que
-        # esa persona ya le habló antes (si no, el driver falla con un 403 y lo dice).
+        # arriba. Se converge por la huella de la clave y de esta línea de órdenes —el
+        # destinatario va en ella—, así que un apply que repita no escribe nada, cambiarlo
+        # en `secrets.yml` lo vuelve a poner y cambiar de chat lo vuelve a ejecutar. El
+        # destinatario es el chat id de quien recibe; el bot no puede empezar la
+        # conversación, así que esa persona ya le habló antes (si no, el driver falla con
+        # un 403 y lo dice).
         - run: /usr/local/sbin/netlabs-netxms-avisa 1611009098
           stamp: /var/lib/netxms/netlabs-avisa
           secret: netxms_telegram
