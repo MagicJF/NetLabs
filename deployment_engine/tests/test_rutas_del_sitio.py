@@ -71,9 +71,33 @@ class LasRutasQueSeReponen(unittest.TestCase):
                       "pool": plan["pool"]} for n in plan["nodes"]]
         tabla = identity.rutas_suma({}, mundo(invitados=invitados), entorno(), laboratorio())
         ops = converge.rutas_ops([], tabla["rutas"], tabla["espacios"])
-        self.assertEqual(len(ops), len(tabla["rutas"]))
-        for op, ruta in zip(ops, tabla["rutas"]):
-            self.assertIn(f"ip route add {ruta['space']} via {ruta['via']}", op["cmd"][2])
+        self.assertEqual(len(ops), 1)
+        # El salto se escribe a mano: es la dirección que la gestión del sitio deriva
+        # del primer vmid libre (100) en 10.30.0.0/16. Tomarla de `tabla` sería
+        # comparar el cálculo consigo mismo y la prueba seguiría verde con un salto
+        # equivocado.
+        self.assertIn("ip route add 10.44.0.0/16 via 10.30.0.101", ops[0]["cmd"][2])
+
+    def test_reponer_rutas_no_necesita_un_vmid_libre(self):
+        # rte1 ya vive y wsp1 sigue declarado sin desplegar. Con el rango de vmids
+        # lleno, pedirle una identidad al plan tumbaba `apply --site` antes de reponer
+        # una sola ruta; reponer no despliega a nadie.
+        lab = laboratorio()
+        env = dict(entorno())
+        env["vmids"] = dict(env["vmids"], min=100, max=100)
+        invitados = [{"vmid": 100, "name": "rte1", "type": "qemu", "pool": lab["lab"]}]
+        tabla = identity.rutas_suma({}, mundo(invitados=invitados), env, lab)
+        self.assertEqual([r["space"] for r in tabla["rutas"]], ["10.44.0.0/16"])
+
+    def test_el_salto_es_un_router_que_existe_y_no_uno_que_el_plan_crearia(self):
+        # rta1 se declara antes que rta2, pero no está desplegado: no contesta, así que
+        # no puede ser el salto. El que existe es rta2, y su dirección de gestión sale
+        # de su vmid (100), no de uno que el plan reservaría para rta1.
+        lab = laboratorio("e_tres_routers")
+        invitados = [{"vmid": 100, "name": "rta2", "type": "qemu", "pool": lab["lab"]}]
+        tabla = identity.rutas_suma({}, mundo(invitados=invitados), entorno(), lab)
+        self.assertEqual([(r["role"], r["via"]) for r in tabla["rutas"]],
+                         [("rta2", "10.30.0.101")])
 
     def test_con_las_rutas_puestas_no_se_escribe_nada(self):
         plan = identity.plan(mundo(), laboratorio(), entorno())

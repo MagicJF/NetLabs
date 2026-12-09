@@ -2492,6 +2492,46 @@ def _patas(node: dict) -> list:
     return direcciones
 
 
+def _vivos(lab: dict, world: dict, env: dict) -> list[dict]:
+    """Los equipos declarados que el hipervisor ya tiene, en el orden de la declaración.
+
+    Es lo que mira `rutas_suma`, que no despliega nada: reponer las rutas del sitio no
+    puede inventar un salto hacia un invitado que aún no existe. Un router declarado
+    pero ausente no contesta, así que no es salto aunque aparezca antes en el YAML.
+
+    La identidad se toma de lo que hay —el nombre y el vmid del pool— y de ese vmid se
+    deriva la dirección de gestión, igual que la derivaría el plan. No se le pide una
+    identidad nueva al rango de vmids por un puesto declarado y ausente: con el rango
+    lleno, esa petición tumbaba `apply --site` antes de reponer una sola ruta.
+    """
+    pool = lab.get("lab")
+    por_rol = {}
+    for invitado in sorted(world.get("invitados") or [], key=lambda g: int(g["vmid"])):
+        if invitado.get("pool") != pool:
+            continue
+        # El de menor vmid de cada nombre es el invitado, como en `plan`: un duplicado
+        # en el pool sobra y no da identidad.
+        por_rol.setdefault(invitado.get("name"), invitado)
+    vivos = []
+    for node in lab["nodes"]:
+        invitado = por_rol.get(node["role"])
+        if invitado is None:
+            continue
+        tipo = node["type"]
+        gestion = TYPES[tipo]["network_device"]
+        vmid = int(invitado["vmid"])
+        vivos.append({
+            "role": node["role"],
+            "type": tipo,
+            "management": gestion,
+            "mgmt_address": (str(derive_management(vmid, env["management"]["address_space"]))
+                             if gestion else None),
+            "address": node.get("address"),
+            "configure": node.get("configure") or {},
+        })
+    return vivos
+
+
 def _rutas(lab: dict, nodes: list[dict]) -> list[dict]:
     """Una ruta por espacio declarado, con el router del laboratorio como salto.
 
@@ -3036,6 +3076,10 @@ def rutas_suma(acumulado: dict, world: dict, env: dict, lab: dict) -> dict:
     por laboratorio declarado y la tabla salga de sumar, no de un estado guardado. Dos
     laboratorios que declaren el mismo espacio no se pelean: la primera ruta que llega
     se queda y el espacio se cuenta una vez.
+
+    Las rutas se calculan sobre lo que el hipervisor tiene, no sobre el plan del
+    laboratorio: un router declarado y ausente no es salto, y un puesto ausente no
+    pide un vmid para que la tabla se pueda escribir.
     """
     tabla = {"rutas": list((acumulado or {}).get("rutas") or []),
              "espacios": list((acumulado or {}).get("espacios") or [])}
@@ -3047,9 +3091,10 @@ def rutas_suma(acumulado: dict, world: dict, env: dict, lab: dict) -> dict:
         # No está desplegado: no manda sobre la tabla del sitio.
         return tabla
 
-    calculado = plan(world, lab, env)
+    lab = normalizar(lab)
+    validate_world(world, lab, env)
     ya = set(tabla["espacios"])
-    for ruta in calculado.get("rutas") or []:
+    for ruta in _rutas(lab, _vivos(lab, world, env)):
         if ruta["space"] in {r["space"] for r in tabla["rutas"]}:
             continue
         tabla["rutas"].append(ruta)
