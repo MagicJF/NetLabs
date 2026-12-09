@@ -3018,6 +3018,49 @@ def plan(world: dict, lab: dict, env: dict) -> dict:
     }
 
 
+def rutas_suma(acumulado: dict, world: dict, env: dict, lab: dict) -> dict:
+    """Suma a la tabla del sitio las rutas que pide un laboratorio, si existe.
+
+    `apply --site` no despliega laboratorios: deja al día lo que es del sitio. Pero las
+    rutas hacia las redes de los laboratorios viven en el invitado de gestión, y cuando
+    ese invitado se reinicia se las lleva todas por delante. Reponerlas obligaba a
+    aplicar cada laboratorio a mano —y a acordarse de cuáles—, con lo que un reinicio
+    dejaba el sitio ciego y en rojo hasta que alguien lo notaba.
+
+    Aquí la pregunta es la misma de siempre, leída del hipervisor y no de un fichero:
+    **¿existe este laboratorio?** Si su pool tiene invitados, existe y pide sus rutas.
+    Si no, no pide nada — ni ruta ni espacio, porque un laboratorio que ya no está no
+    manda sobre la tabla.
+
+    Se devuelve el acumulado (`{rutas, espacios}`) para que el playbook lo llame una vez
+    por laboratorio declarado y la tabla salga de sumar, no de un estado guardado. Dos
+    laboratorios que declaren el mismo espacio no se pelean: la primera ruta que llega
+    se queda y el espacio se cuenta una vez.
+    """
+    tabla = {"rutas": list((acumulado or {}).get("rutas") or []),
+             "espacios": list((acumulado or {}).get("espacios") or [])}
+    world = world or {}
+    pool = (lab or {}).get("lab")
+    if not pool:
+        raise LabError("un laboratorio sin nombre no puede pedir rutas")
+    if not any(g.get("pool") == pool for g in world.get("invitados") or []):
+        # No está desplegado: no manda sobre la tabla del sitio.
+        return tabla
+
+    calculado = plan(world, lab, env)
+    ya = set(tabla["espacios"])
+    for ruta in calculado.get("rutas") or []:
+        if ruta["space"] in {r["space"] for r in tabla["rutas"]}:
+            continue
+        tabla["rutas"].append(ruta)
+    for espacio in lab.get("address_spaces") or []:
+        red = str(ipaddress.ip_network(espacio, strict=False))
+        if red not in ya:
+            tabla["espacios"].append(red)
+            ya.add(red)
+    return tabla
+
+
 def _endpoint(role: str, designador: str) -> str:
     """La punta de un cable: el rol y la boca tal y como la numera el panel (`rte1s1`).
 

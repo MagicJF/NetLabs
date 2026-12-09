@@ -1,0 +1,11 @@
+# PROPÓSITO:   sumar a la tabla del sitio las rutas de UN laboratorio declarado, si
+#              existe en el hipervisor. Un ladrillo de `rutas_del_sitio.yml`.
+# INVARIANTES: no escribe nada; sólo decide. La decisión —existir, pedir ruta— es una
+#              función pura (`identity.rutas_suma`) y se prueba con casos inventados.
+# VER:         docs/diseno.md §4.2
+
+- name: "sitio · ¿pide rutas {{ fichero_de_laboratorio | basename }}?"
+  ansible.builtin.set_fact:
+    sitio_rutas: >-
+      {{ sitio_rutas | netlabs_rutas_suma(world, env,
+           lookup('ansible.builtin.file', fichero_de_laboratorio) | from_yaml) }}

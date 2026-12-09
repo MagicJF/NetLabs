@@ -291,3 +291,26 @@
     - name: sitio · el invitado está en pie
       ansible.builtin.debug:
         msg: "{{ sitio.name }} ({{ sitio.vmid }}) en {{ sitio.mgmt_address }}"
+
+    # --- las rutas, todas ---------------------------------------------------
+    # Las rutas hacia las redes de los laboratorios viven aquí, en el invitado de
+    # gestión, y un reinicio suyo se las lleva por delante: el sitio se queda ciego y
+    # los equipos se tiñen de rojo sin que nadie haya tocado nada. Se reponen todas de
+    # una vez, leyendo del hipervisor qué laboratorios existen —aplicar cada uno a mano
+    # era acordarse de cuáles, y eso ya falló dos veces—.
+    #
+    # Va al final y sólo por el camino abierto: escribir por SSH necesita el túnel, y en
+    # la primera pasada de un sitio nuevo lo abre la consola después. No se calla: si no
+    # hay camino, se dice, para que nadie lea «sitio listo» como «rutas puestas».
+    - name: sitio · las rutas de los laboratorios que existen
+      include_tasks: ../tasks/rutas_del_sitio.yml
+      when: (sitio_camino.rc | default(1) | int) == 0
+
+    - name: sitio · las rutas quedan para la próxima pasada por el camino
+      ansible.builtin.debug:
+        msg: >-
+          El camino todavía no estaba abierto en esta pasada (lo abre la consola al
+          final), así que la tabla de rutas de los laboratorios no se ha tocado. Vuelve a
+          ejecutar `./netlabs apply --site` cuando el camino esté en pie: repondrá las
+          rutas de todos los laboratorios que existan.
+      when: (sitio_camino.rc | default(1) | int) != 0

@@ -233,6 +233,11 @@ class FilterModule:
             "netlabs_ping_recibidos": netlabs_ping_recibidos,
             "netlabs_puerta_de_gestion": netlabs_puerta_de_gestion,
             "netlabs_plan": lambda world, lab, env: identity.plan(world, lab, env),
+            # La tabla del sitio: las rutas de todos los laboratorios que existen, sumadas
+            # de uno en uno. Un reinicio del invitado de gestión se las lleva; `apply --site`
+            # las repone sin tener que aplicar cada laboratorio a mano.
+            "netlabs_rutas_suma": lambda acumulado, world, env, lab:
+                identity.rutas_suma(acumulado, world, env, lab),
             # La misma puerta que abre `plan`, para los verbos que escriben o borran sin
             # pasar por él: `destroy` borra subredes por espacio de direcciones.
             "netlabs_validar_mundo": lambda world, lab, env: identity.validate_world(world, lab, env) or True,
