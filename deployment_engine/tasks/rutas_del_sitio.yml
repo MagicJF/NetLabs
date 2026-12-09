@@ -1,0 +1,36 @@
+# PROPÓSITO:   la tabla de rutas del sitio —las de todos los laboratorios que existen,
+#              no las de uno—, repuesta en el invitado de gestión. Es lo que hace que un
+#              reinicio de ese invitado no deje el sitio ciego hasta que alguien se
+#              acuerde de aplicar cada laboratorio a mano.
+# INVARIANTES: qué laboratorios existen se lee del hipervisor, no de un fichero de
+#              estado: un laboratorio está desplegado si su pool tiene invitados.
+#              Dentro de los espacios de los que existen se quita lo que sobra; fuera no
+#              se entra —la ruta por defecto y la de gestión no son suyas—.
+#              La clave y el puerto del túnel los pone quien llama (site.yml).
+# VER:         docs/diseno.md §4.2; docs/decisiones/0062
+
+# Se empieza con la tabla vacía y se suma un laboratorio por vuelta: el acumulado es un
+# hecho de esta pasada, no un estado guardado entre pasadas.
+- name: sitio · la tabla de rutas empieza vacía
+  ansible.builtin.set_fact:
+    sitio_rutas: {rutas: [], espacios: []}
+
+- name: sitio · lo que pide cada laboratorio declarado, si existe
+  include_tasks: ../tasks/rutas_de_un_laboratorio.yml
+  loop: "{{ labs_declarados | default([]) }}"
+  loop_control: {loop_var: fichero_de_laboratorio, label: "{{ fichero_de_laboratorio | basename }}"}
+
+- name: "sitio · {{ sitio_rutas.rutas | length }} ruta(s) hacia redes de laboratorio"
+  ansible.builtin.debug:
+    msg: >-
+      {{ (sitio_rutas.rutas | map(attribute='space') | list) or
+         'ninguna: no hay ningún laboratorio desplegado' }}
+
+# La misma tarea que usa `apply <laboratorio`, con la tabla del sitio entera: así la
+# frontera —lo que se quita— es la de todos a la vez, y no se lleva por delante la ruta
+# de un vecino.
+- name: sitio · dejar la tabla como la piden los laboratorios que existen
+  include_tasks: ../tasks/rutas.yml
+  vars:
+    rutas_deseadas: "{{ sitio_rutas.rutas }}"
+    espacios: "{{ sitio_rutas.espacios }}"

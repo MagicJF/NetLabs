@@ -621,8 +621,14 @@ def verbo_apply_site() -> int:
     camino_abierto = _escucha(puerto, aterriza)
     carpeta = pathlib.Path(tempfile.mkdtemp(prefix="netlabs-site-", dir=os.environ.get("TMPDIR")))
     destino = carpeta / "site.json"
+    # Los laboratorios declarados van como lista y no se buscan dentro del playbook: el
+    # `fileglob` de Ansible 2.22 parte el patrón en carpeta y fichero, y un `*` en la
+    # carpeta no lo resuelve (medido: `labs/*/*.yml` devuelve cero). Aquí se enumeran con
+    # Python, que sí sabe, y el libro sólo lee los que se le dan.
+    labs = sorted(str(p) for p in (RAIZ / "labs").glob("*/*.yml"))
     codigo = ansible("site.yml", {"netlabs_plan_out": destino,
-                                  "netlabs_camino_abierto": camino_abierto}, log)
+                                  "netlabs_camino_abierto": camino_abierto,
+                                  "labs_declarados": labs}, log)
     if codigo != 0 or not destino.exists():
         print(f"\ninforme: {log.relative_to(RAIZ)}")
         return codigo

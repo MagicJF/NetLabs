@@ -825,7 +825,10 @@ su router.
 - **NetXMS** los alcanza por una **ruta hacia el espacio de direcciones del laboratorio**, con
   el router como siguiente salto. Esa ruta se **deriva**: espacio declarado por el laboratorio
   + dirección de gestión de su router. Se da de alta con `apply` y se retira con `destroy`; no
-  la teclea nadie.
+  la teclea nadie. Y **`apply --site` las repone todas de una vez** —las de todos los
+  laboratorios que existen en el hipervisor—, porque viven en el invitado de gestión y un
+  reinicio suyo se las lleva: sin eso, el sitio se queda ciego y los equipos se tiñen de rojo
+  hasta que alguien se acuerda de aplicar cada laboratorio a mano.
 - Se observan **por ICMP** (disponibilidad) y aparecen en la topología como lo que son: hojas del
   segmento que el router publica. Un laboratorio puede además pedir que se mire **por dentro** del
   nodo —CPU, memoria, disco y procesos— encendiendo el área `agente` de ese nodo (§7.5); sin ella el
