@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import re
+import unicodedata
 import shlex
 from urllib.parse import urlsplit
 
@@ -82,6 +83,10 @@ ROS_READS = (
 )
 
 PREFIX = "netlabs-"
+
+# Lo que cabe en el `log-prefix` de una regla de RouterOS. Medido en un RB5009: pedir 32
+# caracteres guarda 31 y no dice nada; pedir 64 guarda 31 igual.
+LIMITE_PREFIJO = 31
 
 # La acción de registro con la que un equipo manda sus registros al servicio de gestión.
 # Lleva el prefijo del motor porque es la marca que separa lo suyo de lo que ya estaba:
@@ -1313,7 +1318,7 @@ def _nat_ops(node: dict, declaradas: list, actuales: list) -> list[dict]:
 # filtrando, y el motor la vuelve a encender rehaciéndola.
 CAMPOS_DE_COMPARACION = ("chain", "action", "protocol", "dst-port", "src-address",
                          "dst-address", "in-interface", "out-interface",
-                         "connection-state", "log", "comment")
+                         "connection-state", "log", "log-prefix", "comment")
 
 # Condiciones que RouterOS puede devolver y que el motor no escribe. Si una regla propia
 # lleva una —un `src-port` añadido a mano, una `src-address-list`—, hace algo que no se
@@ -1322,6 +1327,47 @@ CAMPOS_DE_COMPARACION = ("chain", "action", "protocol", "dst-port", "src-address
 # lectura (`.id`, los contadores, `disabled`) no son condiciones y no entran.
 CONDICIONES_DE_MAS = tuple(campo for campo in CONDICIONES_NAT
                            if campo not in CAMPOS_DE_COMPARACION)
+
+
+def _prefijo_de_regla(regla: dict, cadena: str, numero: int) -> str:
+    """El nombre corto que la regla escribe en cada línea que registra.
+
+    RouterOS no pone en la línea ni el comentario ni el número de la regla: sólo lo que
+    lleve `log-prefix`. Sin él, un rechazo dice de qué a dónde iba pero no **por qué** se
+    tiró, y quien lee el móvil tiene que ir a mirar el filtro. Con él, la línea empieza por
+    el nombre de la regla y la alarma se lee sola.
+
+    El nombre se declara en la regla con `name`; si no, se deriva de su comentario —el
+    laboratorio ya escribe uno— para no obligar a nombrar veinte reglas. El aparato corta
+    a 31 caracteres y **no avisa**: medido en un RB5009, pedir 32 guarda 31. Así que se
+    corta aquí, y se corta en un guion para que no quede una palabra a medias.
+    """
+    if not regla.get("log"):
+        return ""
+    crudo = regla.get("name") or regla.get("comment") or f"{cadena}-{numero}"
+    texto = str(crudo).strip()
+    if texto.startswith(PREFIX):
+        texto = texto[len(PREFIX):]
+    # Sólo lo que el aparato admite en un nombre: minúsculas, cifras y guiones. Las
+    # tildes se quitan primero —«lo demás» es `lo-demas`, no `lo-dem-s`—.
+    texto = (unicodedata.normalize("NFKD", texto)
+             .encode("ascii", "ignore").decode("ascii").lower())
+    texto = re.sub(r"[^a-z0-9]+", "-", texto).strip("-")
+    if not texto:
+        texto = f"{cadena}-{numero}"
+    if len(texto) > LIMITE_PREFIJO:
+        recortado = texto[:LIMITE_PREFIJO].rstrip("-")
+        # El corte puede caer a mitad de palabra: se queda la última completa si cabe.
+        texto = recortado.rsplit("-", 1)[0] if "-" in recortado else recortado
+        if not texto:
+            texto = recortado
+    if regla.get("name") and str(regla["name"]).strip() != texto:
+        raise LabError(
+            f"la regla {numero!r} de {cadena} se llama {regla['name']!r}, y un nombre de "
+            f"regla sólo admite minúsculas, cifras y guiones, hasta {LIMITE_PREFIJO} "
+            "caracteres: es lo que el aparato escribe en cada línea y lo que se lee en el aviso"
+        )
+    return texto
 
 
 def _regla_de_filtro(node: dict, cadena: str, regla: dict, numero: int) -> tuple[dict, str]:
@@ -1356,6 +1402,9 @@ def _regla_de_filtro(node: dict, cadena: str, regla: dict, numero: int) -> tuple
         cuerpo["connection-state"] = ",".join(regla["connection_state"])
     if regla.get("log"):
         cuerpo["log"] = "yes"
+        # El nombre de la regla viaja en cada línea que registra: es lo que convierte un
+        # «rechazo de 10.112.0.11 a 10.111.10.21» en «esto lo tira la regla tal».
+        cuerpo["log-prefix"] = _prefijo_de_regla(regla, cadena, numero)
     return cuerpo, texto
 
 
@@ -3146,10 +3195,17 @@ NETXMS_RUTA_CANALES = "/notification-channels"
 NETXMS_RUTA_ACCIONES = "/server-actions"
 
 NETXMS_EVENTO = "NETLABS_FIREWALL_DROP"
-NETXMS_EVENTO_MENSAJE = "Rechazo del cortafuegos: %1"
+# El mensaje se compone de los campos de la línea, no de la línea entera: quien lo lee en
+# el móvil quiere saber **qué regla** lo tiró y de dónde a dónde iba, y el resto —la MAC, el
+# estado de la conexión— viene detrás sin estorbar. %1 es el nombre de la regla, que el
+# equipo escribe en cada línea desde que el motor le pone `log-prefix`.
+NETXMS_EVENTO_MENSAJE = ("Rechazo del cortafuegos [%1] \u00b7 %2 %3 \u2192 %4 \u00b7 "
+                        "%7 %8 \u00b7 %9 B \u00b7 %6 \u00b7 %5")
 NETXMS_EVENTO_DESCRIPCION = (
     "Generado por el motor netlabs cuando un equipo de red cuenta un rechazo (topic "
-    "firewall). Parámetro 1: la línea del equipo, tal y como llegó.")
+    "firewall). Parámetros: 1 el nombre de la regla, 2 la cadena, 3 y 4 las bocas de "
+    "entrada y salida, 5 el estado de la conexión, 6 la MAC de origen, 7 el protocolo, "
+    "8 las direcciones —con sus puertos— y 9 el tamaño en bytes.")
 # El código del evento lo asigna el servicio al dar la plantilla de alta —no se elige—, así
 # que la regla de la política toma el que devuelve la lectura, nunca un número escrito aquí.
 NETXMS_CANAL = "netlabs-telegram"
@@ -3165,7 +3221,13 @@ NETXMS_BLOQUEO = "netlabs_fw_%i"
 # vez de crear un gemelo: son la identidad de estas dos reglas, no un número derivable.
 NETXMS_GUID_PARSER = "c234b253-9e0f-5d3a-aac1-1054e8692b83"
 NETXMS_GUID_POLITICA = "52b3f2d8-1c4c-50e7-9d47-3ef79ea8b5df"
-NETXMS_PARSER_MATCH = "^firewall,info (.+)$"
+# La línea de un rechazo, en trozos que se pueden leer por separado. El nombre de la
+# regla es opcional: una línea de antes de que el motor pusiera `log-prefix` no lo
+# trae, y entonces el mensaje lo enseña vacío en vez de mentir con otro nombre.
+NETXMS_PARSER_MATCH = (
+    r"^firewall,info\s+(?:(\S+)\s+)?(input|forward|output):\s+"
+    r"in:(\S+)\s+out:(.+?),\s+connection-state:(\S+?),?\s+"
+    r"(?:src-mac\s+(\S+?),\s+)?proto\s+(.+?),\s+(\S+),\s+len\s+(\d+)$")
 NETXMS_PARSER_FACILITY = 1
 NETXMS_POLITICA_FLAGS = 7944
 
@@ -3181,6 +3243,11 @@ def _netxms_op(api: str, ruta: str, metodo: str, cuerpo, efecto: str) -> dict:
     }
 
 
+def _sin_sangria(texto: str) -> str:
+    """El texto sin los tabuladores de delante de cada línea: para comparar, no para escribir."""
+    return "\n".join(linea.strip() for linea in texto.splitlines())
+
+
 def _regla_del_parser(contenido: str) -> str:
     """El XML del parser con la regla de netlabs dentro, si no estaba.
 
@@ -3188,18 +3255,27 @@ def _regla_del_parser(contenido: str) -> str:
     principio ni al final, y sin reescribir lo que ya hay. Si el documento no tiene esa forma,
     se para en vez de escribir un XML a medias que el servicio rechazaría al arrancar.
     """
-    if NETXMS_GUID_PARSER in contenido:
-        return contenido
+    regla = (
+        f'<rule guid="{NETXMS_GUID_PARSER}" name="netlabs — rechazo del cortafuegos">\n'
+        f'\t<match repeatInterval="0" reset="false">{NETXMS_PARSER_MATCH}</match>\n'
+        f"\t<event>{NETXMS_EVENTO}</event>\n"
+        f"\t<facility>{NETXMS_PARSER_FACILITY}</facility>\n"
+        '\t<agentAction action="" />\n'
+        "</rule>")
+    # La regla se busca por su guid —es la marca del motor— y se cambia por la que diga el
+    # motor: sin esto, cambiar la expresión no cambiaba nada en una instalación que ya la
+    # tenía, y el motor habría dicho «en verde» sobre una regla vieja.
+    sangrada = "\t\t" + regla.replace("\n", "\n\t\t") + "\n"
+    ya_esta = re.search(rf'<rule guid="{re.escape(NETXMS_GUID_PARSER)}".*?</rule>', contenido, re.S)
+    if ya_esta:
+        # Se compara sin contar la sangría: es del fichero, no de la regla, y contarla haría
+        # que dos textos iguales parecieran distintos y el motor escribiera en cada pasada.
+        if _sin_sangria(ya_esta.group(0)) == _sin_sangria(regla):
+            return contenido
+        return contenido.replace(ya_esta.group(0), regla, 1)
     if "\t</rules>" not in contenido:
         raise ValueError("el parser de syslog no tiene la forma esperada: no hay </rules>")
-    regla = (
-        f'\t\t<rule guid="{NETXMS_GUID_PARSER}" name="netlabs — rechazo del cortafuegos">\n'
-        f'\t\t\t<match repeatInterval="0" reset="false">{NETXMS_PARSER_MATCH}</match>\n'
-        f"\t\t\t<event>{NETXMS_EVENTO}</event>\n"
-        f"\t\t\t<facility>{NETXMS_PARSER_FACILITY}</facility>\n"
-        '\t\t\t<agentAction action="" />\n'
-        "\t\t</rule>\n")
-    return contenido.replace("\t</rules>", regla + "\t</rules>", 1)
+    return contenido.replace("\t</rules>", sangrada + "\t</rules>", 1)
 
 
 def _regla_de_la_politica(codigo_evento: int, id_accion: int) -> dict:
@@ -3247,6 +3323,21 @@ def _regla_de_la_politica(codigo_evento: int, id_accion: int) -> dict:
     }
 
 
+def _op_del_parser(api: str, parser) -> dict | None:
+    """La escritura de la regla del parser, o nada si ya dice lo que el motor quiere.
+
+    Se compara el contenido entero: cambiar la expresión con la que se lee una línea es
+    cambiar la regla, y dejarla puesta por estar «ya presente» hacía que el motor dijera
+    en verde sobre una regla vieja —el fallo que tuvo esta pieza—.
+    """
+    contenido = (parser or {}).get("content") or ""
+    nuevo = _regla_del_parser(contenido)
+    if nuevo == contenido:
+        return None
+    return _netxms_op(api, NETXMS_RUTA_PARSER_SYSLOG, "PUT", {"content": nuevo},
+                      "la regla del parser que convierte la línea en evento")
+
+
 def netxms_avisos_ops(plantillas, canales, acciones, parser, destinatario: str,
                       token: str, api: str) -> dict:
     """La plantilla del evento, el canal, la acción y la regla del parser: sólo la diferencia.
@@ -3278,11 +3369,9 @@ def netxms_avisos_ops(plantillas, canales, acciones, parser, destinatario: str,
     # se dice en el plan en vez de dar de alta un canal que fallaría en cada envío (un token
     # vacío contesta 401 al bot). Un sitio sin móvil sigue teniendo sus alarmas.
     if not token:
-        contenido = (parser or {}).get("content") or ""
-        if NETXMS_GUID_PARSER not in contenido:
-            ops.append(_netxms_op(api, NETXMS_RUTA_PARSER_SYSLOG, "PUT",
-                                  {"content": _regla_del_parser(contenido)},
-                                  "la regla del parser que convierte la línea en evento"))
+        op = _op_del_parser(api, parser)
+        if op:
+            ops.append(op)
         return {"ops": ops, "efectos": [o["effect"] for o in ops]}
     # El canal va antes que la acción: una acción no puede apuntar a un canal que no existe.
     canal = next((c for c in canales or [] if c.get("name") == NETXMS_CANAL), None)
@@ -3323,11 +3412,9 @@ def netxms_avisos_ops(plantillas, canales, acciones, parser, destinatario: str,
         if tiene != quiere:
             ops.append(_netxms_op(api, f"{NETXMS_RUTA_ACCIONES}/{int(accion['id'])}", "PUT",
                                   quiere, f"la acción {NETXMS_ACCION}, que no decía lo mismo"))
-    contenido = (parser or {}).get("content") or ""
-    if NETXMS_GUID_PARSER not in contenido:
-        ops.append(_netxms_op(api, NETXMS_RUTA_PARSER_SYSLOG, "PUT",
-                              {"content": _regla_del_parser(contenido)},
-                              "la regla del parser que convierte la línea en evento"))
+    op = _op_del_parser(api, parser)
+    if op:
+        ops.append(op)
     return {"ops": ops, "efectos": [o["effect"] for o in ops]}
 
 

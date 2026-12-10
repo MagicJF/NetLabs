@@ -384,6 +384,11 @@ class ElFiltroDelCortafuegos(unittest.TestCase):
                  "chain": cadena, "action": accion,
                  "comment": f"netlabs-{comentario}"}
         regla.update(extra)
+        # Lo que el equipo devuelve tras el primer apply: la regla que registra lleva su
+        # nombre en cada línea, y sin él la comparación la daría por distinta para siempre.
+        if str(regla.get("log", "")).lower() in ("true", "yes"):
+            regla["log-prefix"] = converge._prefijo_de_regla(
+                {"log": True, "comment": comentario}, cadena, 0)
         return regla
 
     def test_un_equipo_sin_reglas_las_escribe_en_el_orden_declarado(self):
@@ -594,6 +599,48 @@ class LaDireccionSueltaSeGuardaSinMascara(unittest.TestCase):
                                                "dst_address": "10.90.0.10/32"},
                                               1)
         self.assertEqual(cuerpo["dst-address"], "10.90.0.10")
+
+class ElNombreDeLaReglaAlRegistrar(unittest.TestCase):
+    """Lo que el equipo escribe en cada línea: el nombre de la regla que la tiró.
+
+    Sin él, el aviso dice de dónde a dónde iba el paquete pero no por qué se rechazó, y
+    quien lo lee tiene que ir a mirar el filtro. El aparato corta en 31 caracteres y no
+    avisa (medido), así que se corta aquí y en un guion.
+    """
+
+    def test_se_deriva_del_comentario_del_laboratorio(self):
+        self.assertEqual(
+            converge._prefijo_de_regla(
+                {"log": True, "comment": "nor does the world"}, "input", 2),
+            "nor-does-the-world")
+
+    def test_un_nombre_declarado_manda(self):
+        self.assertEqual(
+            converge._prefijo_de_regla(
+                {"log": True, "name": "sala-no-oficina", "comment": "lo que sea"}, "forward", 4),
+            "sala-no-oficina")
+
+    def test_cabe_en_lo_que_admite_el_aparato_y_corta_en_un_guion(self):
+        largo = converge._prefijo_de_regla(
+            {"log": True, "comment": "the server does not reach into the office"}, "forward", 4)
+        self.assertLessEqual(len(largo), converge.LIMITE_PREFIJO)
+        self.assertFalse(largo.endswith("-"))
+        self.assertEqual(largo, "the-server-does-not-reach")
+
+    def test_una_regla_sin_log_no_lleva_nombre(self):
+        self.assertEqual(converge._prefijo_de_regla({"comment": "acepta"}, "forward", 1), "")
+
+    def test_un_nombre_declarado_que_el_aparato_no_admite_se_dice(self):
+        with self.assertRaisesRegex(converge.LabError, "minúsculas"):
+            converge._prefijo_de_regla({"log": True, "name": "Sala No Oficina"}, "forward", 4)
+
+    def test_la_regla_escrita_lleva_su_nombre(self):
+        cuerpo, _ = converge._regla_de_filtro(
+            {"name": "fwe1", "networks": {}}, "forward",
+            {"action": "drop", "log": True, "comment": "the world does not come in"}, 5)
+        self.assertEqual(cuerpo["log"], "yes")
+        self.assertEqual(cuerpo["log-prefix"], "the-world-does-not-come-in")
+
 
 class LasReservasDeLosNodosFinales(unittest.TestCase):
     def nodo(self):
