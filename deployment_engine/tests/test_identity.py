@@ -2387,6 +2387,53 @@ class ElVocabularioDelFiltro(unittest.TestCase):
             self.valida({"forward": [{"action": "accept", "in_interface": ["lan"]}]})
 
 
+class ElNombreDeLaReglaEnLaDeclaracion(unittest.TestCase):
+    """`name` viaja desde el YAML del laboratorio, no sólo desde una llamada al helper.
+
+    Greptile señala que el nombre corto de la regla —lo que el aviso escribe delante de
+    cada línea— se leía en `converge` pero no se admitía en la declaración: un laboratorio
+    que pusiera `log: true` y `name:` se topaba con «no se admite» antes de llegar a la
+    rama que lo escribe. Aquí se comprueba desde un fichero de laboratorio, que es la
+    forma en que se usa (`docs/diseno.md` §2.3: el YAML declarado es el estado deseado).
+    """
+
+    def declara(self, nombre=None):
+        lab = yaml.safe_load(
+            (RAIZ / "labs" / "b_router_dos_puestos"
+             / "b_router_dos_puestos.yml").read_text())
+        regla = {"action": "drop", "log": True, "comment": "la sala no sale"}
+        if nombre is not None:
+            regla["name"] = nombre
+        next(n for n in lab["nodes"] if n["role"] == "rte1")["configure"]["firewall"] = {
+            "forward": [regla]}
+        return identity.plan(mundo(), identity.normalizar(lab), entorno())
+
+    def test_un_nombre_declarado_llega_al_plan(self):
+        plan = self.declara("sala-no-oficina")
+        regla = next(n for n in plan["nodes"] if n["role"] == "rte1")["configure"][
+            "firewall"]["forward"][0]
+        self.assertEqual(regla["name"], "sala-no-oficina")
+
+    def test_un_nombre_que_el_aparato_normalizaria_se_dice(self):
+        """Mayúsculas, tildes o la marca del motor cambiarían lo que se lee en el aviso.
+
+        Demuestra que no se admite un nombre que al escribir se recortaría o se
+        normalizaría: el aviso diría una cosa y el laboratorio otra.
+        """
+        for malo, patron in (("Sala-no-oficina", "minúsculas"),
+                             ("sala no oficina", "minúsculas"),
+                             ("-sala", "minúsculas"), ("sala-", "minúsculas"),
+                             ("sálida", "minúsculas"), (4, "minúsculas"),
+                             ("netlabs-sala", "marca")):
+            with self.subTest(nombre=malo), self.assertRaisesRegex(
+                    identity.LabError, patron):
+                self.declara(malo)
+
+    def test_un_nombre_que_no_cabe_en_el_log_prefix_se_dice(self):
+        with self.assertRaisesRegex(identity.LabError, "31"):
+            self.declara("sala-de-juntas-que-no-deberia-salir-nunca")
+
+
 class ElVocabularioDeLaPublicacion(unittest.TestCase):
     REDES = {"lan": {"name": "lan"}, "wan": {"name": "wan"}}
 

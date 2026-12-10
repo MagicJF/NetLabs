@@ -28,7 +28,8 @@ import shlex
 from urllib.parse import urlsplit
 
 from identity import (ACCIONES_DE_FILTRO, CADENAS_DE_FILTRO, ESTADOS_DE_CONEXION,
-                      LabError, MARCA_SECRETO, PROTOCOLOS_DE_FILTRO,
+                      LabError, MARCA_SECRETO, NOMBRE_DE_REGLA_MAX,
+                      PROTOCOLOS_DE_FILTRO,
                       REGISTRO_PUERTO_POR_DEFECTO, ROS_SECRET,
                       SNMP_V3_AUTENTICACION, SNMP_V3_CIFRADO, TIPOS_DE_RED, TYPES,
                       estado_de_bocas, lab_from_comment, normalizar)
@@ -83,10 +84,6 @@ ROS_READS = (
 )
 
 PREFIX = "netlabs-"
-
-# Lo que cabe en el `log-prefix` de una regla de RouterOS. Medido en un RB5009: pedir 32
-# caracteres guarda 31 y no dice nada; pedir 64 guarda 31 igual.
-LIMITE_PREFIJO = 31
 
 # La acción de registro con la que un equipo manda sus registros al servicio de gestión.
 # Lleva el prefijo del motor porque es la marca que separa lo suyo de lo que ya estaba:
@@ -1355,8 +1352,8 @@ def _prefijo_de_regla(regla: dict, cadena: str, numero: int) -> str:
     texto = re.sub(r"[^a-z0-9]+", "-", texto).strip("-")
     if not texto:
         texto = f"{cadena}-{numero}"
-    if len(texto) > LIMITE_PREFIJO:
-        recortado = texto[:LIMITE_PREFIJO].rstrip("-")
+    if len(texto) > NOMBRE_DE_REGLA_MAX:
+        recortado = texto[:NOMBRE_DE_REGLA_MAX].rstrip("-")
         # El corte puede caer a mitad de palabra: se queda la última completa si cabe.
         texto = recortado.rsplit("-", 1)[0] if "-" in recortado else recortado
         if not texto:
@@ -1364,7 +1361,7 @@ def _prefijo_de_regla(regla: dict, cadena: str, numero: int) -> str:
     if regla.get("name") and str(regla["name"]).strip() != texto:
         raise LabError(
             f"la regla {numero!r} de {cadena} se llama {regla['name']!r}, y un nombre de "
-            f"regla sólo admite minúsculas, cifras y guiones, hasta {LIMITE_PREFIJO} "
+            f"regla sólo admite minúsculas, cifras y guiones, hasta {NOMBRE_DE_REGLA_MAX} "
             "caracteres: es lo que el aparato escribe en cada línea y lo que se lee en el aviso"
         )
     return texto

@@ -29,6 +29,12 @@ def entorno():
     return yaml.safe_load((RAIZ / "netlabs.yml").read_text())
 
 
+def mundo():
+    """El mundo vacío: un clúster sin invitados, para planificar sin hipervisor."""
+    return {"node": "Proxmox", "used_vmids": [], "invitados": [], "bridges": [],
+            "pools": []}
+
+
 def router(dos_redes=True):
     """Un nodo de red con sus patas: las de laboratorio y la de gestión, la última."""
     interfaces = []
@@ -623,7 +629,7 @@ class ElNombreDeLaReglaAlRegistrar(unittest.TestCase):
     def test_cabe_en_lo_que_admite_el_aparato_y_corta_en_un_guion(self):
         largo = converge._prefijo_de_regla(
             {"log": True, "comment": "the server does not reach into the office"}, "forward", 4)
-        self.assertLessEqual(len(largo), converge.LIMITE_PREFIJO)
+        self.assertLessEqual(len(largo), converge.NOMBRE_DE_REGLA_MAX)
         self.assertFalse(largo.endswith("-"))
         self.assertEqual(largo, "the-server-does-not-reach")
 
@@ -640,6 +646,33 @@ class ElNombreDeLaReglaAlRegistrar(unittest.TestCase):
             {"action": "drop", "log": True, "comment": "the world does not come in"}, 5)
         self.assertEqual(cuerpo["log"], "yes")
         self.assertEqual(cuerpo["log-prefix"], "the-world-does-not-come-in")
+
+    def test_un_nombre_declarado_en_el_yaml_llega_al_cuerpo_del_aparato(self):
+        """El camino completo: YAML del laboratorio → plan → cuerpo REST.
+
+        Demuestra que lo que el laboratorio declara se escribe tal cual en `log-prefix`.
+        Greptile señala que `identity` no admitía `name`: el campo moría en la validación
+        antes de llegar a esta rama, así que esta prueba fija que la puerta de la
+        declaración y la del aparato hablan del mismo nombre.
+        """
+        lab = yaml.safe_load((RAIZ / "labs" / "b_router_dos_puestos"
+                              / "b_router_dos_puestos.yml").read_text())
+        nodo_lab = next(n for n in lab["nodes"] if n["role"] == "rte1")
+        # Sin SNMP ni servicios: este caso mira el filtro, y la observabilidad del sitio no
+        # está en el entorno de la prueba (ADR 0019), ni el aparato tiene servicios que
+        # encender en una lectura vacía.
+        for area in ("snmp", "services"):
+            nodo_lab["configure"].pop(area, None)
+        nodo_lab["configure"]["firewall"] = {
+            "forward": [{"action": "drop", "log": True, "name": "sala-no-oficina",
+                         "comment": "la sala no sale"}]}
+        plan = identity.plan(mundo(), identity.normalizar(lab), entorno())
+        nodo = next(n for n in plan["nodes"] if n["role"] == "rte1")
+        cuerpos = [o["body"] for o in
+                   converge.ros_ops(nodo, {"identity": {"name": "rte1"}}, "clave")
+                   if o["path"] == "/rest/ip/firewall/filter"]
+        self.assertEqual([c["log-prefix"] for c in cuerpos if c.get("log") == "yes"],
+                         ["sala-no-oficina"])
 
 
 class LasReservasDeLosNodosFinales(unittest.TestCase):
