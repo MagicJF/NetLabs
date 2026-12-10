@@ -47,7 +47,7 @@ nodes:
           - {action: accept, protocol: icmp, comment: diagnóstico}
           - {action: accept, protocol: udp, dst_port: 67,
              comment: el puesto pide su dirección}
-          - {action: drop, log: true,
+          - {action: drop, log: true, name: puesto-no-admin,
              comment: el puesto no administra su router}
 
   - role: wsp1

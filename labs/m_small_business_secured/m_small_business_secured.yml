@@ -165,11 +165,12 @@ nodes:
           # al móvil cada cuarto de hora—.
           - {action: drop, protocol: udp, dst_port: 5678,
              comment: neighbor discovery does not reach the firewall}
-          - {action: drop, in_interface: oficina, log: true,
+          - {action: drop, in_interface: oficina, log: true, name: office-no-admin,
              comment: the office does not administer its gateway}
-          - {action: drop, in_interface: transito, log: true,
+          - {action: drop, in_interface: transito, log: true, name: world-no-admin,
              comment: nor does the world}
-          - {action: drop, log: true, comment: and nothing else reaches the firewall}
+          - {action: drop, log: true, name: fw-no-else,
+             comment: and nothing else reaches the firewall}
         # Traffic that crosses it. Order is the policy: what returns is never
         # decided twice, then the four things the office is allowed to do, then
         # what is refused — in that order, because the first match wins.
@@ -194,13 +195,14 @@ nodes:
           # is the answer to the reverse, and the log line is how you notice a
           # server that has started trying.
           - {action: drop, in_interface: sala_servidores, out_interface: oficina, log: true,
-             comment: the server does not reach into the office}
+             name: srv-no-office, comment: the server does not reach into the office}
           # The door lets packets in — it is a router, it forwards — and this is
           # where they stop. One rule, one log line: the alarm on "drop from the
           # WAN side" is a subscription to exactly this.
-          - {action: drop, in_interface: transito, log: true,
+          - {action: drop, in_interface: transito, log: true, name: world-blocked,
              comment: the world does not come in}
-          - {action: drop, log: true, comment: and nothing else crosses the firewall}
+          - {action: drop, log: true, name: fw-no-cross,
+             comment: and nothing else crosses the firewall}
 
   # --- the door ---------------------------------------------------------------
   # One leg outside, one leg towards the firewall. No forward rules at all: the
@@ -228,7 +230,8 @@ nodes:
         input:
           - {action: accept, connection_state: [established, related], comment: answers to what I asked}
           - {action: accept, protocol: icmp, comment: diagnostics}
-          - {action: drop, log: true, comment: nobody talks to the door}
+          - {action: drop, log: true, name: door-closed,
+             comment: nobody talks to the door}
       # No DNS here: the office asks `fwe1`, which is its gateway. A resolver on the
       # door would be a second place to keep, and the door has one job.
       services: {telnet: false, ftp: false}
