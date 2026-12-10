@@ -69,7 +69,18 @@ ACCIONES_DE_FILTRO = ("accept", "drop", "reject")
 PROTOCOLOS_DE_FILTRO = ("tcp", "udp", "icmp", "icmpv6", "gre", "esp", "ah")
 ESTADOS_DE_CONEXION = ("established", "related", "new", "invalid", "untracked")
 CAMPOS_DE_FILTRO = {"action", "protocol", "dst_port", "src_address", "dst_address",
-                    "in_interface", "out_interface", "connection_state", "log", "comment"}
+                    "in_interface", "out_interface", "connection_state", "log", "comment",
+                    "name"}
+# Lo que cabe en el `log-prefix` de una regla: el nombre que el aparato escribe delante
+# de cada línea que registra. Medido en un RB5009: pedir 32 caracteres guarda 31 y no
+# avisa; pedir 64 guarda 31 igual. Vive aquí porque la declaración se valida aquí y quien
+# lo escribe es `converge`, que lo toma de este número: dos números serían dos verdades.
+NOMBRE_DE_REGLA_MAX = 31
+# El nombre ya es lo que el aparato guarda: minúsculas, cifras y guiones entre palabras.
+# Un guion al principio o al final se recorta al escribir, así que declararlo sería
+# declarar algo que luego no se lee en el aviso. La marca `netlabs-` tampoco entra: es la
+# firma del motor en el comentario, no parte del nombre (`converge` la quita).
+NOMBRE_DE_REGLA = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SNMP_V3_AUTENTICACION = ("MD5", "SHA1", "SHA256", "SHA512")
 SNMP_V3_CIFRADO = ("DES", "AES")
 # Marca que un fichero declarado deja donde va una credencial: el motor la sustituye
@@ -2171,6 +2182,28 @@ def _validate_area(role: str, area: str, body, networks: dict, salidas=None,
                     raise LabError(f"{donde} lleva `log` que no es verdadero o falso")
                 if "comment" in regla and not str(regla["comment"]).strip():
                     raise LabError(f"{donde} lleva un comentario vacío")
+                if "name" in regla:
+                    nombre = regla["name"]
+                    # El nombre es lo que el aparato escribe en cada línea que registra, y
+                    # lo que se lee en el aviso: si se normalizara al escribir —mayúsculas
+                    # a minúsculas, tildes fuera, corte a 31— el aviso diría una cosa y el
+                    # laboratorio otra. Se exige ya en la forma en que viaja.
+                    if isinstance(nombre, str) and nombre.startswith("netlabs-"):
+                        raise LabError(
+                            f"{donde} se llama {nombre!r}: `netlabs-` es la marca con la "
+                            "que el motor firma el comentario de la regla, no parte del "
+                            "nombre, que es lo que va en cada línea del aviso")
+                    if not isinstance(nombre, str) or not NOMBRE_DE_REGLA.match(nombre):
+                        raise LabError(
+                            f"{donde} se llama {nombre!r}, y un nombre de regla es "
+                            "minúsculas, cifras y guiones entre palabras, sin empezar ni "
+                            f"acabar en guion ni llevar la marca del motor: {NOMBRE_DE_REGLA.pattern}")
+                    if len(nombre) > NOMBRE_DE_REGLA_MAX:
+                        raise LabError(
+                            f"{donde} se llama {nombre!r}, y son {len(nombre)} caracteres: "
+                            f"el aparato guarda {NOMBRE_DE_REGLA_MAX} en el `log-prefix` y "
+                            "no avisa, así que el aviso diría un nombre que el laboratorio "
+                            "no escribió")
     elif area == "dns":
         # El laboratorio sólo dice si sus sedes resuelven; con qué resolutor lo hacen es
         # del entorno (`dns.servers`, ADR 0024). Un laboratorio que eligiera su propio

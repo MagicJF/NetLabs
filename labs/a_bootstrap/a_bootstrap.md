@@ -129,3 +129,18 @@ Configured areas: `commands`, `files`, `packages`, `repositories`, `services`.
   quedó con el guion viejo se corrige al repetir `apply --site`, que lo deja al día
   por el camino ya abierto. El porqué está junto al guion, en
   `deployment_engine/tools/site_console.py`, que es donde se lee.
+- **Una regla del parser se reconoce por su `guid`, y se sustituye.** Antes sólo se
+  insertaba si faltaba: cambiar la expresión dejaba la vieja puesta y el `apply` decía «en
+  verde» sobre una regla que ya no era la del motor. Medido: tres `apply` seguidos dieron
+  «sin cambios» mientras el parser seguía leyendo `^firewall,info (.+)$`. Ahora la regla se
+  busca por su `guid` y se cambia por la que dice el motor; repetirlo sigue sin escribir nada.
+- **El `log-prefix` de RouterOS cabe en 31 caracteres y no avisa.** Medido en el RB5009 de
+  `m`: pedir 32 guarda 31, pedir 64 guarda 31 igual, y ninguna de las dos contesta con error.
+  El motor lo deriva del comentario de la regla —o del `name` que el laboratorio declare— y
+  corta en un guion: `the server does not reach into the office` →
+  `the-server-does-not-reach`. Es lo que convierte un «rechazo de 10.112.0.11 a 10.111.10.21»
+  en «esto lo tira la regla tal», sin que quien lee el móvil tenga que abrir el filtro.
+- **Los grupos de la expresión son los parámetros del evento, en orden.** El mensaje de la
+  plantilla compone `%1..%9` y un `%n` sin su grupo deja un hueco mudo en el aviso, mientras
+  que un grupo de más es un campo que nadie lee. La prueba compara las dos listas, no la una
+  contra la otra a ojo.

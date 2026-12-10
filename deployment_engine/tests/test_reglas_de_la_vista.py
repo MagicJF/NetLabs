@@ -110,6 +110,62 @@ class ElAvisoDelRechazo(unittest.TestCase):
         self.assertIn('guid="aaaa"', contenido)
         self.assertLess(contenido.index('guid="aaaa"'), contenido.index(converge.NETXMS_GUID_PARSER))
 
+    def test_una_regla_que_ya_estaba_se_cambia_por_la_que_dice_el_motor(self):
+        """Cambiar la expresión tiene que llegar al servicio, o el verde es mentira.
+
+        La regla se reconoce por su guid, no por su sitio: si el motor cambia la forma de
+        leer una línea, la que había se sustituye; y repetirlo no escribe nada.
+        """
+        vieja = ('<parser>\n\t<rules>\n'
+                 f'\t\t<rule guid="{converge.NETXMS_GUID_PARSER}" name="netlabs — rechazo del cortafuegos">\n'
+                 '\t\t\t<match repeatInterval="0" reset="false">^firewall,info (.+)$</match>\n'
+                 f'\t\t\t<event>{converge.NETXMS_EVENTO}</event>\n'
+                 '\t\t</rule>\n'
+                 '\t</rules>\n</parser>')
+        nueva = converge._regla_del_parser(vieja)
+        self.assertIn(converge.NETXMS_PARSER_MATCH, nueva)
+        self.assertNotIn("^firewall,info (.+)$", nueva)
+        self.assertEqual(nueva.count(converge.NETXMS_GUID_PARSER), 1)
+        self.assertEqual(converge._regla_del_parser(nueva), nueva)
+
+    def test_una_regla_que_no_estaba_se_añade_antes_de_cerrar_la_lista(self):
+        nueva = converge._regla_del_parser('<parser>\n\t<rules>\n\t</rules>\n</parser>')
+        self.assertIn(converge.NETXMS_PARSER_MATCH, nueva)
+        self.assertLess(nueva.index(converge.NETXMS_GUID_PARSER), nueva.index("</rules>"))
+
+    def test_el_parser_parte_la_linea_en_los_campos_que_el_mensaje_usa(self):
+        """El mensaje y la expresión hablan del mismo número de campos, o no se lee.
+
+        Un `%5` sin su grupo deja el aviso con un hueco; un grupo de más es un campo que
+        nadie lee. Se comprueba sobre una línea de verdad, la que dejó `fwe1` al rechazar
+        el ping de `svs1`.
+        """
+        import re
+        linea = ("firewall,info srv-no-oficina forward: in:ether2 out:sfp-sfpplus1, "
+                 "connection-state:new src-mac BC:24:11:00:82:00, proto ICMP (type 8, code 0), "
+                 "10.112.0.11->10.111.10.21, len 84")
+        grupos = re.match(converge.NETXMS_PARSER_MATCH, linea).groups()
+        self.assertEqual(grupos[0], "srv-no-oficina")     # el nombre de la regla
+        self.assertEqual(grupos[1], "forward")
+        self.assertEqual((grupos[2], grupos[3]), ("ether2", "sfp-sfpplus1"))
+        self.assertEqual(grupos[4], "new")                 # estado de la conexión
+        self.assertEqual(grupos[5], "BC:24:11:00:82:00")   # MAC de origen
+        self.assertEqual(grupos[6], "ICMP (type 8, code 0)")
+        self.assertEqual(grupos[7], "10.112.0.11->10.111.10.21")
+        self.assertEqual(grupos[8], "84")
+        usados = {int(n) for n in re.findall(r"%(\d)", converge.NETXMS_EVENTO_MENSAJE)}
+        self.assertEqual(usados, set(range(1, len(grupos) + 1)))
+
+    def test_una_linea_sin_nombre_de_regla_no_se_rompe(self):
+        """Los registros de antes de `log-prefix` siguen entrando: sin nombre, y se ve."""
+        import re
+        linea = ("firewall,info input: in:ether2 out:(unknown 0), connection-state:new, "
+                 "proto UDP, 1.2.3.4:53->5.6.7.8:9, len 120")
+        grupos = re.match(converge.NETXMS_PARSER_MATCH, linea).groups()
+        self.assertIsNone(grupos[0])
+        self.assertIsNone(grupos[5])                       # sin MAC, y no se rompe
+        self.assertEqual((grupos[1], grupos[8]), ("input", "120"))
+
     def test_un_parser_sin_forma_esperada_se_para(self):
         with self.assertRaises(ValueError):
             converge.netxms_avisos_ops([plantilla()], [canal()], [accion()],
