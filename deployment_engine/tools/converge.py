@@ -3196,13 +3196,12 @@ NETXMS_EVENTO = "NETLABS_FIREWALL_DROP"
 # el móvil quiere saber **qué regla** lo tiró y de dónde a dónde iba, y el resto —la MAC, el
 # estado de la conexión— viene detrás sin estorbar. %1 es el nombre de la regla, que el
 # equipo escribe en cada línea desde que el motor le pone `log-prefix`.
-NETXMS_EVENTO_MENSAJE = ("Rechazo del cortafuegos [%1] \u00b7 %2 %3 \u2192 %4 \u00b7 "
-                        "%7 %8 \u00b7 %9 B \u00b7 %6 \u00b7 %5")
+NETXMS_EVENTO_MENSAJE = ("Rechazo [%1] %2 %3\u2192%4 \u00b7 %7 %8 \u00b7 %9 B")
 NETXMS_EVENTO_DESCRIPCION = (
     "Generado por el motor netlabs cuando un equipo de red cuenta un rechazo (topic "
-    "firewall). Parámetros: 1 el nombre de la regla, 2 la cadena, 3 y 4 las bocas de "
-    "entrada y salida, 5 el estado de la conexión, 6 la MAC de origen, 7 el protocolo, "
-    "8 las direcciones —con sus puertos— y 9 el tamaño en bytes.")
+    "firewall). Los nueve campos de la línea son los parámetros; el mensaje usa seis: "
+    "1 el nombre de la regla, 2 la cadena, 3 y 4 las bocas de entrada y salida, 7 el "
+    "protocolo, 8 las direcciones con sus puertos y 9 el tamaño en bytes.")
 # El código del evento lo asigna el servicio al dar la plantilla de alta —no se elige—, así
 # que la regla de la política toma el que devuelve la lectura, nunca un número escrito aquí.
 NETXMS_CANAL = "netlabs-telegram"

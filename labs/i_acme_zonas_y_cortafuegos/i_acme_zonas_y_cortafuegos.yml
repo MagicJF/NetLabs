@@ -172,7 +172,8 @@ nodes:
           # venía del mundo—: medido con las pruebas del informe, que desde `rtp1` no
           # llegaban a la sede pero sí podían hablar con la puerta. El lado que administra
           # es `salida_wan` (ACME); el mundo, `internet_ficticia`.
-          - {action: drop, in_interface: internet_ficticia, log: true, comment: el mundo no habla con la puerta}
+          - {action: drop, in_interface: internet_ficticia, log: true, name: mundo-puerta,
+             comment: el mundo no habla con la puerta}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
@@ -200,7 +201,8 @@ nodes:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
           - {action: accept, in_interface: transito, comment: la sede y su perímetro}
-          - {action: drop, in_interface: internet_ficticia, log: true, comment: el mundo no habla con el borde}
+          - {action: drop, in_interface: internet_ficticia, log: true, name: mundo-borde,
+             comment: el mundo no habla con el borde}
       dns: {enabled: true}
       # Lo que no se usa, apagado. El API REST por el que entra el motor se queda: es
       # la puerta del plano de gestión, no un servicio de más.
@@ -232,7 +234,8 @@ nodes:
         input:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
-          - {action: drop, log: true, comment: lo demás no llega al cortafuegos exterior}
+          - {action: drop, log: true, name: resto-fw-exterior,
+             comment: lo demás no llega al cortafuegos exterior}
         forward:
           # Lo que vuelve nunca se vuelve a decidir.
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
@@ -267,7 +270,8 @@ nodes:
           - {action: accept, in_interface: dmz, out_interface: transito, protocol: tcp,
              dst_port: 53, src_address: 10.90.0.10/32, comment: la DMZ resuelve por TCP}
           # Y lo que no es ninguna de las anteriores, se tira con su línea.
-          - {action: drop, log: true, comment: nada más cruza el cortafuegos exterior}
+          - {action: drop, log: true, name: cruza-fw-exterior,
+             comment: nada más cruza el cortafuegos exterior}
       dns: {enabled: true}
       services: {telnet: false, ftp: false}
 
@@ -300,7 +304,8 @@ nodes:
           - {action: accept, connection_state: [established, related], comment: respuestas de lo que salió}
           - {action: accept, protocol: icmp, comment: diagnóstico}
           - {action: accept, in_interface: nucleo, comment: la sede administra su cortafuegos}
-          - {action: drop, log: true, comment: lo demás no llega al cortafuegos interior}
+          - {action: drop, log: true, name: resto-fw-interior,
+             comment: lo demás no llega al cortafuegos interior}
         forward:
           - {action: accept, connection_state: [established, related], comment: lo que vuelve}
           # Los departamentos se hablan entre sí, y el camino pasa por aquí: `rta1` y
@@ -323,7 +328,7 @@ nodes:
           # come también sus consultas DNS y el laboratorio enseña una sede sin internet.
           - {action: accept, in_interface: nucleo, out_interface: paso_sede,
              src_address: 10.82.0.0/16, comment: la sede sale al mundo}
-          - {action: drop, log: true,
+          - {action: drop, log: true, name: cruza-fw-interior,
              comment: nada más cruza el cortafuegos interior}
 
   # --- la DMZ: la web que se enseña y su switch ----------------------------------

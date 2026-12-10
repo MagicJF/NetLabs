@@ -153,8 +153,12 @@ class ElAvisoDelRechazo(unittest.TestCase):
         self.assertEqual(grupos[6], "ICMP (type 8, code 0)")
         self.assertEqual(grupos[7], "10.112.0.11->10.111.10.21")
         self.assertEqual(grupos[8], "84")
+        # Cada `%n` del mensaje tiene que existir como grupo; un `%n` de más deja el aviso
+        # con un hueco. No se exige usarlos todos: la MAC y el estado de la conexión se
+        # leen en el registro y no se mandan al móvil.
         usados = {int(n) for n in re.findall(r"%(\d)", converge.NETXMS_EVENTO_MENSAJE)}
-        self.assertEqual(usados, set(range(1, len(grupos) + 1)))
+        self.assertLessEqual(usados, set(range(1, len(grupos) + 1)))
+        self.assertIn(1, usados)
 
     def test_una_linea_sin_nombre_de_regla_no_se_rompe(self):
         """Los registros de antes de `log-prefix` siguen entrando: sin nombre, y se ve."""
