@@ -112,7 +112,7 @@ Reglas de la estructura:
   y `LICENSE`, que se queda porque es donde GitHub la detecta.
 - **`deployment_engine/` no conoce ningún laboratorio.** No lee `labs/`: el laboratorio es un
   parámetro. Un valor concreto de un lab aquí es un bug.
-- **`labs/<lab>/` sólo declara `<lab>.yml`, `<lab>.md` y `<lab>-topologia.svg`.** El plano va
+- **`labs/<lab>/` sólo declara `<lab>.yml`, `<lab>.md`, `<lab>-*.svg` y `<lab>-*.md`.** El plano va
   en los dos sitios y los dos salen del mismo dibujo, así que no pueden discrepar: en la página
   como SVG en texto —entra en el mismo diff que la declaración, y `docs --check` lo comprueba— y
   en su `.svg`, que se abre y se comparte por sí solo y sirve de fondo al mapa de la vista. Nada

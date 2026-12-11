@@ -20,9 +20,10 @@ Tres consecuencias que ordenan todo lo demás:
 
 Y una frontera de carpetas que no se cruza: **cada carpeta de primer nivel tiene un solo dueño.**
 `deployment_engine/` es el motor y no lee `labs/`; `labs/<lab>/` sólo declara `<lab>.yml`, su
-`<lab>.md` y sus dibujos `<lab>-*.svg` —`<lab>-topologia.svg` es el plano—, que la página enseña
+`<lab>.md`, sus dibujos `<lab>-*.svg` —`<lab>-topologia.svg` es el plano— y sus informes
+`<lab>-*.md` (un pentest, una medida que se quiere guardar), que la página enseña
 con una imagen que apunta a ellos y nunca con el SVG escrito dentro: GitHub lo sanea y lo borra,
-y la página se abriría sin dibujo justo donde se lee; los informes de ejecución van a `logs/`, nunca dentro del motor ni de un laboratorio;
+y la página se abriría sin dibujo justo donde se lee; los registros de una ejecución van a `logs/`, nunca dentro del motor ni de un laboratorio;
 `netlabs.yml` en la raíz es configuración del **sitio** (nodo, almacenes, gestión), no de un
 laboratorio concreto. La raíz no guarda código: lo que no es punto de entrada, configuración del
 sitio ni documentación, va a su carpeta. Las excepciones se justifican una a una —`greptile.json`,
