@@ -144,7 +144,8 @@ observabilidad:
   # es el token del bot, que vive en `secrets.yml` como `credenciales.netxms_telegram`—, y sin
   # esta dirección el motor deja la alarma y no da de alta ningún canal: un sitio sin móvil
   # sigue teniendo sus alarmas. Vale un privado o un grupo (su identificador empieza por `-`);
-  # en un grupo el bot tiene que ser miembro, y el driver sólo escribe: avisa, no conversa.
+  # en un grupo el bot tiene que ser miembro. El driver lee las actualizaciones del bot —de ahí
+  # que quiera uno propio, y no el del agente—, pero no conversa: publica el aviso y nada más.
   aviso:
     destinatario: '-5428556759'
 
