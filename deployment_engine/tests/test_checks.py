@@ -238,5 +238,44 @@ class ElResolutorDeUnHostEstatico(unittest.TestCase):
         self.assertEqual(self.comprobar("1.1.1.1"), [])
 
 
+class LoQueUnaCarpetaDeLaboratorioDeclara(unittest.TestCase):
+    """La carpeta de un laboratorio tiene un solo dueño, y sus ficheros se llaman como él.
+
+    Un informe que se guarda en el repo se queda, pero con nombre: `<lab>-*.md`, igual que sus
+    dibujos. Un `.md` suelto con otro nombre es o de otro laboratorio o de nadie, y las dos
+    cosas ensucian una carpeta que se lee entera al abrir el laboratorio.
+    """
+
+    def setUp(self):
+        self._previo = checks.RAIZ
+        self.dir = tempfile.TemporaryDirectory()
+        checks.RAIZ = pathlib.Path(self.dir.name)
+        carpeta = checks.RAIZ / "labs" / "z_prueba"
+        carpeta.mkdir(parents=True)
+        (carpeta / "z_prueba.yml").write_text("lab: z_prueba\n")
+        # El resto de la estructura (README, netlabs.yml, motor) no se toca: `check` recorre
+        # lo que hay y lo que falta de primer nivel se declara aparte en sus pruebas.
+        (checks.RAIZ / "README.md").write_text("x\n")
+
+    def tearDown(self):
+        checks.RAIZ = self._previo
+        self.dir.cleanup()
+
+    def errores(self):
+        return [e for e in checks.comprobar_estructura() if "labs/z_prueba" in e]
+
+    def test_un_informe_con_el_nombre_de_su_laboratorio_se_acepta(self):
+        (checks.RAIZ / "labs" / "z_prueba" / "z_prueba-pentest-interno.md").write_text("informe\n")
+        self.assertEqual(self.errores(), [])
+
+    def test_un_markdown_con_otro_nombre_se_rechaza(self):
+        (checks.RAIZ / "labs" / "z_prueba" / "pentest_report.md").write_text("informe\n")
+        self.assertTrue(any("pentest_report.md" in e for e in self.errores()))
+
+    def test_un_informe_de_otro_laboratorio_se_rechaza(self):
+        (checks.RAIZ / "labs" / "z_prueba" / "y_otro-pentest.md").write_text("informe\n")
+        self.assertTrue(any("y_otro-pentest.md" in e for e in self.errores()))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

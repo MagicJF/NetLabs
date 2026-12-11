@@ -126,18 +126,23 @@ def comprobar_estructura() -> list[str]:
         if not carpeta.is_dir():
             errores.append(f"labs/{carpeta.name}: no es una carpeta de laboratorio")
             continue
-        # La declaración, su página y sus dibujos: nada más. Un dibujo se llama como su
-        # laboratorio y dice qué enseña (`<lab>-topologia.svg`); la página lo enseña con
+        # La declaración, su página, sus dibujos y sus informes: nada más. Un dibujo se llama
+        # como su laboratorio y dice qué enseña (`<lab>-topologia.svg`); la página lo enseña con
         # una imagen que apunta a él y nunca con el SVG escrito dentro, porque GitHub no
-        # pinta SVG en línea: la página se abriría sin dibujo justo donde se lee.
+        # pinta SVG en línea: la página se abriría sin dibujo justo donde se lee. Un informe
+        # que se guarda en el repo se llama igual —como su laboratorio— y dice lo que mide
+        # (`<lab>-pentest-interno.md`): así la carpeta sigue teniendo un solo dueño y ningún
+        # fichero suelto se cuela por no tener nombre.
         permitidos = {f"{carpeta.name}.yml", f"{carpeta.name}.md"}
         for dentro in sorted(carpeta.iterdir()):
             dibujo = (dentro.name.startswith(f"{carpeta.name}-")
                       and dentro.suffix == ".svg" and dentro.is_file())
-            if dentro.name not in permitidos and not dibujo:
+            informe = (dentro.name.startswith(f"{carpeta.name}-")
+                       and dentro.suffix == ".md" and dentro.is_file())
+            if dentro.name not in permitidos and not dibujo and not informe:
                 errores.append(f"labs/{carpeta.name}/{dentro.name}: un laboratorio sólo "
-                               f"declara {carpeta.name}.yml, su {carpeta.name}.md y sus "
-                               f"dibujos {carpeta.name}-*.svg")
+                               f"declara {carpeta.name}.yml, su {carpeta.name}.md, sus "
+                               f"dibujos {carpeta.name}-*.svg y sus informes {carpeta.name}-*.md")
         pagina = carpeta / f"{carpeta.name}.md"
         if pagina.exists():
             # Y lo que la página enseña existe: una imagen que apunta a un dibujo que
