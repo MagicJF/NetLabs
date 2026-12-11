@@ -143,9 +143,10 @@ observabilidad:
   # además se declara a quién avisar, el aviso sale por Telegram. El chat no es un secreto —lo
   # es el token del bot, que vive en `secrets.yml` como `credenciales.netxms_telegram`—, y sin
   # esta dirección el motor deja la alarma y no da de alta ningún canal: un sitio sin móvil
-  # sigue teniendo sus alarmas.
+  # sigue teniendo sus alarmas. Vale un privado o un grupo (su identificador empieza por `-`);
+  # en un grupo el bot tiene que ser miembro, y el driver sólo escribe: avisa, no conversa.
   aviso:
-    destinatario: '1611009098'
+    destinatario: '-5428556759'
 
   # El agente de la vista en los nodos finales Linux (P2, ADR 0019). Un nodo final no
   # habla SNMP —con SNMP la vista le saca las interfaces, no la salud—, así que su CPU,
