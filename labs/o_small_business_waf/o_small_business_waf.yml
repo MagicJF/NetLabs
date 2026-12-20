@@ -1,0 +1,575 @@
+# The office of `m`, with the one thing it was still missing: somebody reading the
+# traffic before the server does.
+#
+# `m_small_business_secured` put a wall around the server room and a list on the door.
+# The list names services, not machines — but a service named "the intranet page on
+# port 80" is still `svs1` answering whatever arrives on 80, in whatever shape it
+# arrives. This lab adds the missing layer: a machine in a third zone that receives the
+# web request, inspects it, and only then asks the server. `m` decides *who may speak*;
+# this one decides *what they may say*, and it is the same company one step further on.
+#
+#   Internet (172.30.90.0/24 — .1 is the wall socket, the hypervisor's translation)
+#        |
+#     rte1  RB5009UG+S+IN — the door: routes to the world, translates, nothing else.
+#        |
+#        |  ether2        == transito 10.114.99.0/30, two ends ==
+#        |
+#     fwe1  RB5009UG+S+IN, type `firewall` — decides. Nothing else.
+#        |                    |                        |
+#        |  sfp-sfpplus1      +-- ether2 ---- svs1     +-- ether3 ---- svw1
+#     swc1  CRS310            server room 10.115.0.0/24   the DMZ 10.114.0.0/24
+#        |                                                   nginx + ModSecurity + CRS
+#        +-- wsp1 … wsp6   six desks, same reservations as in `k` and `m`
+#        +-- ether8        NOT a lab port: the engine's management cable (OOB)
+#
+# WHY A THIRD ZONE AND NOT A RULE ON THE FIREWALL. `fwe1` can say "the office reaches
+# 10.115.0.11 on 80" and it cannot say "and the request must not carry a script". A
+# packet filter reads headers, not payloads, and asking it to understand HTTP would
+# turn the box whose policy fits in one page into a proxy with a policy nobody reads.
+# So the web path crosses three devices, each with one sentence: the office reaches the
+# WAF (80), the WAF reaches the server (80), the server answers the WAF. The intranet
+# stops being reachable from a desk directly, which is the whole point — the tests that
+# prove it are in `o_small_business_waf-waf.md`.
+#
+# WHY THE WAF IS A `server` AND NOT A NEW TYPE. It is a Linux container with a web
+# server on it: the engine already deploys those, converges their packages, writes
+# their files and restarts their services. A new type would duplicate all of that to
+# gain a name — so the name gains a function letter instead (`sv` + `w` + `1`, ADR
+# 0065). The device is `svw1` everywhere: hostname, Proxmox name and cable end.
+#
+# WHAT THIS LAB STILL DOES NOT DO, said here so nobody has to find out by reading a
+# diagram. No TLS: the office reaches the WAF on 80 and only on 80, because a rule that
+# opens 443 to a box with nothing listening is a policy that describes a service the lab
+# does not have. TLS is the next round and it will add the port with the certificate. No
+# VLANs: the office is still one broadcast domain. The
+# share is still `guest ok` and SMB still goes straight to the server: a WAF is an HTTP
+# device, and pretending it filters a file share would be a rule that lies.
+
+lab: o_small_business_waf
+
+address_spaces:
+  # Two blocks, the way `m` has them: the site's own, carveable into zones, and the
+  # server room's, which is not a corner of anything. The DMZ lives inside the first
+  # because a block is a range, not a zone — the zones are the `networks`, and three of
+  # them are carved out of this one (ADR 0058 draws them as areas of the same plan).
+  - 10.114.0.0/16        # the site: office, transit and the DMZ
+  - 10.115.0.0/24        # the server room
+
+networks:
+  # The exit. `exit: true` takes it out of the lab's addresses and gives it to the
+  # environment, which puts the first address of the segment on the host and translates
+  # 172.30.0.0/16 out of the house. .90 is free: .10, .20, .30, .40, .50, .60 and .80
+  # belong to other labs deployed at the same time.
+  - {name: salida_wan, address: 172.30.90.0/24, title: Internet, shape: cloud, exit: true}
+  # Between the door and the firewall: a /30, because on that cable there are only two
+  # devices.
+  - {name: transito, address: 10.114.99.0/30, title: Transit}
+  # The DMZ: one cable, one guest, and a policy that says only HTTP comes in and only
+  # HTTP goes out. It is the first zone in the repository whose only purpose is to be
+  # between two others. It is declared next to the transit on purpose: the plan stacks
+  # the areas of a block in declaration order, and putting the DMZ between the transit
+  # and the office gives each of `fwe1`'s cables a straight line instead of sending one
+  # of them round the whole page (measured: 5 segments before, 1 after).
+  - {name: dmz, address: 10.114.0.0/24, title: DMZ}
+  # The office: same people, same reservations, same one broadcast domain as `k` and `m`.
+  - {name: oficina, address: 10.114.10.0/24, title: Office}
+  # The server room: its own block on its own leg of the firewall.
+  - {name: sala_servidores, address: 10.115.0.0/24, title: Server room}
+
+por_defecto:
+  # Said once for every class of device. A node that declares its own value wins.
+  switch:
+    model: CRS310-8G+2S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  router:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+  firewall:
+    model: RB5009UG+S+IN
+    configure:
+      users:
+        - {name: admin, password_from: secrets.routeros_clave}
+      snmp: {enabled: true}
+      # The refusals carry `log: true`; this is what ships those lines to the site's
+      # console. Where they go and on which port is the site's business, not the lab's
+      # (ADR 0061): the lab only says that this device tells what it does.
+      logging: {enabled: true}
+  workstation:
+    configure:
+      agente: {enabled: true}
+      # The desks are the clients of the share, and the ones that prove the web path is
+      # closed everywhere except through the WAF.
+      packages:
+        - curl
+        - smbclient
+  server:
+    configure:
+      agente: {enabled: true}
+
+nodes:
+  # --- the firewall: where the policy lives ------------------------------------
+  # Four legs and one policy. It is the default gateway of the office, the gateway of
+  # the server room and of the DMZ, and a single address on the transit — so every
+  # packet between those four places is routed *through* it. It does not translate:
+  # that is the door's job.
+  - role: fwe1
+    stage: 2
+    after: [rte1]
+    resources: {cores: 2, memory: 512, disk: 1}
+    networks: {ether1: transito, ether2: sala_servidores, ether3: dmz, sfp-sfpplus1: oficina}
+    address: 10.114.99.2/30
+    configure:
+      addresses:
+        - {network: transito, address: 10.114.99.2/30}
+        - {network: oficina, address: 10.114.10.1/24}
+        - {network: sala_servidores, address: 10.115.0.1/24}
+        - {network: dmz, address: 10.114.0.1/24}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 10.114.99.1}
+      # The office keeps its DHCP and its fixed reservations where they were in `k` and
+      # `m` —same addresses, .21 to .26— but the server is this device now.
+      dhcp_server:
+        - {network: oficina, pool: 10.114.10.100-10.114.10.199, gateway: 10.114.10.1}
+      # The office resolves through its gateway. The upstream resolver belongs to the
+      # site (`netlabs.yml`), not to a lab: a site resolves one way.
+      dns: {enabled: true}
+      services: {telnet: false, ftp: false}
+      firewall:
+        # Traffic addressed to the firewall itself: "who is allowed to speak to the
+        # device that decides". Everything this box needs to hear is DHCP and DNS from
+        # the networks it serves.
+        input:
+          - {action: accept, connection_state: [established, related], comment: answers to what I asked}
+          - {action: accept, protocol: icmp, comment: diagnostics}
+          # A desk that cannot get an address cannot be told apart from a broken cable,
+          # so DHCP is answered before any drop.
+          - {action: accept, protocol: udp, in_interface: oficina, dst_port: 67,
+             comment: the office asks for an address}
+          # DNS is both: queries travel over UDP and, when the answer does not fit or
+          # the client is being careful, over TCP.
+          - {action: accept, protocol: udp, in_interface: oficina, dst_port: 53,
+             comment: the office resolves through its gateway}
+          - {action: accept, protocol: tcp, in_interface: oficina, dst_port: 53,
+             comment: and asks the same question over TCP}
+          - {action: accept, protocol: udp, in_interface: sala_servidores, dst_port: 53,
+             comment: the server room resolves too}
+          - {action: accept, protocol: tcp, in_interface: sala_servidores, dst_port: 53,
+             comment: over either protocol}
+          # The WAF has a static address and no DHCP, so its resolver is written in its
+          # own `/etc/resolv.conf` — pointing here. Without these two rules the DMZ
+          # resolves nothing, `apt-get` fails on the first apply and the failure looks
+          # like a broken mirror instead of a missing rule.
+          - {action: accept, protocol: udp, in_interface: dmz, dst_port: 53,
+             comment: the DMZ resolves through the box that filters it}
+          - {action: accept, protocol: tcp, in_interface: dmz, dst_port: 53,
+             comment: over either protocol}
+          # Los aparatos de MikroTik se anuncian por cada cable (MNDP: UDP 5678 al difusor).
+          # Aquí no hace falta: el laboratorio declara cada equipo y cada cable, y nadie
+          # descubre nada. Se descarta **sin log** y por cualquier boca, porque no es un
+          # rechazo que alguien deba leer.
+          - {action: drop, protocol: udp, dst_port: 5678,
+             comment: neighbor discovery does not reach the firewall}
+          - {action: drop, in_interface: oficina, log: true, name: office-no-admin,
+             comment: the office does not administer its gateway}
+          - {action: drop, in_interface: transito, log: true, name: world-no-admin,
+             comment: nor does the world}
+          # The DMZ is the least trusted zone in the lab, so it does not touch the box
+          # that decides either — a compromise there buys nothing but a log line.
+          - {action: drop, in_interface: dmz, log: true, name: dmz-no-admin,
+             comment: and a web server has no business administering its firewall}
+          - {action: drop, log: true, name: fw-no-else,
+             comment: and nothing else reaches the firewall}
+        # Traffic that crosses it. Order is the policy: what returns is never decided
+        # twice, then the four things the zones are allowed to do, then what is refused
+        # — in that order, because the first match wins.
+        forward:
+          - {action: accept, connection_state: [established, related], comment: what comes back costs nothing}
+          # The share stays direct: a WAF is an HTTP device and pretending it filters
+          # SMB would be a rule that lies about what it does. Ports are named, not hosts:
+          # this opens 445 and leaves the SSH that `svs1` also runs closed.
+          - {action: accept, in_interface: oficina, out_interface: sala_servidores,
+             protocol: tcp, dst_port: 445, comment: the share is not HTTP and goes straight}
+          # The web does not. This is the rule that replaced `m`'s direct
+          # `oficina -> sala_servidores 80`: the office reaches the WAF and nothing else,
+          # so every page that reaches the server has been through the inspection. One
+          # port, because one port is what the box answers: 443 arrives with the
+          # certificate, in the round that adds TLS.
+          - {action: accept, in_interface: oficina, out_interface: dmz,
+             protocol: tcp, dst_port: 80, comment: the office reaches the WAF}
+          # The second half of the web path, and the narrowest rule in the file: one
+          # protocol, one port, one address. The WAF proxies to the intranet and can
+          # reach nothing else on `svs1` — not the share, not SSH.
+          - {action: accept, in_interface: dmz, out_interface: sala_servidores,
+             protocol: tcp, dst_address: 10.115.0.11, dst_port: 80,
+             comment: "the WAF reaches the intranet server, and only it"}
+          # A DMZ that cannot update itself is a DMZ that gets compromised by a bug
+          # somebody else fixed in 2023. Out is web only: package managers follow
+          # redirects to mirrors and repositories, and both speak 80 and 443. Nothing
+          # else leaves the DMZ, and the final drop says so.
+          - {action: accept, in_interface: dmz, out_interface: transito,
+             protocol: tcp, dst_port: [80, 443], comment: the DMZ updates itself}
+          # Out to the world. This is the rule that lets the office work at all:
+          # without it, closing the front door also closes the way out.
+          - {action: accept, in_interface: oficina, out_interface: transito,
+             comment: the office goes out}
+          # The server room patches itself. A server that cannot reach a repository is a
+          # server that gets compromised by a bug somebody else fixed in 2023.
+          - {action: accept, in_interface: sala_servidores, out_interface: transito,
+             comment: the server room updates and resolves}
+          # The other half of the lateral-movement policy: the server never starts a
+          # conversation with a desk.
+          - {action: drop, in_interface: sala_servidores, out_interface: oficina, log: true,
+             name: srv-no-office, comment: the server does not reach into the office}
+          # And the DMZ, which is the zone most likely to be compromised, reaches nothing
+          # in the office — not a desk, not the switch. The log line is how you notice a
+          # WAF that has started trying.
+          - {action: drop, in_interface: dmz, out_interface: oficina, log: true,
+             name: dmz-no-office, comment: the DMZ does not reach into the office}
+          # The door lets packets in — it is a router, it forwards — and this is where
+          # they stop. One rule, one log line.
+          - {action: drop, in_interface: transito, log: true, name: world-blocked,
+             comment: the world does not come in}
+          - {action: drop, log: true, name: fw-no-cross,
+             comment: and nothing else crosses the firewall}
+
+  # --- the door ---------------------------------------------------------------
+  # One leg outside, one leg towards the firewall. No forward rules at all: the policy
+  # of the office is not its. Its own input is locked — answers, diagnostics, and the
+  # management leg the engine keeps for itself.
+  - role: rte1
+    stage: 1
+    resources: {cores: 1, memory: 256, disk: 1}
+    networks: {ether1: salida_wan, ether2: transito}
+    address: 172.30.90.2/24
+    configure:
+      addresses:
+        - {network: salida_wan, address: 172.30.90.2/24}
+        - {network: transito, address: 10.114.99.1/30}
+      routes:
+        - {destination: 0.0.0.0/0, gateway: 172.30.90.1}
+        # Every zone hangs from the same leg: the door does not choose, it delivers.
+        # The DMZ is on this list because its updates leave through here — a route
+        # missing here shows up as a DMZ that installs nothing, three devices away from
+        # the cause.
+        - {destination: 10.114.10.0/24, gateway: 10.114.99.2}
+        - {destination: 10.115.0.0/24, gateway: 10.114.99.2}
+        - {destination: 10.114.0.0/24, gateway: 10.114.99.2}
+      nat:
+        - {out: salida_wan}
+      firewall:
+        input:
+          - {action: accept, connection_state: [established, related], comment: answers to what I asked}
+          - {action: accept, protocol: icmp, comment: diagnostics}
+          - {action: drop, log: true, name: door-closed,
+             comment: nobody talks to the door}
+      # No DNS here: the zones ask `fwe1`, which is their gateway.
+      services: {telnet: false, ftp: false}
+
+  # --- the switch -------------------------------------------------------------
+  # One broadcast domain, nothing else. Same six desks, same ports as `k` and `m`; the
+  # DMZ never reaches this device — it hangs from the firewall's third leg.
+  - role: swc1
+    stage: 3
+    after: [fwe1]
+    resources: {cores: 1, memory: 128, disk: 1}
+    networks:
+      ether1: oficina
+      ether2: oficina
+      ether3: oficina
+      ether4: oficina
+      ether5: oficina
+      ether6: oficina
+      sfp-sfpplus1: oficina
+
+  # --- six desks --------------------------------------------------------------
+  # Same six people as `k` and `m`, same last octets, same way of getting them: a lease
+  # nobody configures by hand, pinned to the MAC the engine derived.
+  - role: wsp1
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.21
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Antonio, who runs the company.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+            Out to the world and through the wall — and nowhere else.
+
+  - role: wsp2
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.22
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Arnau.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+
+  - role: wsp3
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.23
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Mouad.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+
+  - role: wsp4
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.24
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Yu Zhou.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+
+  - role: wsp5
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.25
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            This workstation belongs to Joan.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+
+  - role: wsp6
+    stage: 4
+    after: [swc1]
+    resources: {cores: 1, memory: 256, disk: 2}
+    networks: [oficina]
+    address: dhcp
+    reserve: 10.114.10.26
+    configure:
+      files:
+        - path: /etc/motd
+          content: |
+            Spare desk: configured, plugged in and ready for the next hire.
+            Office: 10.114.10.0/24 · gateway and DHCP: 10.114.10.1 (fwe1)
+            Files: \\10.115.0.11\shared
+            Intranet: http://10.114.0.11/ — through the WAF, not straight to the server.
+
+  # --- the server room --------------------------------------------------------
+  # The same box and the same two services as `m`. What changed is what reaches it: the
+  # share directly, the intranet only through the WAF. The server does not know the WAF
+  # exists — it sees one client, on port 80, and it answers.
+  - role: svs1
+    stage: 4
+    after: [fwe1]
+    resources: {cores: 1, memory: 512, disk: 4}
+    networks: [sala_servidores]
+    address: 10.115.0.11/24
+    configure:
+      packages:
+        - samba
+        - nginx
+      files:
+        # A static host cannot learn its resolver over DHCP, and its gateway is the
+        # firewall: the server room resolves through the same box that filters it.
+        - path: /etc/resolv.conf
+          content: |
+            # Resolver for a static host: it is not learned over DHCP.
+            nameserver 10.115.0.1
+        - path: /etc/samba/smb.conf
+          restart: smbd
+          content: |
+            [global]
+               workgroup = OFICINA
+               server string = File server
+               map to guest = Bad User
+               dns proxy = no
+
+            [shared]
+               path = /srv/shared
+               browseable = yes
+               read only = no
+               guest ok = yes
+        # The intranet no longer says "call me on 80": it says "the office does not reach
+        # me, it reaches the WAF, and the WAF reaches me". The page says which device
+        # answered, so a test from a desk can tell the two apart without reading logs.
+        - path: /var/www/intranet/index.html
+          content: |
+            <!doctype html>
+            <html lang="en">
+              <head><meta charset="utf-8"><title>Office intranet</title></head>
+              <body>
+                <h1>Small business intranet</h1>
+                <p>This page is served by <code>svs1</code> at 10.115.0.11, in the
+                   server room: its own network, behind the firewall.</p>
+                <p>The office reaches it through the WAF at
+                   <code>http://10.114.0.11/</code> — a third zone, on the firewall's
+                   other leg, whose job is to read the request before the server does.
+                   The WAF is the only client this page has: nothing in the office can
+                   open 10.115.0.11:80 and get this far.</p>
+                <p>The shared folder is on the same box, and stays direct:
+                   <code>\\10.115.0.11\shared</code>.</p>
+              </body>
+            </html>
+        - path: /etc/nginx/sites-available/default
+          restart: nginx
+          content: |
+            server {
+                listen 80 default_server;
+                listen [::]:80 default_server;
+                root /var/www/intranet;
+                index index.html;
+                server_name _;
+            }
+        - path: /srv/shared/README.txt
+          content: |
+            Shared folder of the office.
+      # `read only = no` is a promise Samba makes to itself; the folder's owner and mode
+      # are a promise the filesystem makes, and the second does not follow from the
+      # first.
+      directories:
+        - {path: /srv/shared, owner: nobody, group: nogroup, mode: "0775"}
+      # Samba llega con dos demonios y aquí sólo hace falta uno: nadie busca el recurso
+      # por nombre y el anuncio de `nmbd` no cruza el cortafuegos de todas formas.
+      services: {smbd: true, nginx: true, nmbd: false}
+
+  # --- the DMZ: the device that reads before the server answers ----------------
+  # Debian LXC, nginx in front, ModSecurity with the OWASP Core Rule Set behind it, and
+  # one server block: everything that arrives on 80 is inspected and then proxied to the
+  # intranet. It has no other job, no other port and no other client.
+  #
+  # Packages come from Debian trixie over the lab's own path, exactly like `svs1`
+  # installs Samba: this box has no management card (an LXC never gets one), so its
+  # only way out is the DMZ leg and the `dmz -> transito` rule above. That is why its
+  # stage runs after `fwe1` — install first and the rules do not exist yet, and `apt-get`
+  # fails on a machine that has nothing wrong with it.
+  - role: svw1
+    stage: 4
+    after: [fwe1]
+    resources: {cores: 1, memory: 512, disk: 4}
+    networks: [dmz]
+    address: 10.114.0.11/24
+    configure:
+      # `modsecurity-crs` ships the rules and the three include files; the nginx module
+      # ships `modules-enabled/50-mod-http-modsecurity.conf`, so nginx loads it without a
+      # `load_module` line written by hand. `curl` is here for the tests, not for the
+      # service.
+      packages:
+        - curl
+        - nginx
+        - libnginx-mod-http-modsecurity
+        - modsecurity-crs
+      files:
+        # Static host: the resolver is written, not learned. It points at the firewall,
+        # which is the only device whose DNS answers reach the DMZ.
+        - path: /etc/resolv.conf
+          content: |
+            # Resolver for a static host: it is not learned over DHCP.
+            nameserver 10.114.0.1
+        # ModSecurity's own configuration. Blocking mode —`SecRuleEngine On`— is the
+        # point of the exercise: an engine in detection-only mode is a log nobody reads,
+        # and this lab exists to be *refused*.
+        # The two roots are the ones Debian's package chooses: the setup and the two
+        # exclusion files under `/etc/modsecurity/crs`, the rules under
+        # `/usr/share/modsecurity-crs/rules`. They are not interchangeable, and writing
+        # both paths wrong gives a server that answers 200 to an attack while `nginx -t`
+        # is perfectly happy.
+        - path: /etc/nginx/modsec/main.conf
+          restart: nginx
+          content: |
+            SecRuleEngine On
+            SecRequestBodyAccess On
+            SecResponseBodyAccess Off
+            SecAuditEngine RelevantOnly
+            SecAuditLog /var/log/nginx/modsec_audit.log
+            Include /etc/modsecurity/crs/crs-setup.conf
+            Include /etc/modsecurity/crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+            Include /usr/share/modsecurity-crs/rules/*.conf
+            Include /etc/modsecurity/crs/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf
+        # Debian's `default` site listens on 80 and claims `default_server`, so leaving
+        # it alone gives two default servers on the same port and nginx refuses to start.
+        # The engine writes files and does not delete them (`linux_ops`, AGENTS §3), so
+        # the file is emptied instead of removed: the symlink in `sites-enabled` stays,
+        # nginx reads a file with no servers in it, and there is exactly one default
+        # server in the box.
+        - path: /etc/nginx/sites-available/default
+          restart: nginx
+          content: |
+            # Deliberately empty: the only site in this container is /etc/nginx/conf.d/waf.conf.
+            # It is emptied instead of deleted because the engine writes files and does not
+            # know how to remove them, and a deleted file would come back with the package.
+        # The only server block. It listens on 80, turns the engine on, and proxies
+        # everything to the intranet keeping the original `Host` — so the page the office
+        # sees is the page the WAF fetched, and the server's log names the WAF as its
+        # single client.
+        - path: /etc/nginx/conf.d/waf.conf
+          restart: nginx
+          content: |
+            server {
+                listen 80 default_server;
+                modsecurity on;
+                modsecurity_rules_file /etc/nginx/modsec/main.conf;
+
+                location / {
+                    proxy_pass http://10.115.0.11:80;
+                    proxy_set_header Host $host;
+                    proxy_set_header X-Real-IP $remote_addr;
+                }
+            }
+      services: {nginx: true}
+
+# Every cable, by its two ends. The engine turns each one into a dumb bridge named after
+# the lab and both endpoints, so two labs never share a wire.
+cables:
+  # The door leads to the firewall, and the firewall leads to the office. Nothing is
+  # plugged into two things at once: the device in the middle is what makes "who may
+  # talk to whom" a question with an answer.
+  - rte1:ether2 -> fwe1:ether1
+  # The office uplink is the 10G cage on both ends, as in `k` and `m`.
+  - fwe1:sfp-sfpplus1 -> swc1:sfp-sfpplus1
+  # The server room is one cable and one server: no switch, because there is nothing to
+  # switch.
+  - fwe1:ether2 -> svs1:1
+  # The DMZ: the third leg, the same shape as the server room, and the cable that gives
+  # the WAF the only network it has.
+  - fwe1:ether3 -> svw1:1
+  - swc1:ether1 -> wsp1:1
+  - swc1:ether2 -> wsp2:1
+  - swc1:ether3 -> wsp3:1
+  - swc1:ether4 -> wsp4:1
+  - swc1:ether5 -> wsp5:1
+  - swc1:ether6 -> wsp6:1
+  # ether7 and ether8 of swc1 stay unwired: one is free, the other is the switch's
+  # management port and never a lab port.
