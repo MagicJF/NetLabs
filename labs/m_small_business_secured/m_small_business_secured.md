@@ -17,7 +17,7 @@ one starts where that one stops.
 | who decides | nobody | `fwe1`, by rule |
 | what is logged | nothing | every refusal, with a reason |
 | server | on the office wire | on a cable of its own |
-| office → server | every port | two ports (445, 80) |
+| office → server | every port | one port (445) |
 | server → office | everything | nothing |
 | world → office | everything the router could route | nothing |
 
@@ -293,20 +293,28 @@ this box needs to hear are DHCP and DNS from the two networks it serves.
 | # | rule | why |
 | --- | --- | --- |
 | 1 | accept `established, related` | what comes back costs nothing |
-| 2 | accept office → server room, `tcp` 445 and 80 | the shared folder and the intranet page — named as ports, not as "the server" |
+| 2 | accept office → server room, `tcp` 445 | the shared folder — named as a port, not as "the server" |
 | 3 | accept office → transit | the office goes out; without this the wall would also be a prison |
 | 4 | accept server room → transit | the server patches itself; a server that cannot update is compromised by a 2023 bug |
 | 5 | drop server room → office, **log** | the server never starts a conversation with a desk |
 | 6 | drop from transit, **log** | the world does not come in |
 | 7 | drop, **log** | and nothing else crosses |
 
-Two of these deserve the sentence that makes them understandable:
+Three of these deserve the sentence that makes them understandable:
 
-- **Why 445 and 80, and not the server's address.** A rule that accepted "the server"
+- **Why 445, and not the server's address.** A rule that accepted "the server"
   would also open the SSH it runs, and the SSH is exactly what an attacker on a
   compromised desk would look for. Filtering by port says *what* the office needs,
   not *who* it can reach — and when the server grows a third service, the rule has to
   be changed by someone who thought about it.
+- **Why 80 was here and is not any more.** The internal test (§7) found the intranet
+  page answering anyone, without credentials, with `svs1`, `10.112.0.11`, the office
+  subnet and the share path written into its HTML. A page that hands out the map of
+  the building to whoever opens it does not belong in front of a door: the rule lost
+  `80` and the office can no longer open it. The server still serves it — the change
+  is in the policy, not on the machine, which is the whole difference between
+  *hardening a box* and *deciding who may talk to it*. What used to be an `HTTP 200`
+  is now a refusal with a name, `fw-no-cross`, and a line in the log.
 - **Why the server may go out but not in.** It needs the internet for updates and
   nothing else. It has no reason to open a connection to a desk; if one appears in
   the log, that is a sentence worth reading.
@@ -400,10 +408,10 @@ in both, with the same client tools; only the address block changes (`10.110.x` 
 | what the desk tries | `k_small_business` | this lab |
 | --- | --- | --- |
 | reach the internet (`ping 1.1.1.1`) | 0% loss | **0% loss** |
-| open the intranet (`curl http://<server>/`) | HTTP 200 | **HTTP 200** |
+| open the intranet (`curl http://<server>/`) | HTTP 200 | **times out** (see §7.1) |
 | list the shared folder (`smbclient`) | `README.txt` | **`README.txt`** |
 | connect to the server's SSH (port 22) | OPEN | **blocked** |
-| connect to the server's web and file ports (80, 445) | OPEN | **OPEN** |
+| connect to the server's web and file ports (80, 445) | OPEN · OPEN | **blocked · OPEN** |
 | log into its gateway (22, 80, 8291) | OPEN · OPEN · OPEN | **blocked · blocked · blocked** |
 | ping the desk next to it | OPEN | OPEN (see §9) |
 
@@ -421,13 +429,14 @@ k$ (on rte1) ping 10.110.10.21   →  3 sent, 3 received, 0% packet loss
 m$ (on rte1) ping 10.111.10.21   →  3 sent, 0 received, 100% packet loss
 ```
 
-And the firewall's own counters, read after those tests, say *why* — every number is a
-rule doing its job:
+And the firewall's own counters, read after those tests on the deployment day, say
+*why* — every number is a rule doing its job (§7.1 has the reading from the day the
+page was closed):
 
 | packets | rule |
 | --- | --- |
 | 270 069 | accept — what comes back costs nothing |
-| 18 | accept — files and the intranet page (office → server, 445 and 80) |
+| 18 | accept — files and the intranet page, while 80 was still open (office → server, 445 and 80) |
 | 90 | accept — the office goes out |
 | 51 | accept — the server room updates and resolves |
 | **2** | **drop — the server does not reach into the office** |
@@ -439,10 +448,43 @@ document, they are a counter that moved when the packets arrived. That is the wh
 difference between `k` and this lab — not fewer open ports on paper, but a device in
 the middle that counts what it refuses.
 
+### 7.1 The day the page was closed
+
+The `forward` rule that admits the office into the server room used to accept `445`
+and `80`; it accepts `445`. One line of the lab file, and the engine rewrote the
+device's rule list and nothing else: the identity in the plan is the same before and
+after (same vmids, same MACs, same cables), and a second `apply` writes nothing.
+
+Measured from `wsp5` (`10.111.10.25`) with the same tools as the table above:
+
+```
+$ curl -sS -m 8 http://10.112.0.11/
+curl: (28) Connection timed out after 8001 milliseconds
+
+$ timeout 5 bash -c "</dev/tcp/10.112.0.11/445"   → open
+$ smbclient -L 10.112.0.11 -N                     → Sharename   shared
+$ ping -c2 1.1.1.1                                → 0% loss, 6.2 ms
+```
+
+The silence is the point, and it is a different silence from aiming at a subnet that
+does not exist: the packet arrives at `fwe1`, matches nothing until the last rule, and
+is refused **with a name**. The device's counters, read straight after:
+
+```
+2   120 B   accept   the shared folder (445)    ← the two SYNs of the 445 check
+7   420 B   drop     and nothing else crosses    ← the refused 80s
+0     0     drop     the server does not reach into the office
+```
+
+Seven packets refused and nothing accepted for the page: the policy changed in a file
+and the counter on the device moved to prove it. That is the difference between a
+change someone made and a change someone can show.
+
 ## 8. What this buys you
 
-- **A compromised desk cannot reach the server's SSH.** It can read the share and the
-  intranet page, which is what the company needs, and nothing else on that box.
+- **A compromised desk cannot reach the server's SSH.** It can read the share, and not
+  the intranet page any more — the one line that separates "the company works" from
+  "the company exposes its own map".
 - **The server cannot start a conversation with the office.** The direction that
   matters in a ransomware story is not the one people think about: it is the server
   reaching the desks.
@@ -465,9 +507,10 @@ Said plainly, because a security page that only lists wins is a sales page.
   nothing else — and it needs a small capability the engine does not have yet: a
   switch area that says which ports may talk. That is the next round, and it is the
   honest half of the "D" option.
-- **The application layer is untouched.** The share is still `guest ok`, the intranet
-  still speaks plain HTTP, there is no account per person. Deliberate: this round is
-  about the network.
+- **The application layer is untouched.** The share is still `guest ok` and the intranet
+  still speaks plain HTTP with no account per person — it is simply no longer reachable
+  from the office. Deliberate: this round is about the network, and closing a port is
+  not the same as fixing a page.
 - **One device, one point of failure.** If `fwe1` stops, the office loses its gateway
   and its DHCP. A real deployment pairs it or keeps a cold spare; this lab does not,
   and pretending otherwise with a second firewall would teach the wrong lesson at this
