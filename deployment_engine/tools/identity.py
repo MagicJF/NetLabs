@@ -37,7 +37,7 @@ TYPES = {
     "switch": {"code": "sw", "guest": "qemu", "network_device": True, "routes": False,
                "functions": {"c": "núcleo", "a": "acceso", "d": "distribución"}},
     "server": {"code": "sv", "guest": "lxc", "network_device": False, "routes": False,
-               "functions": {"s": "servicio", "d": "datos"}},
+               "functions": {"s": "servicio", "d": "datos", "w": "waf"}},
     "workstation": {"code": "ws", "guest": "lxc", "network_device": False, "routes": False,
                     "functions": {"p": "puesto"}},
     # Un nodo de control no vive en una topología: es el servicio persistente que

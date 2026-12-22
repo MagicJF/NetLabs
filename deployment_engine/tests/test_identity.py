@@ -618,6 +618,46 @@ class ElVocabularioDeLosEquipos(unittest.TestCase):
             identity.plan(mundo(), lab, entorno())
 
 
+class ElWafEsUnServidorConLetraDeFuncion(unittest.TestCase):
+    """`svw` es un servidor cuya función es ser WAF (ADR 0065).
+
+    El motor no gana un tipo nuevo por cada aparato que alguien mete en una DMZ: gana
+    una letra de función. La prueba comprueba las dos mitades —que la puerta del nombre
+    la admite, y que el plan la despliega como el Linux que es, con su puerta sacada de
+    la red y no escrita a mano— porque una letra que el nombre acepta y el plan no sabe
+    colocar es una promesa que se rompe tres capas más abajo.
+    """
+
+    def test_la_letra_w_es_una_funcion_de_servidor_y_de_ningun_otro_tipo(self):
+        self.assertIn("w", identity.TYPES["server"]["functions"])
+        identity._check_device_name("svw1", "server")
+        # El mismo nombre declarado como router es un nombre que miente sobre el aparato:
+        # la puerta lo rechaza por el prefijo, antes de mirar la función.
+        with self.assertRaisesRegex(identity.LabError, "el nombre y el tipo tienen que contar lo mismo"):
+            identity._check_device_name("svw1", "router")
+
+    def test_el_waf_del_laboratorio_es_un_lxc_y_su_puerta_sale_de_la_red(self):
+        lab = copy.deepcopy(laboratorio("o_small_business_waf"))
+        # El área `logging` del cortafuegos pide el sumidero del sitio (ADR 0019), que en
+        # esta prueba no existe: se retira porque lo que se mide aquí es el nombre y la
+        # colocación de un nodo, no quién guarda los registros.
+        for nodo in lab["nodes"]:
+            (nodo.get("configure") or {}).pop("logging", None)
+        declarado = next(n for n in lab["nodes"] if n["role"] == "svw1")
+        # La puerta no se declara: se deriva de la boca del firewall en esa red.
+        self.assertNotIn("gateway", declarado)
+        nodo = next(n for n in identity.plan(mundo(), lab, entorno())["nodes"]
+                    if n["role"] == "svw1")
+        self.assertEqual(nodo["type"], "server")
+        self.assertEqual(nodo["guest"], "lxc")
+        self.assertEqual(nodo["address"], "10.114.0.11/24")
+        tarjeta = nodo["interfaces"][0]
+        self.assertEqual(tarjeta["address"], "10.114.0.11/24")
+        self.assertEqual(tarjeta["gateway"], "10.114.0.1")
+        # Y su único cable es el de la DMZ: un WAF con dos patas dejaría de estar en una.
+        self.assertEqual([n["name"] for n in nodo["networks"]], ["dmz"])
+
+
 class ElCortafuegosEsUnRouterDeUnaSolaResponsabilidad(unittest.TestCase):
     """`fw` declara un cortafuegos, y un cortafuegos se emula con un router.
 
