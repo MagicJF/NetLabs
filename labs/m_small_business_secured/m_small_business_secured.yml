@@ -35,7 +35,10 @@
 # desks, so a compromised laptop is one hop from it and there is no device in
 # between to say no. Here it hangs from `fwe1` on a cable of its own, in its own
 # /24, and the only traffic it receives from the office is what the policy allows:
-# SMB (445) and the intranet page (80). Not SSH, not ping, nothing else.
+# SMB (445). Not the intranet page, not SSH, not ping, nothing else. The page is
+# still served inside `svs1` — it is the office that is no longer allowed to open
+# it, and that difference is the whole lesson: the service does not disappear from
+# the machine, it disappears from the policy.
 #
 # WHAT THIS FILE STILL DOES NOT DO — said here so nobody has to find out by
 # reading a diagram. No VLANs: the office is one broadcast domain, so a rule cannot
@@ -176,12 +179,15 @@ nodes:
         # what is refused — in that order, because the first match wins.
         forward:
           - {action: accept, connection_state: [established, related], comment: what comes back costs nothing}
-          # The two services the office is allowed to use, by port: the shared
-          # folder and the intranet page. Not "the server" — the two services on it.
+          # The one service the office is allowed to use, by port: the shared
+          # folder. Not "the server" — the service on it.
           # A rule that says `dst_address: 10.112.0.11` alone would also open the
           # SSH it runs, and the point of this lab is that ports are named.
+          # The intranet page (80) used to be here and is not any more: the office
+          # can no longer open it. Asked and answered in one line, which is what a
+          # firewall is for.
           - {action: accept, in_interface: oficina, out_interface: sala_servidores,
-             protocol: tcp, dst_port: [445, 80], comment: files and the intranet page}
+             protocol: tcp, dst_port: 445, comment: the shared folder}
           # Out to the world. This is the rule that lets the office work at all:
           # without it, closing the front door also closes the way out.
           - {action: accept, in_interface: oficina, out_interface: transito,
@@ -270,7 +276,7 @@ nodes:
           content: |
             This workstation belongs to Antonio, who runs the company.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
             Out to the world and into the server room — and nowhere else.
 
   - role: wsp2
@@ -286,7 +292,7 @@ nodes:
           content: |
             This workstation belongs to Arnau.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
 
   - role: wsp3
     stage: 4
@@ -301,7 +307,7 @@ nodes:
           content: |
             This workstation belongs to Mouad.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
 
   - role: wsp4
     stage: 4
@@ -316,7 +322,7 @@ nodes:
           content: |
             This workstation belongs to Yu Zhou.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
 
   - role: wsp5
     stage: 4
@@ -331,7 +337,7 @@ nodes:
           content: |
             This workstation belongs to Joan.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
 
   - role: wsp6
     stage: 4
@@ -346,7 +352,7 @@ nodes:
           content: |
             Spare desk: configured, plugged in and ready for the next hire.
             Office: 10.111.10.0/24 · gateway and DHCP: 10.111.10.1 (fwe1)
-            Files: \\10.112.0.11\shared · Intranet: http://10.112.0.11/
+            Files: \\10.112.0.11\shared
 
   # --- the server room --------------------------------------------------------
   # The same box, the same two services, and one difference that is the whole
@@ -399,8 +405,8 @@ nodes:
                    server room: its own network, behind the firewall.</p>
                 <p>The office is 10.111.10.0/24. The gateway is <code>fwe1</code>,
                    at 10.111.10.1 — the device that decides what the office may
-                   reach, and the reason this page is reachable on port 80 and
-                   nothing else.</p>
+                   reach, and this page is no longer one of the things it lets
+                   the office reach.</p>
                 <p>The shared folder is on the same box:
                    <code>\\10.112.0.11\shared</code>.</p>
               </body>
