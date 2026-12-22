@@ -480,6 +480,12 @@ Seven packets refused and nothing accepted for the page: the policy changed in a
 and the counter on the device moved to prove it. That is the difference between a
 change someone made and a change someone can show.
 
+A login banner is a promise, and the desks were still making one the wall refuses: the
+`motd` of all six workstations announced `Intranet: http://10.112.0.11/`. The same
+change dropped the line, so the screen a person reads when they sit down now names only
+the share — the thing the policy still lets them open. A banner that advertises a URL
+the firewall drops is a support ticket written in advance.
+
 ## 8. What this buys you
 
 - **A compromised desk cannot reach the server's SSH.** It can read the share, and not

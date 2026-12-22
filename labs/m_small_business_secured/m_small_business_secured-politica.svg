@@ -33,8 +33,8 @@
 <text x="64" y="246" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">what comes back (established, related)</text>
 <text x="682" y="246" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">free</text>
 <text x="44" y="270" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
-<text x="64" y="270" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">office → server room, tcp 445 and 80</text>
-<text x="682" y="270" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">files, intranet</text>
+<text x="64" y="270" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">office → server room, tcp 445</text>
+<text x="682" y="270" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">files</text>
 <text x="44" y="294" text-anchor="middle" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#15803d">✓</text>
 <text x="64" y="294" text-anchor="start" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#0f172a">office → internet</text>
 <text x="682" y="294" text-anchor="end" font-family="'Inter','Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#475569">the company works</text>
